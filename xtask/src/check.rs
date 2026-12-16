@@ -6,7 +6,13 @@ use clap::Args;
 use crate::{command, phase, run, voicebox};
 
 /// Our crates. `dsp` is vendored from audio-platform with a slow parity suite; `--all` runs it.
-const CUEFRAME_CRATES: [&str; 4] = ["cueframe-core", "cueframe-audio", "cueframe-cli", "xtask"];
+const CUEFRAME_CRATES: [&str; 5] = [
+    "cueframe-core",
+    "cueframe-audio",
+    "cueframe-cli",
+    "cueframe-studio",
+    "xtask",
+];
 /// Prefix of the voice engine tests that cover Cueframe's own endpoints.
 const CUEFRAME_PYTHON_TESTS: &str = "test_cueframe_";
 

@@ -156,3 +156,29 @@ fn files_with_overlaps_or_duplicate_ids_are_rejected() {
         Err(EditError::Overlap { .. })
     ));
 }
+
+#[test]
+fn files_from_before_the_media_library_still_open() {
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&Project::new("Old").to_json().unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("assets");
+    let project = Project::from_json(value.to_string().as_bytes()).unwrap();
+    assert_eq!(project.assets, vec![]);
+}
+
+#[test]
+fn media_must_stay_inside_the_project() {
+    let mut project = Project::new("Media");
+    let asset = |file: &str| Asset {
+        id: Uuid::new_v4(),
+        name: "Song".into(),
+        kind: AssetKind::Audio,
+        file: file.into(),
+        duration_us: Some(S),
+    };
+    assert!(project.add_asset(asset("../escape.wav")).is_err());
+    assert!(project.add_asset(asset("/etc/passwd")).is_err());
+    let song = asset("song.wav");
+    project.add_asset(song.clone()).unwrap();
+    assert!(project.add_asset(song).is_err());
+}

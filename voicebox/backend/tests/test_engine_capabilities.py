@@ -7,13 +7,11 @@ records its sample rate for the render metadata under each take.
 """
 
 import asyncio
-import re
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-import numpy as np
 import pytest
 from fastapi import FastAPI, HTTPException
 from sqlalchemy import create_engine, inspect, text
@@ -33,7 +31,6 @@ from backend.services import generation as generation_service
 from backend.services import history as history_service
 from backend.services.profiles import create_profile
 
-REPO = Path(__file__).resolve().parents[2]
 
 
 def _by_engine():
@@ -89,24 +86,6 @@ def test_engines_route():
     resp = asyncio.run(go())
     assert resp.status_code == 200
     assert [e["engine"] for e in resp.json()["engines"]] == list(TTS_ENGINES)
-
-
-def test_tag_vocabulary_matches_the_composer():
-    source = (REPO / "app/src/components/Generation/ParalinguisticInput.tsx").read_text()
-    app_tags = re.findall(r"\{ tag: '\[([^\]]+)\]'", source)
-    assert app_tags == list(caps.PARALINGUISTIC_TAGS)
-
-
-def test_app_language_lists_match_the_server():
-    source = (REPO / "app/src/lib/constants/languages.ts").read_text()
-    block = source.split("export const ENGINE_LANGUAGES", 1)[1].split("} as const;", 1)[0]
-    app = {
-        engine: set(re.findall(r"'([a-z]{2})'", body))
-        for engine, body in re.findall(r"(\w+): \[([^\]]*)\]", block)
-    }
-    for engine, entry in _by_engine().items():
-        server = set().union(*(m["languages"] for m in entry["models"]))
-        assert app[engine] == server, engine
 
 
 # ── check_generation_controls ───────────────────────────────────────

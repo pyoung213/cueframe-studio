@@ -17,6 +17,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Task {
+    #[command(about = "Run Cueframe Studio; it starts the voice engine itself")]
+    App,
     #[command(about = "Create the voice engine's Python environment and build the cueframe tool")]
     Setup,
     #[command(
@@ -33,6 +35,14 @@ enum Task {
 
 fn main() -> Result<()> {
     match Cli::parse().task {
+        Task::App => {
+            setup::require_venv()?;
+            build_cli()?;
+            run(command(
+                "cargo",
+                &["run", "--quiet", "--package", "cueframe-studio"],
+            ))
+        }
         Task::Setup => setup::all(),
         Task::Voice => {
             setup::require_venv()?;

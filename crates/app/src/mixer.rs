@@ -1,0 +1,316 @@
+//! Mixes the project's sound: clip gain and fades, track gain and mute, and the hidden tone
+//! chain behind each voice track's knobs. Feeds live playback block by block and renders
+//! exports with the same code, so what you hear is what you export.
+
+use crate::media::{Frame, Pcm, RATE};
+use cueframe_audio::{Chain, tone::voice_chain};
+use cueframe_core::{Media, Micros, Project, TrackKind};
+use std::collections::HashMap;
+use std::num::NonZero;
+use std::path::Path;
+use std::sync::Arc;
+use uuid::Uuid;
+
+pub type Audio = HashMap<Uuid, Arc<Pcm>>;
+
+const BLOCK: usize = 1024;
+
+pub fn to_frames(us: Micros) -> u64 {
+    us * u64::from(RATE) / 1_000_000
+}
+
+fn gain(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
+}
+
+struct ClipMix {
+    pcm: Arc<Pcm>,
+    start: u64,
+    source_in: u64,
+    len: u64,
+    gain: f32,
+    fade_in: u64,
+    fade_out: u64,
+}
+
+impl ClipMix {
+    fn envelope(&self, t: u64) -> f32 {
+        let mut level = self.gain;
+        if t < self.fade_in {
+            level *= t as f32 / self.fade_in as f32;
+        }
+        let left = self.len - t;
+        if left < self.fade_out {
+            level *= left as f32 / self.fade_out as f32;
+        }
+        level
+    }
+}
+
+struct TrackMix {
+    gain: f32,
+    chain: Option<Chain>,
+    clips: Vec<ClipMix>,
+}
+
+pub struct Mix {
+    tracks: Vec<TrackMix>,
+    pos: u64,
+    end: u64,
+    scratch: Vec<Frame>,
+}
+
+impl Mix {
+    /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
+    pub fn new(project: &Project, audio: &Audio, from_us: Micros) -> Self {
+        let tracks = project
+            .tracks
+            .iter()
+            .filter(|t| t.kind.media() == Media::Audio && !t.muted)
+            .map(|track| {
+                let voice = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
+                let chain = voice
+                    .then(|| voice_chain(&track.tone).ok())
+                    .flatten()
+                    .and_then(|spec| Chain::new(&spec, RATE as f32).ok());
+                let clips = track
+                    .clips
+                    .iter()
+                    .filter_map(|clip| {
+                        Some(ClipMix {
+                            pcm: audio.get(&clip.asset_id)?.clone(),
+                            start: to_frames(clip.start_us),
+                            source_in: to_frames(clip.source_in_us),
+                            len: to_frames(clip.duration_us),
+                            gain: gain(clip.gain_db),
+                            fade_in: to_frames(clip.fade_in_us),
+                            fade_out: to_frames(clip.fade_out_us),
+                        })
+                    })
+                    .collect();
+                TrackMix {
+                    gain: gain(track.gain_db),
+                    chain,
+                    clips,
+                }
+            })
+            .collect();
+        Self {
+            tracks,
+            pos: to_frames(from_us),
+            end: to_frames(project.duration_us()),
+            scratch: vec![[0.0; 2]; BLOCK],
+        }
+    }
+
+    /// Fills the start of `out` with the next frames and says how many; 0 at the end.
+    #[allow(clippy::many_single_char_names)]
+    pub fn next_block(&mut self, out: &mut [Frame]) -> usize {
+        let n = (self.end.saturating_sub(self.pos) as usize)
+            .min(out.len())
+            .min(BLOCK);
+        if n == 0 {
+            return 0;
+        }
+        let (from, to) = (self.pos, self.pos + n as u64);
+        out[..n].fill([0.0; 2]);
+        for track in &mut self.tracks {
+            let scratch = &mut self.scratch[..n];
+            scratch.fill([0.0; 2]);
+            for clip in &track.clips {
+                let (a, b) = (clip.start.max(from), (clip.start + clip.len).min(to));
+                for at in a..b {
+                    let t = at - clip.start;
+                    let source = (clip.source_in + t) as usize;
+                    let Some([l, r]) = clip.pcm.frames.get(source) else {
+                        break;
+                    };
+                    let level = clip.envelope(t);
+                    let slot = &mut scratch[(at - from) as usize];
+                    slot[0] += l * level;
+                    slot[1] += r * level;
+                }
+            }
+            // The chain runs on silence too, so effects ring out and stay in step.
+            if let Some(chain) = &mut track.chain {
+                chain.process(scratch);
+            }
+            for (o, s) in out.iter_mut().zip(scratch.iter()) {
+                o[0] += s[0] * track.gain;
+                o[1] += s[1] * track.gain;
+            }
+        }
+        for frame in &mut out[..n] {
+            frame[0] = frame[0].clamp(-1.0, 1.0);
+            frame[1] = frame[1].clamp(-1.0, 1.0);
+        }
+        self.pos = to;
+        n
+    }
+}
+
+/// A mix as a sound the speakers can play.
+pub struct Playback {
+    mix: Mix,
+    block: Vec<Frame>,
+    len: usize,
+    at: usize,
+}
+
+impl Playback {
+    pub fn new(mix: Mix) -> Self {
+        Self {
+            mix,
+            block: vec![[0.0; 2]; BLOCK],
+            len: 0,
+            at: 0,
+        }
+    }
+}
+
+impl Iterator for Playback {
+    type Item = f32;
+
+    fn next(&mut self) -> Option<f32> {
+        if self.at >= self.len * 2 {
+            self.len = self.mix.next_block(&mut self.block);
+            self.at = 0;
+            if self.len == 0 {
+                return None;
+            }
+        }
+        let sample = self.block[self.at / 2][self.at % 2];
+        self.at += 1;
+        Some(sample)
+    }
+}
+
+impl rodio::Source for Playback {
+    fn current_span_len(&self) -> Option<usize> {
+        None
+    }
+
+    fn channels(&self) -> rodio::ChannelCount {
+        NonZero::new(2).expect("two channels")
+    }
+
+    fn sample_rate(&self) -> rodio::SampleRate {
+        NonZero::new(RATE).expect("non-zero rate")
+    }
+
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+/// Renders the whole mix to a 32-bit float stereo WAV.
+pub fn export(project: &Project, audio: &Audio, path: &Path) -> Result<(), String> {
+    let mut mix = Mix::new(project, audio, 0);
+    let mut block = vec![[0.0; 2]; BLOCK];
+    let mut data = Vec::new();
+    loop {
+        let n = mix.next_block(&mut block);
+        if n == 0 {
+            break;
+        }
+        for [l, r] in &block[..n] {
+            data.extend_from_slice(&l.to_le_bytes());
+            data.extend_from_slice(&r.to_le_bytes());
+        }
+    }
+    if data.is_empty() {
+        return Err("There is no sound on the timeline to export.".into());
+    }
+    let mut file = wav_header(data.len() as u32);
+    file.extend_from_slice(&data);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(path, file).map_err(|e| format!("Could not write the export: {e}"))
+}
+
+fn wav_header(data_len: u32) -> Vec<u8> {
+    let mut h = Vec::with_capacity(44);
+    h.extend_from_slice(b"RIFF");
+    h.extend_from_slice(&(36 + data_len).to_le_bytes());
+    h.extend_from_slice(b"WAVEfmt ");
+    h.extend_from_slice(&16u32.to_le_bytes());
+    h.extend_from_slice(&3u16.to_le_bytes()); // IEEE float
+    h.extend_from_slice(&2u16.to_le_bytes());
+    h.extend_from_slice(&RATE.to_le_bytes());
+    h.extend_from_slice(&(RATE * 8).to_le_bytes());
+    h.extend_from_slice(&8u16.to_le_bytes());
+    h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&data_len.to_le_bytes());
+    h
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cueframe_core::Clip;
+
+    const S: Micros = 1_000_000;
+
+    fn project_with_music(gain_db: f32, fade_in_us: Micros) -> (Project, Audio) {
+        let mut project = Project::new("Mix");
+        let music = project.tracks[2].id;
+        let asset = Uuid::new_v4();
+        let mut clip = Clip::new(asset, S / 2, 0, S);
+        clip.gain_db = gain_db;
+        clip.fade_in_us = fade_in_us;
+        project.insert_clip(music, Media::Audio, clip).unwrap();
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(vec![[0.5, 0.5]; RATE as usize])))]);
+        (project, audio)
+    }
+
+    fn render(project: &Project, audio: &Audio, from: Micros) -> Vec<Frame> {
+        let mut mix = Mix::new(project, audio, from);
+        let mut out = Vec::new();
+        let mut block = vec![[0.0; 2]; BLOCK];
+        loop {
+            let n = mix.next_block(&mut block);
+            if n == 0 {
+                return out;
+            }
+            out.extend_from_slice(&block[..n]);
+        }
+    }
+
+    #[test]
+    fn clips_sound_where_they_sit_with_their_gain() {
+        let (project, audio) = project_with_music(-6.0, 0);
+        let out = render(&project, &audio, 0);
+        assert_eq!(out.len(), RATE as usize * 3 / 2);
+        assert_eq!(out[RATE as usize / 2 - 1], [0.0, 0.0]);
+        let level = out[RATE as usize][0];
+        assert!((level - 0.5 * gain(-6.0)).abs() < 1e-4, "{level}");
+    }
+
+    #[test]
+    fn playback_from_the_middle_starts_there() {
+        let (project, audio) = project_with_music(0.0, 0);
+        let out = render(&project, &audio, S);
+        assert_eq!(out.len(), RATE as usize / 2);
+        assert!((out[0][0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn fades_ramp_and_muted_tracks_are_silent() {
+        let (mut project, audio) = project_with_music(0.0, S / 2);
+        let out = render(&project, &audio, 0);
+        let quarter = out[RATE as usize / 2 + RATE as usize / 4][0];
+        assert!((quarter - 0.25).abs() < 1e-3, "{quarter}");
+        project.tracks[2].muted = true;
+        assert!(render(&project, &audio, 0).iter().all(|f| *f == [0.0, 0.0]));
+    }
+
+    #[test]
+    fn exports_are_float_wavs() {
+        let header = wav_header(800);
+        assert_eq!(&header[..4], b"RIFF");
+        assert_eq!(header.len(), 44);
+        assert_eq!(u32::from_le_bytes(header[24..28].try_into().unwrap()), RATE);
+    }
+}

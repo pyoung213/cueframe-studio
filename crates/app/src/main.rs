@@ -1,0 +1,1450 @@
+//! Cueframe Studio: a timeline editor for product videos. Pictures on the Video track; sound
+//! on Narration, Music and My Voice, mixed live through each voice track's hidden tone chain;
+//! narration written, directed and voiced in the app by a voice engine that runs out of sight.
+
+mod engine;
+mod knob;
+mod media;
+mod mixer;
+mod narration;
+mod script;
+mod store;
+mod style;
+mod timeline;
+mod voices;
+
+use cueframe_core::{AssetKind, Clip, EditError, Media, Micros, Project, TrackKind};
+use iced::keyboard::{self, Key, key::Named};
+use iced::widget::{
+    Space, button, canvas, center, column, container, image, row, scrollable, slider, text,
+    text_input,
+};
+use iced::{Alignment, Background, Border, Element, Length, Subscription, Task, window};
+use media::Pcm;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use timeline::{ClipRef, Gesture, LANE_H, Timeline};
+use uuid::Uuid;
+
+const HISTORY: usize = 200;
+const IMAGE_US: Micros = 5_000_000;
+
+fn main() -> iced::Result {
+    let result = iced::application(Studio::new, Studio::update, Studio::view)
+        .title("Cueframe Studio")
+        .theme(|_: &Studio| style::theme())
+        .subscription(Studio::subscription)
+        .window_size((1440.0, 900.0))
+        .exit_on_close_request(false)
+        .run();
+    engine::stop();
+    result
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Page {
+    Editor,
+    Media,
+    Narration,
+    Voices,
+    Projects,
+}
+
+enum EngineState {
+    Starting,
+    Ready,
+    Failed(String),
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Knob {
+    Warmth,
+    Clarity,
+    Air,
+    Evenness,
+}
+
+/// A live change from a slider or knob; it joins the undo history when let go.
+#[derive(Clone, Debug)]
+enum Adjust {
+    ClipGain(f32),
+    FadeIn(f32),
+    FadeOut(f32),
+    TrackGain(Uuid, f32),
+    Tone(Uuid, Knob, f32),
+    Title(String),
+}
+
+struct Speaker {
+    sink: rodio::MixerDeviceSink,
+    timeline: Option<rodio::Player>,
+    preview: Option<rodio::Player>,
+}
+
+struct Playing {
+    started: Instant,
+    from: Micros,
+}
+
+type Imported = Result<(cueframe_core::Asset, Option<Arc<Pcm>>), String>;
+
+struct Studio {
+    dir: PathBuf,
+    project: Project,
+    history: Vec<Project>,
+    future: Vec<Project>,
+    /// The project before a slider drag began.
+    before: Option<Project>,
+    saved: Result<(), String>,
+    audio: mixer::Audio,
+    loading: HashSet<Uuid>,
+    page: Page,
+    engine: EngineState,
+    narration: narration::Narration,
+    voices: voices::Voices,
+    selected: Option<ClipRef>,
+    playhead: Micros,
+    px_per_s: f32,
+    playing: Option<Playing>,
+    speaker: Option<Speaker>,
+    notice: Option<String>,
+    exporting: bool,
+    projects: Vec<store::Listed>,
+    new_title: String,
+}
+
+#[derive(Clone, Debug)]
+enum Message {
+    EngineStarted(Result<(), String>),
+    Narration(narration::Message),
+    Voices(voices::Message),
+    Page(Page),
+    Timeline(Gesture),
+    Decoded(Uuid, Result<Arc<Pcm>, String>),
+    Import,
+    Imported(Vec<Imported>),
+    Add(Uuid, TrackKind),
+    PlayPause,
+    ToStart,
+    Frame,
+    Zoom(f32),
+    Split,
+    Delete,
+    Undo,
+    Redo,
+    Adjust(Adjust),
+    AdjustDone,
+    Mute(Uuid),
+    EditNarration,
+    Export,
+    ExportTo(Option<PathBuf>),
+    Exported(Result<PathBuf, String>),
+    NewTitle(String),
+    CreateProject,
+    OpenProject(PathBuf),
+    Key(keyboard::Event),
+    Dismiss,
+    Close,
+}
+
+impl Studio {
+    fn new() -> (Self, Task<Message>) {
+        let (dir, project, notice) = match store::last() {
+            Some((dir, project)) => (dir, project, None),
+            None => match store::create("Untitled project") {
+                Ok((dir, project)) => (dir, project, None),
+                Err(error) => (
+                    std::env::temp_dir(),
+                    Project::new("Untitled project"),
+                    Some(error),
+                ),
+            },
+        };
+        let mut studio = Self {
+            dir,
+            project,
+            history: Vec::new(),
+            future: Vec::new(),
+            before: None,
+            saved: Ok(()),
+            audio: mixer::Audio::new(),
+            loading: HashSet::new(),
+            page: Page::Editor,
+            engine: EngineState::Starting,
+            narration: narration::Narration::new(),
+            voices: voices::Voices::new(),
+            selected: None,
+            playhead: 0,
+            px_per_s: 40.0,
+            playing: None,
+            speaker: None,
+            notice,
+            exporting: false,
+            projects: Vec::new(),
+            new_title: String::new(),
+        };
+        let load = studio.load_audio();
+        (
+            studio,
+            Task::batch([load, Task::perform(engine::start(), Message::EngineStarted)]),
+        )
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        let mut subscriptions = vec![
+            window::close_requests().map(|_| Message::Close),
+            keyboard::listen().map(Message::Key),
+        ];
+        if self.playing.is_some() {
+            subscriptions.push(window::frames().map(|_| Message::Frame));
+        }
+        if self.narration.waiting() {
+            subscriptions.push(
+                iced::time::every(Duration::from_secs(1))
+                    .map(|_| Message::Narration(narration::Message::Tick)),
+            );
+        }
+        Subscription::batch(subscriptions)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::EngineStarted(Ok(())) => {
+                self.engine = EngineState::Ready;
+                self.narration.ready = true;
+                return voices::Voices::load().map(Message::Voices);
+            }
+            Message::EngineStarted(Err(error)) => self.engine = EngineState::Failed(error),
+            Message::Narration(message) => {
+                let (task, event) = self.narration.update(message);
+                match event {
+                    Some(narration::Event::Preview(audio)) => self.preview(audio.to_vec()),
+                    Some(narration::Event::Place {
+                        audio,
+                        performance,
+                        voice,
+                    }) => self.place_take(&audio, performance, &voice),
+                    None => {}
+                }
+                return task.map(Message::Narration);
+            }
+            Message::Voices(message) => {
+                let (task, event) = self.voices.update(message);
+                let mut tasks = vec![task.map(Message::Voices)];
+                match event {
+                    Some(voices::Event::Changed) => tasks.push(
+                        self.narration
+                            .voices_changed(&self.voices.profiles)
+                            .map(Message::Narration),
+                    ),
+                    Some(voices::Event::Listen(path)) => match std::fs::read(&path) {
+                        Ok(bytes) => self.preview(bytes),
+                        Err(error) => self.notice = Some(error.to_string()),
+                    },
+                    None => {}
+                }
+                return Task::batch(tasks);
+            }
+            Message::Page(page) => {
+                if page == Page::Projects {
+                    self.projects = store::list();
+                }
+                self.page = page;
+            }
+            Message::Timeline(gesture) => self.gesture(gesture),
+            Message::Decoded(id, result) => {
+                self.loading.remove(&id);
+                match result {
+                    Ok(pcm) => {
+                        self.audio.insert(id, pcm);
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::Import => return self.import(),
+            Message::Imported(results) => {
+                let before = self.project.clone();
+                for result in results {
+                    let added = result.and_then(|(asset, pcm)| {
+                        let id = asset.id;
+                        self.project.add_asset(asset).map_err(|e| e.to_string())?;
+                        if let Some(pcm) = pcm {
+                            self.audio.insert(id, pcm);
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = added {
+                        self.notice = Some(error);
+                    }
+                }
+                self.commit(before);
+            }
+            Message::Add(asset, kind) => self.add_to_timeline(asset, kind),
+            Message::PlayPause => {
+                if self.playing.is_some() {
+                    self.stop();
+                } else {
+                    self.play();
+                }
+            }
+            Message::ToStart => self.seek(0),
+            Message::Frame => {
+                if let Some(playing) = &self.playing {
+                    let elapsed = playing.started.elapsed().as_micros() as Micros;
+                    self.playhead = playing.from + elapsed;
+                    if self.playhead >= self.project.duration_us() {
+                        self.playhead = self.project.duration_us();
+                        self.stop();
+                    }
+                }
+            }
+            Message::Zoom(px) => self.px_per_s = px.clamp(5.0, 400.0),
+            Message::Split => {
+                if let Some(selected) = self.selected {
+                    let at = self.playhead;
+                    if let Some(right) =
+                        self.edit(|p| p.split_clip(selected.track, selected.clip, at))
+                    {
+                        self.selected = Some(ClipRef {
+                            track: selected.track,
+                            clip: right,
+                        });
+                    }
+                }
+            }
+            Message::Delete => {
+                if let Some(selected) = self.selected.take() {
+                    self.edit(|p| p.remove_clip(selected.track, selected.clip));
+                }
+            }
+            Message::Undo => {
+                if let Some(previous) = self.history.pop() {
+                    self.future
+                        .push(std::mem::replace(&mut self.project, previous));
+                    self.after_history();
+                }
+            }
+            Message::Redo => {
+                if let Some(next) = self.future.pop() {
+                    self.history
+                        .push(std::mem::replace(&mut self.project, next));
+                    self.after_history();
+                }
+            }
+            Message::Adjust(adjust) => self.adjust(adjust),
+            Message::AdjustDone => {
+                if let Some(before) = self.before.take() {
+                    self.commit(before);
+                }
+            }
+            Message::Mute(track) => {
+                self.edit(|p| {
+                    let found = p
+                        .tracks
+                        .iter_mut()
+                        .find(|t| t.id == track)
+                        .ok_or(EditError::TrackNotFound(track))?;
+                    found.muted = !found.muted;
+                    Ok(())
+                });
+            }
+            Message::EditNarration => {
+                let opened = self.selected.and_then(|target| {
+                    let (_, clip) = self.clip(target)?;
+                    Some((target, clip.performance.clone()?))
+                });
+                if let Some((target, performance)) = opened {
+                    self.page = Page::Narration;
+                    return self
+                        .narration
+                        .open(performance, target)
+                        .map(Message::Narration);
+                }
+            }
+            Message::Export => {
+                let dir = store::exports_dir(&self.dir);
+                let _ = std::fs::create_dir_all(&dir);
+                let name = format!("{}.wav", self.project.title);
+                return Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title("Export the mix")
+                            .set_directory(dir)
+                            .set_file_name(name)
+                            .save_file()
+                            .await
+                            .map(|f| f.path().to_path_buf())
+                    },
+                    Message::ExportTo,
+                );
+            }
+            Message::ExportTo(None) => {}
+            Message::ExportTo(Some(path)) => {
+                self.exporting = true;
+                let project = self.project.clone();
+                let audio = self.audio.clone();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            mixer::export(&project, &audio, &path).map(|()| path)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    Message::Exported,
+                );
+            }
+            Message::Exported(result) => {
+                self.exporting = false;
+                self.notice = Some(match result {
+                    Ok(path) => format!("Exported {}", path.display()),
+                    Err(error) => error,
+                });
+            }
+            Message::NewTitle(title) => self.new_title = title,
+            Message::CreateProject => {
+                let title = if self.new_title.trim().is_empty() {
+                    "Untitled project".to_owned()
+                } else {
+                    self.new_title.trim().to_owned()
+                };
+                match store::create(&title) {
+                    Ok((dir, project)) => {
+                        self.new_title.clear();
+                        return self.switch(dir, project);
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::OpenProject(dir) => match store::open(&dir) {
+                Ok(project) => return self.switch(dir, project),
+                Err(error) => self.notice = Some(error),
+            },
+            Message::Key(event) => return self.key(&event),
+            Message::Dismiss => self.notice = None,
+            Message::Close => {
+                engine::stop();
+                return iced::exit();
+            }
+        }
+        Task::none()
+    }
+
+    fn import(&self) -> Task<Message> {
+        let dir = self.dir.clone();
+        Task::perform(
+            async move {
+                let Some(files) = rfd::AsyncFileDialog::new()
+                    .set_title("Import sound or pictures")
+                    .add_filter("Sound and pictures", &store::accepted_extensions())
+                    .pick_files()
+                    .await
+                else {
+                    return Vec::new();
+                };
+                let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
+                tokio::task::spawn_blocking(move || {
+                    paths
+                        .iter()
+                        .map(|path| {
+                            store::import(&dir, path).map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
+                        })
+                        .collect()
+                })
+                .await
+                .unwrap_or_default()
+            },
+            Message::Imported,
+        )
+    }
+
+    fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
+        let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+            return Task::none();
+        };
+        if !matches!(self.page, Page::Editor | Page::Media) {
+            return Task::none();
+        }
+        let message = match key.as_ref() {
+            Key::Named(Named::Space) => Message::PlayPause,
+            Key::Named(Named::Delete | Named::Backspace) => Message::Delete,
+            Key::Named(Named::Home) => Message::ToStart,
+            Key::Character("z") if modifiers.command() && modifiers.shift() => Message::Redo,
+            Key::Character("z") if modifiers.command() => Message::Undo,
+            Key::Character("s") if !modifiers.command() => Message::Split,
+            Key::Character("=" | "+") => Message::Zoom(self.px_per_s * 1.25),
+            Key::Character("-") => Message::Zoom(self.px_per_s / 1.25),
+            _ => return Task::none(),
+        };
+        self.update(message)
+    }
+
+    fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
+        self.stop();
+        self.dir = dir;
+        self.project = project;
+        self.history.clear();
+        self.future.clear();
+        self.before = None;
+        self.audio.clear();
+        self.loading.clear();
+        self.selected = None;
+        self.playhead = 0;
+        self.page = Page::Editor;
+        self.saved = Ok(());
+        self.load_audio()
+    }
+
+    /// Decodes every sound in the library that is not loaded yet, off the UI thread.
+    fn load_audio(&mut self) -> Task<Message> {
+        let wanted: Vec<_> = self
+            .project
+            .assets
+            .iter()
+            .filter(|a| a.kind == AssetKind::Audio)
+            .filter(|a| !self.audio.contains_key(&a.id) && !self.loading.contains(&a.id))
+            .map(|a| (a.id, store::media_path(&self.dir, a)))
+            .collect();
+        let mut tasks = Vec::new();
+        for (id, path) in wanted {
+            self.loading.insert(id);
+            tasks.push(Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || media::decode(&path).map(Arc::new))
+                        .await
+                        .map_err(|e| e.to_string())?
+                },
+                move |result| Message::Decoded(id, result),
+            ));
+        }
+        Task::batch(tasks)
+    }
+
+    fn clip(&self, at: ClipRef) -> Option<(&cueframe_core::Track, &Clip)> {
+        let track = self.project.tracks.iter().find(|t| t.id == at.track)?;
+        Some((track, track.clips.iter().find(|c| c.id == at.clip)?))
+    }
+
+    fn clip_mut(&mut self, at: ClipRef) -> Option<&mut Clip> {
+        self.project
+            .tracks
+            .iter_mut()
+            .find(|t| t.id == at.track)?
+            .clips
+            .iter_mut()
+            .find(|c| c.id == at.clip)
+    }
+
+    /// Applies a change as one undo step, or explains why it was refused.
+    fn edit<T>(&mut self, change: impl FnOnce(&mut Project) -> Result<T, EditError>) -> Option<T> {
+        let before = self.project.clone();
+        match change(&mut self.project) {
+            Ok(value) => {
+                self.commit(before);
+                Some(value)
+            }
+            Err(error) => {
+                self.project = before;
+                self.notice = Some(error.to_string());
+                None
+            }
+        }
+    }
+
+    fn commit(&mut self, before: Project) {
+        if before == self.project {
+            return;
+        }
+        self.history.push(before);
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        self.future.clear();
+        self.saved = store::save(&self.dir, &self.project);
+        self.restart();
+    }
+
+    fn after_history(&mut self) {
+        if self.selected.is_some_and(|s| self.clip(s).is_none()) {
+            self.selected = None;
+        }
+        self.saved = store::save(&self.dir, &self.project);
+        self.restart();
+    }
+
+    fn adjust(&mut self, adjust: Adjust) {
+        if self.before.is_none() {
+            self.before = Some(self.project.clone());
+        }
+        match adjust {
+            Adjust::ClipGain(db) => {
+                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
+                    clip.gain_db = db;
+                }
+            }
+            Adjust::FadeIn(seconds) => {
+                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
+                    clip.fade_in_us =
+                        ((seconds * 1e6) as Micros).min(clip.duration_us - clip.fade_out_us);
+                }
+            }
+            Adjust::FadeOut(seconds) => {
+                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
+                    clip.fade_out_us =
+                        ((seconds * 1e6) as Micros).min(clip.duration_us - clip.fade_in_us);
+                }
+            }
+            Adjust::TrackGain(id, db) => {
+                if let Some(track) = self.project.tracks.iter_mut().find(|t| t.id == id) {
+                    track.gain_db = db;
+                }
+            }
+            Adjust::Tone(id, knob, value) => {
+                if let Some(track) = self.project.tracks.iter_mut().find(|t| t.id == id) {
+                    match knob {
+                        Knob::Warmth => track.tone.warmth = value,
+                        Knob::Clarity => track.tone.clarity = value,
+                        Knob::Air => track.tone.air = value,
+                        Knob::Evenness => track.tone.evenness = value,
+                    }
+                }
+            }
+            Adjust::Title(title) => {
+                if !title.trim().is_empty() {
+                    self.project.title = title.chars().take(200).collect();
+                }
+            }
+        }
+    }
+
+    fn gesture(&mut self, gesture: Gesture) {
+        match gesture {
+            Gesture::Select(clip) => self.selected = Some(clip),
+            Gesture::Background(at) => {
+                self.selected = None;
+                self.seek(at);
+            }
+            Gesture::Seek(at) => self.seek(at),
+            Gesture::Move { clip, to, start } => {
+                if self
+                    .edit(|p| p.move_clip(clip.track, clip.clip, to, start))
+                    .is_some()
+                {
+                    self.selected = Some(ClipRef {
+                        track: to,
+                        clip: clip.clip,
+                    });
+                }
+            }
+            Gesture::Trim { clip, start, end } => {
+                self.edit(|p| p.trim_clip(clip.track, clip.clip, start, end));
+            }
+        }
+    }
+
+    fn seek(&mut self, at: Micros) {
+        self.playhead = at;
+        self.restart();
+    }
+
+    /// The first free spot on a track at or after `at` for something `len` long.
+    fn free_start(&self, track: Uuid, at: Micros, len: Micros) -> Micros {
+        let Ok(track) = self.project.track(track) else {
+            return at;
+        };
+        let clashes = track
+            .clips
+            .iter()
+            .any(|c| c.start_us < at + len && at < c.end_us());
+        if clashes { track.end_us() } else { at }
+    }
+
+    fn add_to_timeline(&mut self, asset: Uuid, kind: TrackKind) {
+        let Some(found) = self.project.asset(asset).cloned() else {
+            return;
+        };
+        let Some(track) = self
+            .project
+            .tracks
+            .iter()
+            .find(|t| t.kind == kind)
+            .map(|t| t.id)
+        else {
+            self.notice = Some("This project has no track for that.".into());
+            return;
+        };
+        let len = found.duration_us.unwrap_or(IMAGE_US);
+        let start = self.free_start(track, self.playhead, len);
+        let media = found.kind.media();
+        if let Some(clip) =
+            self.edit(|p| p.insert_clip(track, media, Clip::new(asset, start, 0, len)))
+        {
+            self.selected = Some(ClipRef { track, clip });
+            self.page = Page::Editor;
+        }
+    }
+
+    fn place_take(&mut self, audio: &[u8], performance: cueframe_core::Performance, voice: &str) {
+        let name = if voice.is_empty() {
+            "Narration".to_owned()
+        } else {
+            format!("Narration · {voice}")
+        };
+        let target = self.narration.target.filter(|t| self.clip(*t).is_some());
+        let Some(narration_track) = self
+            .project
+            .tracks
+            .iter()
+            .find(|t| t.kind == TrackKind::Narration)
+            .map(|t| t.id)
+        else {
+            self.notice = Some("This project has no Narration track.".into());
+            return;
+        };
+        let (asset, pcm) = match store::add_wav(&self.dir, &name, audio) {
+            Ok(stored) => stored,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        };
+        let (id, len) = (asset.id, asset.duration_us.unwrap_or(IMAGE_US));
+        self.audio.insert(id, Arc::new(pcm));
+        let (track, start) = match target {
+            Some(t) => (t.track, self.clip(t).map_or(0, |(_, c)| c.start_us)),
+            None => (
+                narration_track,
+                self.free_start(narration_track, self.playhead, len),
+            ),
+        };
+        let placed = self.edit(|p| {
+            p.add_asset(asset)?;
+            if let Some(t) = target {
+                p.remove_clip(t.track, t.clip)?;
+            }
+            let mut clip = Clip::new(id, start, 0, len);
+            clip.performance = Some(performance);
+            p.insert_clip(track, Media::Audio, clip)
+        });
+        if let Some(clip) = placed {
+            let at = ClipRef { track, clip };
+            self.selected = Some(at);
+            self.narration.placed(at);
+        }
+    }
+
+    fn speaker(&mut self) -> Option<&mut Speaker> {
+        if self.speaker.is_none() {
+            match rodio::DeviceSinkBuilder::open_default_sink() {
+                Ok(mut sink) => {
+                    sink.log_on_drop(false);
+                    self.speaker = Some(Speaker {
+                        sink,
+                        timeline: None,
+                        preview: None,
+                    });
+                }
+                Err(error) => {
+                    self.notice = Some(format!("No sound output: {error}"));
+                    return None;
+                }
+            }
+        }
+        self.speaker.as_mut()
+    }
+
+    fn play(&mut self) {
+        if self.playhead >= self.project.duration_us() {
+            self.playhead = 0;
+        }
+        let mix = mixer::Mix::new(&self.project, &self.audio, self.playhead);
+        let from = self.playhead;
+        let Some(speaker) = self.speaker() else {
+            return;
+        };
+        speaker.preview = None;
+        let player = rodio::Player::connect_new(speaker.sink.mixer());
+        player.append(mixer::Playback::new(mix));
+        speaker.timeline = Some(player);
+        self.playing = Some(Playing {
+            started: Instant::now(),
+            from,
+        });
+    }
+
+    fn stop(&mut self) {
+        if let Some(speaker) = &mut self.speaker {
+            speaker.timeline = None;
+        }
+        self.playing = None;
+    }
+
+    /// Picks up an edit or a seek while playing.
+    fn restart(&mut self) {
+        if self.playing.is_some() {
+            self.play();
+        }
+    }
+
+    fn preview(&mut self, bytes: Vec<u8>) {
+        self.stop();
+        let source = match rodio::Decoder::new(std::io::Cursor::new(bytes)) {
+            Ok(source) => source,
+            Err(error) => {
+                self.notice = Some(format!("Could not play that: {error}"));
+                return;
+            }
+        };
+        if let Some(speaker) = self.speaker() {
+            let player = rodio::Player::connect_new(speaker.sink.mixer());
+            player.append(source);
+            speaker.preview = Some(player);
+        }
+    }
+
+    fn view(&self) -> Element<'_, Message> {
+        let page = match self.page {
+            Page::Editor => self.editor(),
+            Page::Media => self.media(),
+            Page::Narration => self
+                .narration
+                .view(&self.voices.profiles)
+                .map(Message::Narration),
+            Page::Voices => self
+                .voices
+                .view(matches!(self.engine, EngineState::Ready))
+                .map(Message::Voices),
+            Page::Projects => self.projects(),
+        };
+        let mut body = column![
+            self.top_bar(),
+            row![self.sidebar(), page].height(Length::Fill)
+        ];
+        if let Some(notice) = &self.notice {
+            body = body.push(
+                container(
+                    row![
+                        text(notice).size(13).width(Length::Fill),
+                        button(text("Dismiss").size(12))
+                            .style(style::ghost)
+                            .on_press(Message::Dismiss),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .padding([8, 16])
+                .style(style::panel),
+            );
+        }
+        container(body)
+            .style(|_| container::Style {
+                background: Some(Background::Color(style::BACKGROUND)),
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    fn top_bar(&self) -> Element<'_, Message> {
+        let saved = match &self.saved {
+            Ok(()) => style::label("Saved"),
+            Err(error) => text(error).size(12).color(style::DANGER).into(),
+        };
+        container(
+            row![
+                text("▶").size(18).color(style::ACCENT),
+                text("Cueframe Studio").size(16).font(style::BOLD),
+                container(Space::new().width(1).height(20)).style(|_| container::Style {
+                    background: Some(Background::Color(style::LINE)),
+                    ..container::Style::default()
+                }),
+                button(text(&self.project.title).size(14))
+                    .style(style::nav(self.page == Page::Projects))
+                    .on_press(Message::Page(Page::Projects)),
+                Space::new().width(Length::Fill),
+                button(text("Undo").size(13))
+                    .style(style::ghost)
+                    .on_press_maybe((!self.history.is_empty()).then_some(Message::Undo)),
+                button(text("Redo").size(13))
+                    .style(style::ghost)
+                    .on_press_maybe((!self.future.is_empty()).then_some(Message::Redo)),
+                saved,
+                button(
+                    text(if self.exporting {
+                        "Exporting…"
+                    } else {
+                        "Export audio"
+                    })
+                    .size(13)
+                )
+                .padding([7, 14])
+                .style(style::primary)
+                .on_press_maybe((!self.exporting).then_some(Message::Export)),
+            ]
+            .spacing(12)
+            .align_y(Alignment::Center),
+        )
+        .padding([8, 16])
+        .width(Length::Fill)
+        .style(style::panel)
+        .into()
+    }
+
+    fn sidebar(&self) -> Element<'_, Message> {
+        let nav = |label, page| {
+            button(text(label).size(14))
+                .width(Length::Fill)
+                .padding([9, 14])
+                .style(style::nav(self.page == page))
+                .on_press(Message::Page(page))
+        };
+        let clips: usize = self.project.tracks.iter().map(|t| t.clips.len()).sum();
+        let stat = |name, value: String| {
+            row![
+                text(name).size(13).color(style::MUTED).width(Length::Fill),
+                text(value).size(13)
+            ]
+        };
+        let (dot, status) = match &self.engine {
+            EngineState::Starting => (style::MUTED, "Voice engine starting…".to_owned()),
+            EngineState::Ready => (style::ACCENT, "Voice engine ready".to_owned()),
+            EngineState::Failed(error) => (style::DANGER, error.clone()),
+        };
+        container(
+            column![
+                column![
+                    text(&self.project.title).size(15).font(style::BOLD),
+                    style::label(format!(
+                        "{} · {} clips",
+                        style::time(self.project.duration_us()),
+                        clips
+                    )),
+                ]
+                .spacing(2),
+                Space::new().height(14),
+                nav("Editor", Page::Editor),
+                nav("Media", Page::Media),
+                nav("Narration", Page::Narration),
+                nav("Voices", Page::Voices),
+                Space::new().height(18),
+                style::label("PROJECT"),
+                stat("Media", self.project.assets.len().to_string()),
+                stat("Tracks", self.project.tracks.len().to_string()),
+                stat("Voices", self.voices.profiles.len().to_string()),
+                Space::new().height(Length::Fill),
+                row![
+                    text("●").size(10).color(dot),
+                    text(status).size(11).color(style::MUTED)
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            ]
+            .spacing(4),
+        )
+        .width(220)
+        .height(Length::Fill)
+        .padding(16)
+        .style(style::panel)
+        .into()
+    }
+
+    fn editor(&self) -> Element<'_, Message> {
+        let program = Timeline {
+            project: &self.project,
+            audio: &self.audio,
+            px_per_s: self.px_per_s,
+            playhead: self.playhead,
+            selected: self.selected,
+        };
+        let (width, height) = (program.width(), program.height());
+        let lanes =
+            Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
+        let headers = self.project.tracks.iter().fold(
+            column![Space::new().height(timeline::RULER_H)],
+            |c, track| {
+                c.push(
+                    container(
+                        column![
+                            text(&track.name).size(13).font(style::BOLD),
+                            button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
+                                .padding([2, 8])
+                                .style(style::chip(track.muted))
+                                .on_press(Message::Mute(track.id)),
+                        ]
+                        .spacing(4),
+                    )
+                    .height(LANE_H)
+                    .padding([8, 12])
+                    .width(Length::Fill),
+                )
+            },
+        );
+        let timeline = row![
+            container(headers).width(140).style(style::panel),
+            scrollable(lanes)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().spacing(2)
+                ))
+                .width(Length::Fill),
+        ]
+        .height(height + 12.0);
+
+        let play = if self.playing.is_some() {
+            "❚❚"
+        } else {
+            "▶"
+        };
+        let transport = row![
+            button(text("⏮").size(14))
+                .style(style::ghost)
+                .on_press(Message::ToStart),
+            button(text(play).size(14))
+                .style(style::primary)
+                .on_press(Message::PlayPause),
+            text(format!(
+                "{} / {}",
+                style::time(self.playhead),
+                style::time(self.project.duration_us())
+            ))
+            .size(13),
+            Space::new().width(Length::Fill),
+            button(text("Split").size(13))
+                .style(style::ghost)
+                .on_press_maybe(self.selected.map(|_| Message::Split)),
+            button(text("Delete").size(13))
+                .style(style::ghost)
+                .on_press_maybe(self.selected.map(|_| Message::Delete)),
+            Space::new().width(16),
+            button(text("−").size(14))
+                .style(style::ghost)
+                .on_press(Message::Zoom(self.px_per_s / 1.25)),
+            slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(120),
+            button(text("+").size(14))
+                .style(style::ghost)
+                .on_press(Message::Zoom(self.px_per_s * 1.25)),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+
+        let main = column![
+            self.preview_view(),
+            container(transport).padding([8, 16]),
+            timeline,
+        ];
+        row![container(main).width(Length::Fill), self.inspector()].into()
+    }
+
+    fn preview_view(&self) -> Element<'_, Message> {
+        let picture = self
+            .project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video)
+            .flat_map(|t| &t.clips)
+            .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())
+            .and_then(|c| self.project.asset(c.asset_id))
+            .filter(|a| a.kind == AssetKind::Image);
+        let content: Element<'_, Message> = match picture {
+            Some(asset) => image(store::media_path(&self.dir, asset))
+                .content_fit(iced::ContentFit::Contain)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            None => center(
+                column![
+                    text("Nothing on the Video track here").size(15),
+                    style::label(
+                        "Import screenshots or pictures under Media and add them to Video."
+                    ),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .into(),
+        };
+        container(content)
+            .padding(16)
+            .height(Length::FillPortion(1))
+            .width(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(Background::Color(iced::color!(0x0b_0d_0e))),
+                border: Border::default().color(style::LINE).width(1),
+                ..container::Style::default()
+            })
+            .into()
+    }
+
+    fn inspector(&self) -> Element<'_, Message> {
+        let parts = if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
+            self.clip_panel(track, clip)
+        } else {
+            {
+                let mut parts = column![
+                    text("Project").size(16).font(style::BOLD),
+                    text_input("Title", &self.project.title)
+                        .on_input(|t| Message::Adjust(Adjust::Title(t)))
+                        .on_submit(Message::AdjustDone)
+                        .padding(8),
+                    style::label(format!(
+                        "{} long · {} media",
+                        style::time(self.project.duration_us()),
+                        self.project.assets.len()
+                    )),
+                    style::label(
+                        "Select a clip to change its volume and fades, or its track's sound."
+                    ),
+                ]
+                .spacing(14);
+                for track in self
+                    .project
+                    .tracks
+                    .iter()
+                    .filter(|t| t.kind == TrackKind::Narration)
+                {
+                    parts = parts.push(track_panel(track));
+                }
+                parts
+            }
+        };
+        container(scrollable(parts).height(Length::Fill))
+            .width(310)
+            .height(Length::Fill)
+            .padding(18)
+            .style(style::panel)
+            .into()
+    }
+
+    fn clip_panel<'a>(
+        &'a self,
+        track: &'a cueframe_core::Track,
+        clip: &'a Clip,
+    ) -> iced::widget::Column<'a, Message> {
+        let name = self
+            .project
+            .asset(clip.asset_id)
+            .map_or("Missing media", |a| a.name.as_str());
+        let mut parts = column![
+            column![
+                text(name).size(16).font(style::BOLD),
+                style::label(format!(
+                    "{} · {} – {}",
+                    track.name,
+                    style::time(clip.start_us),
+                    style::time(clip.end_us())
+                )),
+            ]
+            .spacing(2)
+        ]
+        .spacing(14);
+        if track.kind.media() == Media::Audio {
+            let max_fade = (clip.duration_us as f32 / 1e6 / 2.0).min(5.0);
+            parts = parts
+                .push(setting(
+                    "Volume",
+                    format!("{:+.1} dB", clip.gain_db),
+                    slider(-24.0..=12.0, clip.gain_db, |v| {
+                        Message::Adjust(Adjust::ClipGain(v))
+                    })
+                    .step(0.5_f32)
+                    .on_release(Message::AdjustDone)
+                    .into(),
+                ))
+                .push(setting(
+                    "Fade in",
+                    format!("{:.1} s", clip.fade_in_us as f32 / 1e6),
+                    slider(0.0..=max_fade, clip.fade_in_us as f32 / 1e6, |v| {
+                        Message::Adjust(Adjust::FadeIn(v))
+                    })
+                    .step(0.1_f32)
+                    .on_release(Message::AdjustDone)
+                    .into(),
+                ))
+                .push(setting(
+                    "Fade out",
+                    format!("{:.1} s", clip.fade_out_us as f32 / 1e6),
+                    slider(0.0..=max_fade, clip.fade_out_us as f32 / 1e6, |v| {
+                        Message::Adjust(Adjust::FadeOut(v))
+                    })
+                    .step(0.1_f32)
+                    .on_release(Message::AdjustDone)
+                    .into(),
+                ));
+        }
+        if let Some(performance) = &clip.performance {
+            let words: String = performance.plain_text().chars().take(220).collect();
+            parts = parts.push(
+                container(
+                    column![
+                        style::heading("Script"),
+                        text(words).size(13),
+                        button(text("Edit narration").size(13))
+                            .style(style::ghost)
+                            .on_press(Message::EditNarration),
+                    ]
+                    .spacing(8),
+                )
+                .padding(12)
+                .style(style::card),
+            );
+        }
+        parts
+            .push(
+                row![
+                    button(text("Split at playhead").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::Split),
+                    button(text("Delete").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::Delete),
+                ]
+                .spacing(8),
+            )
+            .push(track_panel(track))
+    }
+
+    fn media(&self) -> Element<'_, Message> {
+        let header = row![
+            column![
+                text("Media").size(22).font(style::BOLD),
+                style::label(
+                    "Sound and pictures in this project. Files are copied in and never changed."
+                ),
+            ]
+            .spacing(2),
+            Space::new().width(Length::Fill),
+            button(text("Import…").size(13))
+                .padding([8, 16])
+                .style(style::primary)
+                .on_press(Message::Import),
+        ]
+        .align_y(Alignment::Center);
+        let cards = self
+            .project
+            .assets
+            .iter()
+            .fold(row![].spacing(12), |r, asset| {
+                r.push(self.media_card(asset))
+            });
+        let body: Element<'_, Message> = if self.project.assets.is_empty() {
+            center(
+                column![
+                    text("No media yet").size(15),
+                    style::label("Import music, voice recordings, screenshots or pictures."),
+                ]
+                .spacing(6)
+                .align_x(Alignment::Center),
+            )
+            .into()
+        } else {
+            scrollable(cards.wrap().vertical_spacing(12))
+                .height(Length::Fill)
+                .into()
+        };
+        container(column![header, body].spacing(20))
+            .padding(28)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
+    }
+
+    fn media_card<'a>(&'a self, asset: &'a cueframe_core::Asset) -> Element<'a, Message> {
+        let thumb: Element<'_, Message> = match asset.kind {
+            AssetKind::Image => image(store::media_path(&self.dir, asset))
+                .content_fit(iced::ContentFit::Cover)
+                .width(Length::Fill)
+                .height(110)
+                .into(),
+            AssetKind::Audio => center(text("♪").size(30).color(style::ACCENT))
+                .height(110)
+                .into(),
+        };
+        let add = |label, kind| {
+            button(text(label).size(11))
+                .padding([3, 8])
+                .style(style::chip(false))
+                .on_press(Message::Add(asset.id, kind))
+        };
+        let targets: Element<'_, Message> = match asset.kind {
+            AssetKind::Image => row![add("Video", TrackKind::Video)].into(),
+            AssetKind::Audio => row![
+                add("Music", TrackKind::Music),
+                add("Narration", TrackKind::Narration),
+                add("My Voice", TrackKind::Recording),
+            ]
+            .spacing(4)
+            .into(),
+        };
+        let length = asset
+            .duration_us
+            .map_or_else(|| "Picture".to_owned(), style::time);
+        container(
+            column![
+                container(thumb).style(|_| container::Style {
+                    background: Some(Background::Color(style::PANEL)),
+                    border: Border::default().rounded(8),
+                    ..container::Style::default()
+                }),
+                text(&asset.name).size(13).font(style::BOLD),
+                style::label(length),
+                style::label("Add to"),
+                targets,
+            ]
+            .spacing(6),
+        )
+        .padding(10)
+        .width(230)
+        .style(style::card)
+        .into()
+    }
+
+    fn projects(&self) -> Element<'_, Message> {
+        let list = self
+            .projects
+            .iter()
+            .fold(column![].spacing(8), |c, listed| {
+                let action: Element<'_, Message> = if listed.dir == self.dir {
+                    style::label("Open now")
+                } else {
+                    button(text("Open").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::OpenProject(listed.dir.clone()))
+                        .into()
+                };
+                c.push(
+                    container(
+                        row![
+                            column![
+                                text(&listed.title).size(14).font(style::BOLD),
+                                style::label(listed.dir.display().to_string()),
+                            ]
+                            .spacing(2)
+                            .width(Length::Fill),
+                            action,
+                        ]
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([10, 14])
+                    .style(style::card),
+                )
+            });
+        let page = column![
+            column![
+                text("Projects").size(22).font(style::BOLD),
+                style::label(format!("Saved in {}", store::root().display())),
+            ]
+            .spacing(2),
+            row![
+                text_input("New project title", &self.new_title)
+                    .on_input(Message::NewTitle)
+                    .on_submit(Message::CreateProject)
+                    .padding(8)
+                    .width(320),
+                button(text("Create project").size(13))
+                    .style(style::primary)
+                    .on_press(Message::CreateProject),
+            ]
+            .spacing(8),
+            list,
+        ]
+        .spacing(18)
+        .max_width(760);
+        scrollable(container(page).padding(28).width(Length::Fill))
+            .height(Length::Fill)
+            .into()
+    }
+}
+
+fn track_panel(track: &cueframe_core::Track) -> Element<'_, Message> {
+    let id = track.id;
+    let mut panel = column![
+        row![
+            style::heading(format!("{} track", track.name)),
+            Space::new().width(Length::Fill),
+            button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
+                .padding([2, 8])
+                .style(style::chip(track.muted))
+                .on_press(Message::Mute(id)),
+        ]
+        .align_y(Alignment::Center),
+        setting(
+            "Track volume",
+            format!("{:+.1} dB", track.gain_db),
+            slider(-24.0..=12.0, track.gain_db, move |v| {
+                Message::Adjust(Adjust::TrackGain(id, v))
+            })
+            .step(0.5_f32)
+            .on_release(Message::AdjustDone)
+            .into(),
+        ),
+    ]
+    .spacing(12);
+    if matches!(track.kind, TrackKind::Narration | TrackKind::Recording) {
+        let tone = track.tone;
+        let voice = cueframe_core::Tone::VOICE;
+        let knob = move |label: &'static str, which: Knob, value: f32, min: f32, reset: f32| {
+            let shown = if min < 0.0 {
+                format!("{:+.0}", value * 100.0)
+            } else {
+                format!("{:.0}%", value * 100.0)
+            };
+            column![
+                canvas(knob::Knob {
+                    value,
+                    min,
+                    reset,
+                    enabled: true,
+                    turned: Box::new(move |v| Message::Adjust(Adjust::Tone(id, which, v))),
+                    released: Message::AdjustDone,
+                })
+                .width(58)
+                .height(58),
+                text(label).size(12),
+                style::label(shown),
+            ]
+            .spacing(2)
+            .align_x(Alignment::Center)
+            .width(Length::Fill)
+        };
+        panel = panel
+            .push(style::label(
+                "Shape the voice. Drag a knob up or down; double-click resets it.",
+            ))
+            .push(
+                column![
+                    row![
+                        knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
+                        knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
+                    ],
+                    row![
+                        knob("Air", Knob::Air, tone.air, -1.0, voice.air),
+                        knob(
+                            "Evenness",
+                            Knob::Evenness,
+                            tone.evenness,
+                            0.0,
+                            voice.evenness
+                        ),
+                    ],
+                ]
+                .spacing(10),
+            );
+    }
+    container(panel).padding(12).style(style::card).into()
+}
+
+fn setting<'a>(
+    name: &'a str,
+    value: String,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    column![
+        row![
+            text(name).size(12).color(style::MUTED).width(Length::Fill),
+            text(value).size(12)
+        ],
+        control
+    ]
+    .spacing(6)
+    .into()
+}

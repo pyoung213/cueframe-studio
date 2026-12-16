@@ -20,6 +20,7 @@ pub const MIN_CLIP_US: Micros = 10_000;
 pub const GAIN_DB_RANGE: std::ops::RangeInclusive<f32> = -60.0..=24.0;
 const MAX_TRACKS: usize = 64;
 const MAX_CLIPS_PER_TRACK: usize = 2_000;
+const MAX_ASSETS: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditError {
@@ -82,6 +83,56 @@ impl TrackKind {
             Self::Video => Media::Video,
             Self::Narration | Self::Music | Self::Recording => Media::Audio,
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Audio,
+    /// A still picture, such as a screenshot. It can be shown for any length.
+    Image,
+}
+
+impl AssetKind {
+    pub fn media(self) -> Media {
+        match self {
+            Self::Audio => Media::Audio,
+            Self::Image => Media::Video,
+        }
+    }
+}
+
+/// A file in the project's media library. Files are copied in and never changed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: AssetKind,
+    /// Path inside the project's media folder.
+    pub file: String,
+    /// Length of the source. Images have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_us: Option<Micros>,
+}
+
+impl Asset {
+    fn validate(&self) -> Result<(), EditError> {
+        if self.name.trim().is_empty() || self.name.chars().count() > 200 {
+            return invalid("Media needs a name of up to 200 characters.");
+        }
+        let path = std::path::Path::new(&self.file);
+        let inside = !self.file.is_empty()
+            && path
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !inside {
+            return invalid("Media files must stay inside the project's media folder.");
+        }
+        if self.duration_us.is_some_and(|d| d < MIN_CLIP_US) {
+            return invalid("Media must last at least 10 ms.");
+        }
+        Ok(())
     }
 }
 
@@ -246,6 +297,9 @@ pub struct Project {
     pub id: Uuid,
     pub title: String,
     pub tracks: Vec<Track>,
+    /// The media library. Older files have none.
+    #[serde(default)]
+    pub assets: Vec<Asset>,
 }
 
 impl Project {
@@ -259,7 +313,9 @@ impl Project {
                 Track::new(TrackKind::Video, "Video"),
                 Track::new(TrackKind::Narration, "Narration"),
                 Track::new(TrackKind::Music, "Music"),
+                Track::new(TrackKind::Recording, "My Voice"),
             ],
+            assets: Vec::new(),
         }
     }
 
@@ -279,6 +335,22 @@ impl Project {
             .iter_mut()
             .find(|t| t.id == id)
             .ok_or(EditError::TrackNotFound(id))
+    }
+
+    pub fn asset(&self, id: Uuid) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.id == id)
+    }
+
+    pub fn add_asset(&mut self, asset: Asset) -> Result<(), EditError> {
+        asset.validate()?;
+        if self.assets.len() >= MAX_ASSETS {
+            return invalid("A project holds up to 10,000 media files.");
+        }
+        if self.asset(asset.id).is_some() {
+            return invalid("That media is already in the project.");
+        }
+        self.assets.push(asset);
+        Ok(())
     }
 
     pub fn add_track(&mut self, kind: TrackKind, name: &str) -> Result<Uuid, EditError> {
@@ -418,6 +490,15 @@ impl Project {
             return invalid("A project holds up to 64 tracks.");
         }
         let mut ids = std::collections::HashSet::new();
+        if self.assets.len() > MAX_ASSETS {
+            return invalid("A project holds up to 10,000 media files.");
+        }
+        for asset in &self.assets {
+            asset.validate()?;
+            if !ids.insert(asset.id) {
+                return invalid("Media ids must be unique.");
+            }
+        }
         for track in &self.tracks {
             track.validate()?;
             let unique = ids.insert(track.id) && track.clips.iter().all(|c| ids.insert(c.id));

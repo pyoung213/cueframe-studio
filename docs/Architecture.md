@@ -1,13 +1,13 @@
 # Architecture
 
-One app on every platform: our own Rust UI (to build) over a Rust core for all project rules and
-audio, with Voicebox's Python server running headless as the voice engine.
+One app on every platform: Cueframe Studio, an iced app over a Rust core for all project rules
+and audio, with Voicebox's Python server running headless as the voice engine.
 
 ```text
-Rust UI (to build) ──▶ cueframe-core   (projects, tracks, clips)
-MCP client ─────────▶ cueframe-audio  (effect chains) ─▶ dsp
-        │           ──▶ storage / capture / export   (to build)
-        └──HTTP, localhost──▶ voice engine (Voicebox backend, Python, headless)
+cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips, performance)
+                       ──▶ cueframe-audio  (tone chains) ─▶ dsp
+                       ──▶ rodio/symphonia (decode, output)
+        └──HTTP, localhost──▶ voice engine (Voicebox backend, Python, headless, started by the app)
                                    └──subprocess──▶ cueframe (performance rules, rendering)
 ```
 
@@ -15,10 +15,44 @@ MCP client ─────────▶ cueframe-audio  (effect chains) ─▶
 
 | Crate | Owns | May depend on |
 |---|---|---|
-| `cueframe-core` | Project values, track kinds, clip timing, edit operations and their validation, project JSON | serde, uuid |
+| `cueframe-studio` | The app: pages, timeline canvas, mixer, project storage, voice-engine client and supervisor | core, audio, iced, rodio, reqwest, rfd |
+| `cueframe-core` | Project values, media library, track kinds, clip timing, edit operations and their validation, project JSON | serde, uuid |
 | `cueframe-audio` | Chain specs (JSON, schema 1), building and running chains, offline render | dsp, serde |
 | `dsp` | Filters, dynamics, EQ, limiter, reverb, pitch and more; allocation-free | std |
 | `cueframe-cli` | The `cueframe` binary: one JSON request on stdin, one JSON answer on stdout, `{"error"}` and exit 1 on failure | core, audio, hound |
+
+## The app
+
+`crates/app` is one iced window: a top bar (project, undo/redo, save state, export), a sidebar
+(Editor, Media, Narration, Voices) and the page.
+
+- **Editor.** Preview of the picture under the playhead, transport, and the timeline canvas
+  (`timeline.rs`): a scrubbable ruler, one lane per track, waveforms from 10 ms peaks. Dragging a
+  clip moves it (across lanes of the same media), dragging an edge trims it, and both snap to clip
+  edges and the playhead. Every edit goes through `cueframe-core`, so a refused edit changes
+  nothing and says why. The inspector edits clip volume and fades, track volume and mute, and the
+  tone knobs; a slider or knob drag is one undo step.
+- **Media.** Import copies a file into the project's `media/` folder under a new name and records
+  it as an asset; audio is decoded once on import, so files that can't play are refused.
+- **Narration.** The performance editor: Write for the words, Direct for cues, feelings and pitch
+  on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
+  word offsets). Generate asks the engine for a clean take; Place puts it on the Narration track
+  with its performance, or replaces the clip it was opened from.
+- **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice from a
+  recording, transcribed by the engine, edited by you, optionally fixed by AI, then created.
+
+**Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
+Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
+refused on open and never rewritten.
+
+**Sound.** `mixer.rs` mixes all unmuted audio tracks at 48 kHz stereo, block by block: clip gain
+and fades, each Narration and My Voice track through `voice_chain(tone)`, track gain, then a hard
+clip at full scale. Playback streams that mix to the default output; Export renders the same mix
+to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
+
+**Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
+`backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
+it on quit.
 
 ## Timeline model
 
@@ -80,21 +114,17 @@ engine in the installed app, else the workspace's `target/` build):
   runs it through the voice chain into a `tone` version that becomes the default.
 - `GET /narration/tone` → `tone`: the voice default (`Tone::VOICE`). The same command checks a
   tone before any synthesis starts.
-- `PUT /narration/{id}/tone` re-renders a finished narration's clean take with new knobs and
+- `PUT /narration/{id}/tone` (not used by the app, which applies tone live in its mixer) re-renders a finished narration's clean take with new knobs and
   replaces its previous tone version, so turning a knob never re-synthesizes or piles up files.
   Tone versions are marked with the effect type `cueframe_tone`.
 
-The prototype Narration page in Voicebox's React app (`app/src/components/NarrationTab`), not used
-by the studio but kept as the reference for the Rust UI, keeps its draft in local storage. Selections
-snap to whole words; a caret after a word places a cue after its punctuation. The **Sound** knobs
-(drag up or down, arrow keys, double-click to reset) re-tone the page's last take 400 ms after the
-last move and play it; a move while that take is still generating applies once it finishes.
+The app generates takes without a tone: the Narration track's knobs shape them live.
 
 ## Voice
 
 Voicebox runs TTS, cloning and transcription in its Python backend (MLX on Apple Silicon, PyTorch
-elsewhere). The plan is in [Roadmap](Roadmap.md): first launch it as a sidecar behind the studio's
-own shell, then move inference into Rust so voices work on iOS and Android and the Python runtime
+elsewhere). The app starts it out of sight (see The app). The plan in [Roadmap](Roadmap.md) is to
+move inference into Rust so voices work on iOS and Android and the Python runtime
 and its GPL parts leave the shipped app.
 
 The voice library is Voicebox's profiles: record, capture or upload a sample, transcribe it with

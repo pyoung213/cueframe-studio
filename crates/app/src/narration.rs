@@ -1,0 +1,686 @@
+//! Narration: write the words, direct how they are performed, generate a take with a voice,
+//! and put it on the Narration track. A narration clip on the timeline opens here again.
+
+use crate::engine::{self, GenerateError, MissingModel, Profile};
+use crate::script::{self, Mark, Script};
+use crate::style;
+use crate::timeline::ClipRef;
+use cueframe_core::Performance;
+use cueframe_core::performance::{Cue, Emotion, Part, Style};
+use iced::advanced::text::highlighter::Format;
+use iced::widget::{Space, button, column, container, pick_list, row, slider, text, text_editor};
+use iced::{Alignment, Element, Font, Length, Task, Theme, color};
+use std::ops::Range;
+use std::sync::Arc;
+
+const EMOTIONS: [Emotion; 9] = [
+    Emotion::Neutral,
+    Emotion::Happy,
+    Emotion::Sad,
+    Emotion::Angry,
+    Emotion::Excited,
+    Emotion::Calm,
+    Emotion::Surprised,
+    Emotion::Sarcastic,
+    Emotion::Whisper,
+];
+
+const CUES: [Cue; 8] = [
+    Cue::Breath,
+    Cue::Pause { ms: 500 },
+    Cue::Laugh,
+    Cue::Chuckle,
+    Cue::Sigh,
+    Cue::Cough,
+    Cue::Gasp,
+    Cue::ClearThroat,
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Write,
+    Direct,
+}
+
+pub enum Take {
+    Empty,
+    Queuing,
+    NeedsModel(MissingModel),
+    Downloading(MissingModel),
+    Generating(String),
+    Ready(Arc<Vec<u8>>),
+    Failed(String),
+}
+
+pub struct Narration {
+    pub ready: bool,
+    /// The narration clip being edited, if it was opened from the timeline.
+    pub target: Option<ClipRef>,
+    voice: Option<Profile>,
+    mode: Mode,
+    words: text_editor::Content,
+    shown: text_editor::Content,
+    performance: Performance,
+    script: Script,
+    marks: Vec<Vec<(Range<usize>, Mark)>>,
+    selection: (usize, usize),
+    cue: Option<usize>,
+    style: Style,
+    unsupported: Vec<String>,
+    take: Take,
+    notice: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Message {
+    PickVoice(Profile),
+    Mode(Mode),
+    Write(text_editor::Action),
+    Direct(text_editor::Action),
+    Emotion(Emotion),
+    Pitch(f32),
+    PitchDone,
+    InsertCue(Cue),
+    RemoveCue,
+    Unsupported(Result<Vec<String>, String>),
+    Generate,
+    Queued(Result<String, GenerateError>),
+    Download,
+    DownloadStarted(Result<(), String>),
+    Tick,
+    Progress(Result<engine::Generation, String>),
+    Downloaded(Result<bool, String>),
+    Audio(Result<Vec<u8>, String>),
+    Preview,
+    Place,
+    New,
+}
+
+/// What the narration page asks of the rest of the app.
+pub enum Event {
+    Preview(Arc<Vec<u8>>),
+    Place {
+        audio: Arc<Vec<u8>>,
+        performance: Performance,
+        voice: String,
+    },
+}
+
+impl Narration {
+    pub fn new() -> Self {
+        Self {
+            ready: false,
+            target: None,
+            voice: None,
+            mode: Mode::Write,
+            words: text_editor::Content::new(),
+            shown: text_editor::Content::new(),
+            performance: Performance::default(),
+            script: Script::default(),
+            marks: Vec::new(),
+            selection: (0, 0),
+            cue: None,
+            style: Style::default(),
+            unsupported: Vec::new(),
+            take: Take::Empty,
+            notice: None,
+        }
+    }
+
+    /// Opens a narration clip's script for another take.
+    pub fn open(&mut self, performance: Performance, target: ClipRef) -> Task<Message> {
+        *self = Self {
+            ready: self.ready,
+            voice: self.voice.take(),
+            target: Some(target),
+            words: text_editor::Content::with_text(&performance.plain_text()),
+            performance,
+            mode: Mode::Direct,
+            ..Self::new()
+        };
+        self.refresh();
+        self.check()
+    }
+
+    pub fn voices_changed(&mut self, voices: &[Profile]) -> Task<Message> {
+        let keep = self.voice.as_ref().filter(|v| voices.contains(v)).cloned();
+        self.voice = keep.or_else(|| voices.first().cloned());
+        self.check()
+    }
+
+    pub fn waiting(&self) -> bool {
+        matches!(self.take, Take::Generating(_) | Take::Downloading(_))
+    }
+
+    #[allow(clippy::too_many_lines)]
+    pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
+        let task = match message {
+            Message::PickVoice(voice) => {
+                self.voice = Some(voice);
+                self.check()
+            }
+            Message::Mode(Mode::Write) => {
+                self.mode = Mode::Write;
+                Task::none()
+            }
+            Message::Mode(Mode::Direct) => {
+                self.sync_words();
+                if self.performance.parts.is_empty() {
+                    self.notice = Some("Write some narration first.".into());
+                    Task::none()
+                } else {
+                    self.mode = Mode::Direct;
+                    self.refresh();
+                    self.check()
+                }
+            }
+            Message::Write(action) => {
+                self.words.perform(action);
+                Task::none()
+            }
+            Message::Direct(action) => {
+                // The words are fixed here; only moving and selecting get through.
+                if !action.is_edit() {
+                    self.shown.perform(action);
+                    self.read_selection();
+                }
+                Task::none()
+            }
+            Message::Emotion(emotion) => {
+                self.style.emotion = emotion;
+                self.apply_style()
+            }
+            Message::Pitch(pitch) => {
+                self.style.pitch_semitones = pitch;
+                Task::none()
+            }
+            Message::PitchDone => self.apply_style(),
+            Message::InsertCue(cue) => {
+                let at = self.selection.1;
+                self.edit(|p| p.insert_cue(at, cue), at, at)
+            }
+            Message::RemoveCue => match self.cue {
+                Some(index) => {
+                    let (a, b) = self.selection;
+                    self.edit(|p| p.remove_cue(index), a, b)
+                }
+                None => Task::none(),
+            },
+            Message::Unsupported(result) => {
+                self.unsupported = result.unwrap_or_default();
+                Task::none()
+            }
+            Message::Generate => self.generate(),
+            Message::Queued(Ok(id)) => {
+                self.take = Take::Generating(id);
+                Task::none()
+            }
+            Message::Queued(Err(GenerateError::Missing(model))) => {
+                self.take = Take::NeedsModel(model);
+                Task::none()
+            }
+            Message::Queued(Err(GenerateError::Failed(error)))
+            | Message::Progress(Err(error))
+            | Message::Downloaded(Err(error))
+            | Message::DownloadStarted(Err(error))
+            | Message::Audio(Err(error)) => {
+                self.take = Take::Failed(error);
+                Task::none()
+            }
+            Message::Download => match &self.take {
+                Take::NeedsModel(model) => {
+                    let name = model.model_name.clone();
+                    self.take = Take::Downloading(model.clone());
+                    Task::perform(engine::download(name), Message::DownloadStarted)
+                }
+                _ => Task::none(),
+            },
+            Message::Tick => match &self.take {
+                Take::Generating(id) => {
+                    Task::perform(engine::generation(id.clone()), Message::Progress)
+                }
+                Take::Downloading(model) => Task::perform(
+                    engine::downloaded(model.model_name.clone()),
+                    Message::Downloaded,
+                ),
+                _ => Task::none(),
+            },
+            Message::Progress(Ok(generation)) => match (&self.take, generation.status.as_str()) {
+                (Take::Generating(id), "completed") => {
+                    Task::perform(engine::audio(id.clone()), Message::Audio)
+                }
+                (Take::Generating(_), "failed") => {
+                    self.take = Take::Failed(
+                        generation
+                            .error
+                            .unwrap_or_else(|| "The take failed.".into()),
+                    );
+                    Task::none()
+                }
+                _ => Task::none(),
+            },
+            Message::Downloaded(Ok(true)) => {
+                self.take = Take::Empty;
+                self.generate()
+            }
+            Message::Downloaded(Ok(false)) | Message::DownloadStarted(Ok(())) => Task::none(),
+            Message::Audio(Ok(bytes)) => {
+                let audio = Arc::new(bytes);
+                self.take = Take::Ready(audio.clone());
+                return (Task::none(), Some(Event::Preview(audio)));
+            }
+            Message::Preview => {
+                if let Take::Ready(audio) = &self.take {
+                    return (Task::none(), Some(Event::Preview(audio.clone())));
+                }
+                Task::none()
+            }
+            Message::Place => {
+                if let Take::Ready(audio) = &self.take {
+                    let event = Event::Place {
+                        audio: audio.clone(),
+                        performance: self.performance.clone(),
+                        voice: self
+                            .voice
+                            .as_ref()
+                            .map_or_else(String::new, |v| v.name.clone()),
+                    };
+                    return (Task::none(), Some(event));
+                }
+                Task::none()
+            }
+            Message::New => {
+                *self = Self {
+                    ready: self.ready,
+                    voice: self.voice.take(),
+                    ..Self::new()
+                };
+                Task::none()
+            }
+        };
+        (task, None)
+    }
+
+    /// Says the take is on the timeline now, as this clip.
+    pub fn placed(&mut self, target: ClipRef) {
+        self.target = Some(target);
+        self.notice =
+            Some("On the timeline. Shape its sound with the Narration track's tone knobs.".into());
+    }
+
+    fn sync_words(&mut self) {
+        let words = self.words.text();
+        let words = words.trim_end_matches('\n').replace("\r\n", "\n");
+        if words != self.performance.plain_text() {
+            self.performance = if words.trim().is_empty() {
+                Performance::default()
+            } else {
+                Performance::from_text(&words)
+            };
+            self.take = Take::Empty;
+        }
+    }
+
+    fn has_marks(&self) -> bool {
+        self.performance.parts.iter().any(|part| match part {
+            Part::Cue { .. } => true,
+            Part::Text { style, .. } => *style != Style::default(),
+        })
+    }
+
+    fn refresh(&mut self) {
+        self.script = Script::new(&self.performance);
+        self.marks = self.script.line_marks();
+        self.shown = text_editor::Content::with_text(&self.script.text);
+        self.select(0, 0);
+    }
+
+    fn select(&mut self, start: usize, end: usize) {
+        let at = |words| {
+            let (line, column) = script::position(&self.script.text, self.script.shown_at(words));
+            text_editor::Position { line, column }
+        };
+        self.shown.move_to(text_editor::Cursor {
+            position: at(end),
+            selection: (start != end).then(|| at(start)),
+        });
+        self.read_selection();
+    }
+
+    fn read_selection(&mut self) {
+        let cursor = self.shown.cursor();
+        let offset =
+            |p: text_editor::Position| script::shown_offset(&self.script.text, p.line, p.column);
+        let a = offset(cursor.position);
+        let b = cursor.selection.map_or(a, offset);
+        let (low, high) = (a.min(b), a.max(b));
+        self.cue = self.script.cue_at(low..high);
+        self.selection = script::snap_to_words(
+            &self.performance.plain_text(),
+            self.script.words_offset(low),
+            self.script.words_offset(high),
+        );
+        self.style = self.style_at(self.selection.0);
+    }
+
+    fn style_at(&self, at: usize) -> Style {
+        let mut seen = 0;
+        for part in &self.performance.parts {
+            if let Part::Text { text, style } = part {
+                seen += text.chars().count();
+                if at < seen {
+                    return *style;
+                }
+            }
+        }
+        Style::default()
+    }
+
+    fn apply_style(&mut self) -> Task<Message> {
+        let (start, end) = self.selection;
+        if start == end {
+            self.notice = Some("Select some words to give them a feeling or pitch.".into());
+            return Task::none();
+        }
+        let style = self.style;
+        self.edit(|p| p.style_range(start, end, style), start, end)
+    }
+
+    fn edit(
+        &mut self,
+        change: impl FnOnce(&mut Performance) -> Result<(), cueframe_core::EditError>,
+        start: usize,
+        end: usize,
+    ) -> Task<Message> {
+        match change(&mut self.performance) {
+            Ok(()) => {
+                self.notice = None;
+                self.take = Take::Empty;
+                self.refresh();
+                self.select(start, end);
+                self.check()
+            }
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                Task::none()
+            }
+        }
+    }
+
+    /// Asks the engine which marks the chosen voice cannot perform.
+    fn check(&self) -> Task<Message> {
+        match &self.voice {
+            Some(voice) if self.ready && !self.performance.parts.is_empty() => Task::perform(
+                engine::unsupported(voice.clone(), self.performance.clone()),
+                Message::Unsupported,
+            ),
+            _ => Task::none(),
+        }
+    }
+
+    fn generate(&mut self) -> Task<Message> {
+        if self.mode == Mode::Write {
+            self.sync_words();
+        }
+        let Some(voice) = self.voice.clone() else {
+            self.notice = Some("Add a voice first, under Voices.".into());
+            return Task::none();
+        };
+        if let Err(error) = self.performance.validate() {
+            self.notice = Some(error.to_string());
+            return Task::none();
+        }
+        self.notice = None;
+        self.take = Take::Queuing;
+        Task::perform(
+            engine::generate(voice, self.performance.clone()),
+            Message::Queued,
+        )
+    }
+
+    pub fn view<'a>(&'a self, voices: &'a [Profile]) -> Element<'a, Message> {
+        let tabs = row![
+            button(text("Write").size(13))
+                .padding([6, 14])
+                .style(style::chip(self.mode == Mode::Write))
+                .on_press(Message::Mode(Mode::Write)),
+            button(text("Direct").size(13))
+                .padding([6, 14])
+                .style(style::chip(self.mode == Mode::Direct))
+                .on_press(Message::Mode(Mode::Direct)),
+        ]
+        .spacing(4);
+        let subtitle = if self.target.is_some() {
+            "Editing a narration clip on the timeline"
+        } else {
+            "A new narration for the timeline"
+        };
+        let mut title = row![
+            column![
+                text("Narration").size(22).font(style::BOLD),
+                style::label(subtitle)
+            ]
+            .spacing(2),
+            Space::new().width(Length::Fill),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        if self.target.is_some() {
+            title = title.push(
+                button(text("New narration").size(13))
+                    .style(style::ghost)
+                    .on_press(Message::New),
+            );
+        }
+        let voice = row![
+            text("Voice").size(13).color(style::MUTED),
+            pick_list(voices, self.voice.clone(), Message::PickVoice)
+                .placeholder("Add a voice under Voices")
+                .width(240),
+            Space::new().width(Length::Fill),
+            tabs,
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+
+        let editor: Element<'_, Message> = match self.mode {
+            Mode::Write => text_editor(&self.words)
+                .placeholder("Write what the narrator says…")
+                .on_action(Message::Write)
+                .height(Length::Fill)
+                .padding(18)
+                .size(17)
+                .style(style::editor)
+                .into(),
+            Mode::Direct => text_editor(&self.shown)
+                .on_action(Message::Direct)
+                .height(Length::Fill)
+                .padding(18)
+                .size(17)
+                .style(style::editor)
+                .highlight_with::<script::Marks>(self.marks.clone(), mark_format)
+                .into(),
+        };
+        let hint = match self.mode {
+            Mode::Write if self.has_marks() => {
+                "Changing the words clears the cues and feelings set in Direct."
+            }
+            Mode::Write => "Write the words, then Direct to add cues, feelings and pitch.",
+            Mode::Direct => {
+                "Select words to give them a feeling or pitch. Click between words to add a cue."
+            }
+        };
+        let mut main = column![title, voice, editor, style::label(hint)].spacing(14);
+        if self.mode == Mode::Direct {
+            main = main.push(self.direction());
+        }
+        if let Some(notice) = &self.notice {
+            main = main.push(text(notice).size(13).color(style::WARNING));
+        }
+        row![
+            container(main).padding(28).width(Length::Fill),
+            self.take_panel()
+        ]
+        .into()
+    }
+
+    fn direction(&self) -> Element<'_, Message> {
+        let picked = self.selection.0 < self.selection.1;
+        let feelings = EMOTIONS.iter().fold(row![].spacing(6), |r, &emotion| {
+            r.push(
+                button(text(format!("{emotion:?}")).size(12))
+                    .padding([4, 10])
+                    .style(style::chip(picked && self.style.emotion == emotion))
+                    .on_press_maybe(picked.then_some(Message::Emotion(emotion))),
+            )
+        });
+        let pitch = row![
+            slider(-6.0..=6.0, self.style.pitch_semitones, Message::Pitch)
+                .step(0.5_f32)
+                .on_release(Message::PitchDone)
+                .width(240),
+            text(format!("{:+.1} semitones", self.style.pitch_semitones)).size(12),
+        ]
+        .spacing(10)
+        .align_y(Alignment::Center);
+        let mut cues = CUES.iter().fold(row![].spacing(6), |r, &cue| {
+            r.push(
+                button(text(script::cue_name(cue)).size(12))
+                    .padding([4, 10])
+                    .style(style::chip(false))
+                    .on_press(Message::InsertCue(cue)),
+            )
+        });
+        if self.cue.is_some() {
+            cues = cues.push(
+                button(text("Remove cue").size(12))
+                    .padding([4, 10])
+                    .style(button::danger)
+                    .on_press(Message::RemoveCue),
+            );
+        }
+        let line = |name, content: Element<'static, Message>| {
+            row![text(name).size(12).color(style::MUTED).width(64), content]
+                .align_y(Alignment::Center)
+        };
+        let mut rows = column![
+            line("Feeling", feelings.wrap().into()),
+            line("Pitch", pitch.into()),
+            line("Cue", cues.wrap().into()),
+        ]
+        .spacing(12);
+        if !self.unsupported.is_empty() {
+            rows = rows.push(
+                text(format!(
+                    "This voice can't perform: {}. Those marks are skipped or become pauses.",
+                    self.unsupported.join(", ")
+                ))
+                .size(12)
+                .color(style::WARNING),
+            );
+        }
+        container(rows)
+            .padding(14)
+            .width(Length::Fill)
+            .style(style::card)
+            .into()
+    }
+
+    fn take_panel(&self) -> Element<'_, Message> {
+        let ready = matches!(self.take, Take::Ready(_));
+        let busy = matches!(
+            self.take,
+            Take::Queuing | Take::Generating(_) | Take::Downloading(_)
+        );
+        let status: Element<'_, Message> = match &self.take {
+            Take::Empty => style::label("No take yet."),
+            Take::Queuing | Take::Generating(_) => style::label("Generating…"),
+            Take::Ready(_) => text("Take ready.").size(12).color(style::ACCENT).into(),
+            Take::Failed(error) => text(error).size(12).color(style::DANGER).into(),
+            Take::Downloading(model) => style::label(format!(
+                "Downloading {}. This happens once.",
+                model.display_name
+            )),
+            Take::NeedsModel(model) => column![
+                text(format!(
+                    "This voice needs {} on this computer first.",
+                    model.display_name
+                ))
+                .size(12),
+                button(
+                    text(match model.size_mb {
+                        Some(mb) => format!("Download ({:.1} GB)", mb / 1024.0),
+                        None => "Download".into(),
+                    })
+                    .size(13)
+                )
+                .style(style::ghost)
+                .on_press(Message::Download),
+            ]
+            .spacing(8)
+            .into(),
+        };
+        let place = if self.target.is_some() {
+            "Replace the clip's take"
+        } else {
+            "Place on timeline"
+        };
+        container(
+            column![
+                style::heading("Take"),
+                button(text("Generate").size(14).width(Length::Fill).center())
+                    .padding([10, 18])
+                    .width(Length::Fill)
+                    .style(style::primary)
+                    .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
+                status,
+                row![
+                    button(text("Listen").size(13))
+                        .style(style::ghost)
+                        .on_press_maybe(ready.then_some(Message::Preview)),
+                    button(text(place).size(13))
+                        .style(style::ghost)
+                        .on_press_maybe(ready.then_some(Message::Place)),
+                ]
+                .spacing(8),
+                Space::new().height(8),
+                style::label(
+                    "Takes come back clean. Warmth, clarity, air and evenness live on the Narration track, in the Editor's inspector."
+                ),
+            ]
+            .spacing(12),
+        )
+        .width(320)
+        .height(Length::Fill)
+        .padding(20)
+        .style(style::panel)
+        .into()
+    }
+}
+
+// The highlighter API hands the mark by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn mark_format(mark: &Mark, _theme: &Theme) -> Format<Font> {
+    let color = match mark {
+        Mark::Cue => style::ACCENT,
+        Mark::Pitch => color!(0xb4_9c_f4),
+        Mark::Emotion(emotion) => match emotion {
+            Emotion::Happy | Emotion::Excited => color!(0xf2_c3_4e),
+            Emotion::Sad | Emotion::Calm => color!(0x6f_a8_f2),
+            Emotion::Angry => color!(0xef_6b_5f),
+            Emotion::Surprised => color!(0xf0_8f_c4),
+            Emotion::Sarcastic => color!(0xd3_9a_6a),
+            Emotion::Whisper => color!(0xa9_b4_ba),
+            Emotion::Neutral => {
+                return Format {
+                    color: None,
+                    font: None,
+                };
+            }
+        },
+    };
+    Format {
+        color: Some(color),
+        font: matches!(mark, Mark::Cue).then_some(style::BOLD),
+    }
+}

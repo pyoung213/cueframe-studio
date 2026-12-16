@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/audio", "crates/dsp", "crates/cli", "xtask"]
+members = ["crates/core", "crates/audio", "crates/dsp", "crates/cli", "crates/app", "xtask"]
 # Voicebox keeps its own Tauri crate until it becomes the app shell.
 exclude = ["voicebox"]
 resolver = "3"
@@ -37,3 +37,15 @@ too_many_lines = "warn"
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+
+# Audio decoding and the effect chain run in real time even in debug builds.
+[profile.dev.package.dsp]
+opt-level = 3
+[profile.dev.package.cueframe-audio]
+opt-level = 3
+[profile.dev.package."symphonia-core"]
+opt-level = 3
+[profile.dev.package."symphonia-codec-aac"]
+opt-level = 3
+[profile.dev.package."symphonia-bundle-mp3"]
+opt-level = 3

@@ -11,29 +11,33 @@ own repository and keeps working. Nothing here is released yet.
 
 | Part | State |
 |---|---|
-| `crates/core` | Projects, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files. Per-track **tone** knobs. Narration **performance** markup (breath, laugh, cough, pauses; emotion and pitch per passage) compiled to what each voice engine can perform, with anything unsupported reported |
+| `crates/app` | **Cueframe Studio**, the app (iced). Editor with preview, transport and a multitrack timeline (Video, Narration, Music, My Voice): select, drag to move or across lanes, trim either edge, snap, split, delete, undo/redo. Inspector for clip volume and fades, track volume and mute, and the four tone knobs on voice tracks. Media library (import sound and pictures; files copied in). Narration page (write, direct cues, feelings and pitch, generate with a voice, place on or replace a timeline clip). Voices page (ready-made voices; new voices from a recording, transcribed, editable, fixed by AI). Live mixing through each voice track's tone chain, WAV export of the same mix. Projects saved atomically on every change. Starts and stops the voice engine itself |
+| `crates/core` | Projects, media library, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files. Per-track **tone** knobs. Narration **performance** markup (breath, laugh, cough, pauses; emotion and pitch per passage) compiled to what each voice engine can perform, with anything unsupported reported |
 | `crates/audio` | Effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated render; the hidden voice chain behind the tone knobs; length-preserving pitch shift |
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
 | `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, runs audio through the tone chain, so the voice server uses the Rust rules instead of copying them |
-| `voicebox/` | Voicebox 0.7.1's Python backend, run headless as the voice engine (TTS, cloning, transcription). Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take with the four tone knobs. Voicebox's React and Tauri UI are not used; a Narration page and tone knobs prototyped there are a reference for the Rust UI |
-| Not yet wired | No studio UI yet: it will be our own Rust UI over the crates and the voice engine. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
+| `voicebox/` | Voicebox 0.7.1's Python backend only, run headless as the voice engine (TTS, cloning, transcription); its React, web and Tauri apps are deleted. Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take |
+| Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording from the microphone, MCP. See the [roadmap](docs/Roadmap.md) |
 
 ## Run it
 
 ```bash
 scripts/bootstrap.sh
-cargo x voice
+cargo x app
 ```
 
 `scripts/bootstrap.sh` installs mise, which installs Rust, Python 3.12 and uv from `.mise.toml`, then
 runs `cargo x setup`: the voice engine's Python environment and the `cueframe` tool. Run it again
-after pulling a tool bump. `cargo x voice` starts the voice engine headless on
-http://localhost:17493 (API docs at `/docs`). Voicebox's own React and Tauri UI is not used; the
-studio's UI will be our own Rust UI.
+after pulling a tool bump. `cargo x app` opens Cueframe Studio, which starts the voice engine out
+of sight and stops it on quit. Projects live in `~/Movies/Cueframe Studio` (`CUEFRAME_PROJECTS`
+overrides). The first narration asks to download its speech model (Qwen CustomVoice 1.7B, 3.4 GB).
+`cargo x voice` runs just the engine on http://localhost:17493 (API docs at `/docs`); the app uses
+it if it is already running.
 
 | Command | What it does |
 |---|---|
-| `cargo x voice` | The headless voice engine, reloading on changes |
+| `cargo x app` | Cueframe Studio |
+| `cargo x voice` | Just the headless voice engine, reloading on changes |
 | `cargo x check` | Rust format check, clippy and the Cueframe crates' tests; run it before pushing |
 | `cargo x test` | Every Rust test plus the voice engine's Cueframe tests |
 
@@ -49,7 +53,7 @@ deployment:
 export AZURE_OPENAI_ENDPOINT=https://<resource>.services.ai.azure.com
 export AZURE_OPENAI_API_KEY=...            # never commit it
 export CUEFRAME_LLM_MODEL=gpt-5.4-mini     # the deployment name
-cargo x voice
+cargo x app
 ```
 
 Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODEL` and

@@ -1,13 +1,13 @@
 ---
 name: add-tts-engine
-description: Use this skill to add a new TTS engine to Voicebox. It walks through dependency research, backend implementation, frontend wiring, PyInstaller bundling, and frozen-build testing. Always start with Phase 0 (dependency audit) before writing any code.
+description: Use this skill to add a new TTS engine to Voicebox. It walks through dependency research, backend implementation, PyInstaller bundling, and frozen-build testing. Always start with Phase 0 (dependency audit) before writing any code.
 ---
 
 # Add TTS Engine
 
 ## Goal
 
-Integrate a new text-to-speech engine into Voicebox end-to-end: dependency research, backend protocol implementation, frontend UI wiring, PyInstaller bundling, and frozen-build verification. The user should only need to test the final build locally.
+Integrate a new text-to-speech engine into Voicebox end-to-end: dependency research, backend protocol implementation, PyInstaller bundling, and frozen-build verification. The user should only need to test the final build locally.
 
 ## Reference Doc
 
@@ -16,7 +16,7 @@ The full phased guide lives at `docs/content/docs/developer/tts-engines.mdx`. **
 - Phase 0: Dependency research (mandatory before writing code)
 - Phase 1: Backend implementation (`TTSBackend` protocol)
 - Phase 2: Route and service integration (usually zero changes)
-- Phase 3: Frontend integration (5 files)
+- Phase 3: nothing in the app (it reads `GET /engines`)
 - Phase 4: Dependencies (`requirements.txt`, justfile, CI, Docker)
 - Phase 5: PyInstaller bundling (`build_binary.py` + `server.py`)
 - Phase 6: Common upstream workarounds
@@ -63,18 +63,11 @@ Follow the guide's phases in order. Key files to modify:
 - Register in `backend/backends/__init__.py` (ModelConfig + TTS_ENGINES + factory)
 - Update regex in `backend/models.py`
 
-**Frontend (Phase 3):**
-- `app/src/lib/api/types.ts` — engine union type
-- `app/src/lib/constants/languages.ts` — ENGINE_LANGUAGES
-- `app/src/components/Generation/EngineModelSelector.tsx` — ENGINE_OPTIONS, ENGINE_DESCRIPTIONS
-- `app/src/lib/hooks/useGenerationForm.ts` — Zod schema, model-name mapping
-- `app/src/components/ServerSettings/ModelManagement.tsx` — MODEL_DESCRIPTIONS
+**App (Phase 3):** none. The Rust app reads engines from `GET /engines`.
 
 **Dependencies (Phase 4):**
 - `backend/requirements.txt`
-- `justfile` (setup-python, setup-python-release targets)
-- `.github/workflows/release.yml`
-- `Dockerfile` (if applicable)
+- `xtask/src/setup.rs` if it needs special install steps
 
 ### 4. PyInstaller bundling (Phase 5)
 

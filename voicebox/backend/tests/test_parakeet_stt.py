@@ -8,7 +8,6 @@ transcription runs only with VOICEBOX_SLOW_STT_TESTS=1 (it downloads ~670 MB).
 import asyncio
 import io
 import os
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -38,7 +37,6 @@ from backend.backends import (
 from backend.backends.stt_router import PARAKEET, STTModelBusyError, STTRouter
 from backend.utils.transcript import TimedTranscript, to_srt
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def tok(text, start, end, probability=None):
@@ -79,12 +77,6 @@ def test_capture_settings_default_is_still_whisper_turbo():
 def test_model_names():
     assert stt_model_name("turbo") == "whisper-turbo"
     assert stt_model_name(PARAKEET_MODEL_SIZE) == PARAKEET_MODEL_NAME
-
-
-def test_frontend_language_list_matches_backend():
-    source = (REPO_ROOT / "app/src/lib/constants/stt.ts").read_text(encoding="utf-8")
-    block = re.search(r"PARAKEET_LANGUAGES[^=]*=\s*new Set\(\[(.*?)\]\)", source, re.S).group(1)
-    assert set(re.findall(r"'([a-z]{2})'", block)) == set(PARAKEET_LANGUAGES)
 
 
 # ─── Language handling ──────────────────────────────────────────────────────
