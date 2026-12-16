@@ -112,7 +112,8 @@ pub struct Performance {
 }
 
 /// What an engine can perform, from Voicebox's engine capabilities.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
 pub struct Abilities {
     /// Bracket tags the engine performs, such as "laugh" or "angry".
     pub tags: Vec<String>,
@@ -141,7 +142,7 @@ pub enum Take {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Compiled {
     pub takes: Vec<Take>,
     /// Marks the engine cannot perform, named for the person, e.g. "cough", "sad".
@@ -250,6 +251,16 @@ impl Performance {
         changed.normalize();
         changed.validate()?;
         *self = changed;
+        Ok(())
+    }
+
+    /// Removes the cue at `index` in [`Self::parts`]. Words are edited as text, not here.
+    pub fn remove_cue(&mut self, index: usize) -> Result<(), EditError> {
+        if !matches!(self.parts.get(index), Some(Part::Cue { .. })) {
+            return invalid("There is no mark there.");
+        }
+        self.parts.remove(index);
+        self.normalize();
         Ok(())
     }
 

@@ -12,6 +12,7 @@ import {
   Settings,
   Volume2,
   Wand2,
+  NotebookPen,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -34,6 +35,7 @@ interface SidebarProps {
 type NavPath =
   | '/'
   | '/generate'
+  | '/narration'
   | '/stories'
   | '/dubbing'
   | '/captures'
@@ -66,6 +68,7 @@ interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   { id: 'home', path: '/', icon: House, labelKey: 'nav.home', exact: true },
   { id: 'generate', path: '/generate', icon: Volume2, labelKey: 'nav.generate' },
+  { id: 'narration', path: '/narration', icon: NotebookPen, labelKey: 'nav.narration' },
   { id: 'stories', path: '/stories', icon: AudioLines, labelKey: 'nav.stories' },
   { id: 'dubbing', path: '/dubbing', icon: Film, labelKey: 'nav.dubbing', preview: true },
   { id: 'captures', path: '/captures', icon: Captions, labelKey: 'nav.captures' },

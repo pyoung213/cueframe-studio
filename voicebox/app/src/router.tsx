@@ -21,6 +21,7 @@ import {
   Sparkles,
   Volume2,
   Wand2,
+  NotebookPen,
 } from 'lucide-react';
 import { AppFrame } from '@/components/AppFrame/AppFrame';
 import { CapturesTab } from '@/components/CapturesTab/CapturesTab';
@@ -33,6 +34,7 @@ import { HomeTab } from '@/components/HomeTab/HomeTab';
 import { MainEditor } from '@/components/MainEditor/MainEditor';
 import { MicrophonePermissionDialog } from '@/components/MicrophonePermissionDialog/MicrophonePermissionDialog';
 import { ModelsTab } from '@/components/ModelsTab/ModelsTab';
+import { NarrationTab } from '@/components/NarrationTab/NarrationTab';
 import { PageReadinessBanner } from '@/components/Readiness/ReadinessBanner';
 import { ServerDownBanner } from '@/components/Readiness/ServerDownBanner';
 import { AboutPage } from '@/components/ServerTab/AboutPage';
@@ -165,6 +167,20 @@ const generateRoute = createRoute({
       labelKey: 'nav.generate',
       icon: Volume2,
       keywords: ['tts', 'speak', 'say', 'text to speech', 'synthesize', 'speech'],
+    },
+  },
+});
+
+// Narration route
+const narrationRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/narration',
+  component: NarrationTab,
+  staticData: {
+    command: {
+      labelKey: 'nav.narration',
+      icon: NotebookPen,
+      keywords: ['narration', 'script', 'performance', 'emotion', 'pitch', 'breath', 'voice over'],
     },
   },
 });
@@ -405,6 +421,7 @@ const serverRedirectRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   generateRoute,
+  narrationRoute,
   storiesRoute,
   dubbingRoute,
   dubbingProjectRoute,

@@ -20,6 +20,10 @@ import type {
   HistoryResponse,
   ModelDownloadRequest,
   ModelStatusListResponse,
+  NarrationCompileResponse,
+  NarrationVoice,
+  Performance,
+  PerformanceEdit,
   ReadinessResponse,
   PresetVoice,
   PersonalityTextResponse,
@@ -511,6 +515,19 @@ class ApiClient {
       method: 'POST',
       body: JSON.stringify({ text, language }),
     });
+  }
+
+  // Narration
+  async editPerformance(performance: Performance | null, edit: PerformanceEdit): Promise<{ performance: Performance; text: string }> {
+    return this.request('/narration/edit', { method: 'POST', body: JSON.stringify({ performance, edit }) });
+  }
+
+  async compileNarration(voice: NarrationVoice, performance: Performance): Promise<NarrationCompileResponse> {
+    return this.request('/narration/compile', { method: 'POST', body: JSON.stringify({ ...voice, performance }) });
+  }
+
+  async generateNarration(voice: NarrationVoice, performance: Performance): Promise<GenerationResponse> {
+    return this.request('/narration/generate', { method: 'POST', body: JSON.stringify({ ...voice, performance }) });
   }
 
   // Captures

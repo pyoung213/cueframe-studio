@@ -14,8 +14,9 @@ own repository and keeps working. Nothing here is released yet.
 | `crates/core` | Projects, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files. Per-track **tone** knobs. Narration **performance** markup (breath, laugh, cough, pauses; emotion and pitch per passage) compiled to what each voice engine can perform, with anything unsupported reported |
 | `crates/audio` | Effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated render; the hidden voice chain behind the tone knobs; length-preserving pitch shift |
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
-| `voicebox/` | Voicebox 0.7.1, renamed Cueframe Studio (name, bundle id, visible text), inherited update checks off. Voice samples can be corrected by an LLM that keeps every spoken word; the LLM can come from the environment (Azure supported) |
-| Not yet wired | The Rust crates are not yet called from the app; the performance editor and tone knobs have no UI yet. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
+| `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, so the voice server uses the Rust rules instead of copying them |
+| `voicebox/` | Voicebox 0.7.1, renamed Cueframe Studio (name, bundle id, visible text), inherited update checks off. Voice samples can be corrected by an LLM that keeps every spoken word; the LLM can come from the environment (Azure supported). A **Narration** page writes a script, then directs it: emotion and pitch on selected words, cues between them, a warning for anything the chosen engine can't perform, and one generated take |
+| Not yet wired | The Rust crates reach the app only through the voice server calling `cueframe`; there are no Tauri commands yet. Narration is a page, not yet a timeline lane; the tone knobs have no UI. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
 
 ## Develop
 

@@ -30,6 +30,7 @@ def register_routers(app: FastAPI) -> None:
     from .discovery import router as discovery_router
     from .setup import router as setup_router
     from .dub import router as dub_router
+    from .narration import router as narration_router
 
     app.include_router(health_router)
     app.include_router(setup_router)
@@ -55,4 +56,5 @@ def register_routers(app: FastAPI) -> None:
     app.include_router(openai_compat_router)
     app.include_router(discovery_router)
     app.include_router(dub_router)
+    app.include_router(narration_router)
     install_error_handlers(app)

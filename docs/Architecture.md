@@ -17,6 +17,7 @@ MCP client ──stdio──────────▶      │          ──
 | `cueframe-core` | Project values, track kinds, clip timing, edit operations and their validation, project JSON | serde, uuid |
 | `cueframe-audio` | Chain specs (JSON, schema 1), building and running chains, offline render | dsp, serde |
 | `dsp` | Filters, dynamics, EQ, limiter, reverb, pitch and more; allocation-free | std |
+| `cueframe-cli` | The `cueframe` binary: one JSON request on stdin, one JSON answer on stdout, `{"error"}` and exit 1 on failure | core, audio, hound |
 
 ## Timeline model
 
@@ -62,6 +63,20 @@ follows a prose instruction, from Voicebox's `GET /engines`) and returns the tak
   350 ms gap; a pause is always a gap. Other cues are listed as unsupported, never dropped silently.
 - Pitch is applied after synthesis with `cueframe_audio::pitch::shift` (WSOLA time-stretch plus
   resampling), which keeps the take's length so word timing holds.
+
+### Narration in the voice server
+
+Until the shell calls the crates directly, the voice server runs `cueframe` as a subprocess
+(`backend/services/cueframe_cli.py`; `CUEFRAME_CLI` or the workspace's `target/` build):
+
+- `POST /narration/edit` → `performance-edit` (from text, style a range, insert or remove a cue).
+- `POST /narration/compile` → `performance-compile` with the engine's abilities; returns the
+  takes and what that engine can't perform.
+- `POST /narration/generate` queues a normal generation (source `narration`): each take is
+  synthesized, then `narration-render` pitch-shifts takes, inserts gaps and writes one WAV.
+
+The Narration page (`app/src/components/NarrationTab`) keeps its draft in local storage. Selections
+snap to whole words; a caret after a word places a cue after its punctuation.
 
 ## Voice
 

@@ -75,7 +75,8 @@
       "allVoices": "All voices",
       "newClone": "New clone",
       "describeVoice": "Describe a voice"
-    }
+    },
+    "narration": "Narration"
   },
   "home": {
     "greeting": {
@@ -2123,6 +2124,56 @@
       "done": "Saved to",
       "download": "Download",
       "failed": "Export failed"
+    }
+  },
+  "narration": {
+    "title": "Narration",
+    "subtitle": "Write a script, then direct how each line is performed.",
+    "chooseVoice": "Choose a voice",
+    "voiceDefaultEngine": "Voice's default engine",
+    "generate": "Generate",
+    "generating": "Narration queued",
+    "generatingDescription": "It plays as soon as it's ready.",
+    "generateFailed": "Couldn't generate narration",
+    "editFailed": "Couldn't update the script",
+    "placeholder": "Paste or type your narration…",
+    "writeHint": "When the words are right, switch to Direct to add emotion, pitch and cues.",
+    "rewriteClearsMarks": "Changing the words clears emotion, pitch and cues.",
+    "direct": "Direct",
+    "editWords": "Edit words",
+    "passage": "Narration script",
+    "emotion": "Emotion",
+    "pitch": "Pitch",
+    "applyToSelection": "Apply to selection",
+    "insertCue": "Insert cue",
+    "pauseLength": "Pause length",
+    "removeCue": "Remove {{cue}}",
+    "directHint": "Select words to change how they're spoken, or click between words to place a cue.",
+    "selectionHint": "Apply an emotion and pitch to the selected words, or insert a cue after them.",
+    "unsupported": "{{engine}} can't perform: {{marks}}. Try another engine, or those marks are skipped.",
+    "takes_one": "{{count}} take with {{engine}}",
+    "takes_other": "{{count}} takes with {{engine}}",
+    "emotions": {
+      "neutral": "Neutral",
+      "happy": "Happy",
+      "sad": "Sad",
+      "angry": "Angry",
+      "excited": "Excited",
+      "calm": "Calm",
+      "surprised": "Surprised",
+      "sarcastic": "Sarcastic",
+      "whisper": "Whisper"
+    },
+    "cues": {
+      "breath": "Breath",
+      "pause": "Pause",
+      "pauseMs": "Pause {{ms}} ms",
+      "laugh": "Laugh",
+      "chuckle": "Chuckle",
+      "sigh": "Sigh",
+      "cough": "Cough",
+      "gasp": "Gasp",
+      "clear_throat": "Clear throat"
     }
   }
 }

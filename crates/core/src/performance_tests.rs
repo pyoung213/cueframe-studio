@@ -102,3 +102,13 @@ fn json_shape_is_stable() {
     let back: Performance = serde_json::from_value(json).unwrap();
     assert_eq!(back, line());
 }
+
+#[test]
+fn removing_a_cue_rejoins_the_words_around_it() {
+    let mut p = Performance::from_text("Hello there.");
+    p.insert_cue(5, Cue::Laugh).unwrap();
+    assert_eq!(p.parts.len(), 3);
+    assert!(p.remove_cue(0).is_err(), "text is not a cue");
+    p.remove_cue(1).unwrap();
+    assert_eq!(p, Performance::from_text("Hello there."));
+}

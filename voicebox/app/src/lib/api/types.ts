@@ -1104,3 +1104,57 @@ export interface DubExportResponse {
   export: DubExportRecord | null;
   job: DubJob | null;
 }
+
+// Narration performance (rules live in the Rust `cueframe` tool; see docs/Architecture.md).
+export const EMOTIONS = [
+  'neutral',
+  'happy',
+  'sad',
+  'angry',
+  'excited',
+  'calm',
+  'surprised',
+  'sarcastic',
+  'whisper',
+] as const;
+export type Emotion = (typeof EMOTIONS)[number];
+
+export const CUES = ['breath', 'pause', 'laugh', 'chuckle', 'sigh', 'cough', 'gasp', 'clear_throat'] as const;
+export type CueName = (typeof CUES)[number];
+
+export interface PerformanceStyle {
+  emotion: Emotion;
+  pitch_semitones: number;
+}
+
+export interface Cue {
+  cue: CueName;
+  /** Pauses only. */
+  ms?: number;
+}
+
+export type PerformancePart =
+  | { kind: 'text'; text: string; style?: PerformanceStyle }
+  | ({ kind: 'cue' } & Cue);
+
+export interface Performance {
+  parts: PerformancePart[];
+}
+
+export type PerformanceEdit =
+  | { from_text: string }
+  | { style_range: { start: number; end: number; style: PerformanceStyle } }
+  | { insert_cue: { at: number; cue: Cue } }
+  | { remove_cue: { index: number } };
+
+export interface NarrationVoice {
+  profile_id: string;
+  engine?: string;
+  language?: string;
+}
+
+export interface NarrationCompileResponse {
+  engine: string;
+  takes: ({ kind: 'speak'; text: string; instruct?: string; pitch_semitones: number } | { kind: 'silence'; ms: number })[];
+  unsupported: string[];
+}

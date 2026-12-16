@@ -6,9 +6,9 @@ Future work. Nothing here is implemented until it moves into the README's status
    Cueframe icon and logo, our own update feed and signing key, bringing
    `voicebox/tauri/src-tauri` into the Cargo workspace, and exposing `cueframe-core` edits,
    tone and performance compilation as Tauri commands.
-1a. **Performance editor.** In the narration lane: select words to set emotion or pitch, insert
-   cues from a small menu, show what the chosen voice engine cannot perform, and synthesize
-   per take with pitch applied after.
+1a. **Performance editor.** Done as a Narration page (select words for emotion or pitch, cue
+   menu, unsupported warnings, one rendered take). Still to do: the same editor inside the
+   narration lane, per-clip generation, and listening to a single take before rendering all.
 1b. **Tone knobs.** Four knobs per track in the inspector, replacing Voicebox's visible effects
    chain for timeline audio; Pedalboard leaves the render path.
 2. **Storage.** Atomic, revision-checked project files with request ids, as in Cueframe; immutable
