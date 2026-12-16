@@ -36,7 +36,7 @@
       "needsAttention": "有項目需要處理"
     },
     "serverDown": {
-      "title": "Voicebox 引擎未執行。",
+      "title": "Cueframe Studio 引擎未執行。",
       "openLogs": "開啟記錄"
     },
     "dictate": {
@@ -249,13 +249,13 @@
       },
       "inputMonitoring": {
         "label": "輸入監控權限",
-        "ready": "macOS 允許 Voicebox 偵測您的全域快捷鍵。",
-        "missing": "macOS 需要允許 Voicebox 偵測全域快捷鍵。",
+        "ready": "macOS 允許 Cueframe Studio 偵測您的全域快捷鍵。",
+        "missing": "macOS 需要允許 Cueframe Studio 偵測全域快捷鍵。",
         "openSettings": "開啟設定"
       },
       "accessibility": {
         "label": "輔助使用權限",
-        "ready": "Voicebox 可將轉錄文字貼到其他 App。",
+        "ready": "Cueframe Studio 可將轉錄文字貼到其他 App。",
         "missing": "需要此權限才能將轉錄文字貼到目前作用中的 App。",
         "openSettings": "開啟設定"
       }
@@ -263,19 +263,19 @@
     "permissions": {
       "accessibility": {
         "title": "授予輔助使用權限以啟用自動貼上",
-        "body": "Voicebox 需要 <path>系統設定 → 私隱與安全性 → 輔助使用</path> 才能將轉錄文字貼到其他 App。即使沒有此權限,口述內容仍會出現在「擷取」分頁。",
+        "body": "Cueframe Studio 需要 <path>系統設定 → 私隱與安全性 → 輔助使用</path> 才能將轉錄文字貼到其他 App。即使沒有此權限,口述內容仍會出現在「擷取」分頁。",
         "openSettings": "開啟設定",
         "recheck": "我已啟用",
         "rechecking": "檢查中…",
-        "stillMissing": "仍未偵測到。macOS 通常需要在切換權限後結束並重新開啟 Voicebox。"
+        "stillMissing": "仍未偵測到。macOS 通常需要在切換權限後結束並重新開啟 Cueframe Studio。"
       },
       "inputMonitoring": {
         "title": "授予輸入監控權限以啟用全域快捷鍵",
-        "body": "Voicebox 需要 <path>系統設定 → 私隱與安全性 → 輸入監控</path> 才能偵測您的口述組合鍵。功能已開啟,但 macOS 在您允許前會封鎖按鍵事件。",
+        "body": "Cueframe Studio 需要 <path>系統設定 → 私隱與安全性 → 輸入監控</path> 才能偵測您的口述組合鍵。功能已開啟,但 macOS 在您允許前會封鎖按鍵事件。",
         "openSettings": "開啟設定",
         "recheck": "我已啟用",
         "rechecking": "檢查中…",
-        "stillMissing": "仍未偵測到。macOS 通常需要在切換權限後結束並重新開啟 Voicebox。"
+        "stillMissing": "仍未偵測到。macOS 通常需要在切換權限後結束並重新開啟 Cueframe Studio。"
       }
     }
   },
@@ -1059,7 +1059,7 @@
     },
     "language": {
       "label": "語言",
-      "description": "選擇 Voicebox 的顯示語言。"
+      "description": "選擇 Cueframe Studio 的顯示語言。"
     },
     "theme": {
       "label": "佈景主題",
@@ -1080,7 +1080,7 @@
       },
       "serverUrl": {
         "title": "伺服器 URL",
-        "description": "Voicebox 後端伺服器的位址。",
+        "description": "Cueframe Studio 後端伺服器的位址。",
         "invalidUrl": "請輸入有效的 URL",
         "updatedTitle": "伺服器 URL 已更新",
         "updatedDescription": "已連線至 {{url}}"
@@ -1135,7 +1135,7 @@
       },
       "api": {
         "title": "API 存取",
-        "description": "透過 <code>{{url}}</code> 的 REST API 將 Voicebox 整合到您的工作流程中",
+        "description": "透過 <code>{{url}}</code> 的 REST API 將 Cueframe Studio 整合到您的工作流程中",
         "viewReference": "檢視完整的 API 參考",
         "endpoints": {
           "generate": "生成語音",
@@ -1233,13 +1233,13 @@
         },
         "autoPaste": {
           "title": "自動貼到目前作用中的文字欄位",
-          "description": "若另一個 App 中已聚焦於文字輸入,直接貼進去。Voicebox 會儲存並還原您原本剪貼簿上的內容。"
+          "description": "若另一個 App 中已聚焦於文字輸入,直接貼進去。Cueframe Studio 會儲存並還原您原本剪貼簿上的內容。"
         },
         "microphone": {
           "title": "輸入麥克風",
           "description": "選擇用於口述與擷取的麥克風，並測試其輸入音量。",
           "systemDefault": "系統預設",
-          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Voicebox over HTTPS or localhost.",
+          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Cueframe Studio over HTTPS or localhost.",
           "unnamedDevice": "麥克風",
           "refresh": "重新整理",
           "test": "測試麥克風",
@@ -1252,7 +1252,7 @@
         "description": "選擇用於擷取的語音轉文字模型。",
         "model": {
           "title": "轉錄模型",
-          "description": "Whisper 隨 Voicebox 提供,完全在您的電腦上執行。",
+          "description": "Whisper 隨 Cueframe Studio 提供,完全在您的電腦上執行。",
           "base": "Whisper Base · 74M · {{tail}}",
           "small": "Whisper Small · 244M · {{tail}}",
           "medium": "Whisper Medium · 769M · {{tail}}",
@@ -1325,7 +1325,7 @@
       },
       "storage": {
         "title": "儲存",
-        "description": "擷取會以成對的音訊與轉錄文字檔形式,儲存在您的 Voicebox 資料目錄中。",
+        "description": "擷取會以成對的音訊與轉錄文字檔形式,儲存在您的 Cueframe Studio 資料目錄中。",
         "retention": {
           "title": "保留期限",
           "description": "擷取保留的時間長度。同時適用於音訊與轉錄文字。",
@@ -1342,7 +1342,7 @@
       },
       "sidebar": {
         "aboutTitle": "關於擷取",
-        "aboutBody": "在電腦上任何位置按住快捷鍵說話,Voicebox 會將您的聲音轉成文字。可以用任何複製的聲音重播、貼到任何 App,或送進您的程式碼代理。",
+        "aboutBody": "在電腦上任何位置按住快捷鍵說話,Cueframe Studio 會將您的聲音轉成文字。可以用任何複製的聲音重播、貼到任何 App,或送進您的程式碼代理。",
         "differencesTitle": "有何不同",
         "local": {
           "title": "完全在本機。",
@@ -1358,14 +1358,14 @@
         },
         "windowsCaveat": {
           "title": "Windows 上的提醒",
-          "body": "當 Voicebox 本身或任何以系統管理員身分執行的應用程式取得焦點時,快捷鍵不會觸發。我們正在處理中。"
+          "body": "當 Cueframe Studio 本身或任何以系統管理員身分執行的應用程式取得焦點時,快捷鍵不會觸發。我們正在處理中。"
         }
       }
     },
     "mcp": {
       "install": {
         "title": "安裝到您的代理",
-        "description": "App 開啟時 Voicebox 會提供本地 MCP 伺服器。將以下其中一段程式碼貼到您的代理 MCP 設定中。",
+        "description": "App 開啟時 Cueframe Studio 會提供本地 MCP 伺服器。將以下其中一段程式碼貼到您的代理 MCP 設定中。",
         "http": {
           "title": "HTTP(建議)",
           "description": "適用於支援 HTTP MCP 的客戶端——Claude Code、Cursor、Windsurf、VS Code。"
@@ -1390,8 +1390,8 @@
       },
       "bindings": {
         "title": "個別代理聲音",
-        "description": "將特定代理綁定到特定聲音,讓您不用看就能聽出是誰在說話。代理透過 X-Voicebox-Client-Id 標頭(stdio 則用 VOICEBOX_CLIENT_ID 環境變數)識別自己。",
-        "empty": "尚無綁定。請在下方新增,然後將您的 MCP 客戶端設定為傳送對應的 <code>X-Voicebox-Client-Id</code>。",
+        "description": "將特定代理綁定到特定聲音,讓您不用看就能聽出是誰在說話。代理透過 X-Cueframe Studio-Client-Id 標頭(stdio 則用 VOICEBOX_CLIENT_ID 環境變數)識別自己。",
+        "empty": "尚無綁定。請在下方新增,然後將您的 MCP 客戶端設定為傳送對應的 <code>X-Cueframe Studio-Client-Id</code>。",
         "lastSeen": "最後出現於 {{when}}",
         "lastSeenTitle": "最後出現於 {{when}}",
         "neverConnected": "從未連線",
@@ -1406,7 +1406,7 @@
       },
       "sidebar": {
         "aboutTitle": "關於 MCP",
-        "aboutBody": "Model Context Protocol 讓您的 AI 程式碼代理——Claude Code、Cursor、Windsurf——可以呼叫 Voicebox 工具。以複製的聲音說話、轉錄音訊、瀏覽擷取。",
+        "aboutBody": "Model Context Protocol 讓您的 AI 程式碼代理——Claude Code、Cursor、Windsurf——可以呼叫 Cueframe Studio 工具。以複製的聲音說話、轉錄音訊、瀏覽擷取。",
         "toolsTitle": "可用工具",
         "tools": {
           "speak": "以聲音檔案說出文字。",
@@ -1467,7 +1467,7 @@
         "switchCpu": "切換到 CPU 失敗",
         "deleteCuda": "刪除 CUDA 後端失敗"
       },
-      "footer": "Voicebox 會自動偵測並使用系統上可用的最佳 GPU。在 Apple Silicon Mac 上,MLX 後端透過 Metal Performance Shaders (MPS) 在神經引擎與 GPU 上原生執行,無需額外設定。在 Windows 與 Linux 上,可以下載選用的 CUDA (NVIDIA) 或 ROCm (AMD) 後端以取得硬體加速推論。Intel XPU 與 DirectML 也透過 PyTorch 獲得支援。未偵測到 GPU 時,Voicebox 會退回到 CPU——所有引擎仍可運作,只是速度較慢。"
+      "footer": "Cueframe Studio 會自動偵測並使用系統上可用的最佳 GPU。在 Apple Silicon Mac 上,MLX 後端透過 Metal Performance Shaders (MPS) 在神經引擎與 GPU 上原生執行,無需額外設定。在 Windows 與 Linux 上,可以下載選用的 CUDA (NVIDIA) 或 ROCm (AMD) 後端以取得硬體加速推論。Intel XPU 與 DirectML 也透過 PyTorch 獲得支援。未偵測到 GPU 時,Cueframe Studio 會退回到 CPU——所有引擎仍可運作,只是速度較慢。"
     },
     "logs": {
       "title": "伺服器日誌",
@@ -1490,7 +1490,7 @@
       "legal": {
         "open": "Licenses and source offer",
         "title": "Licenses and source offer",
-        "description": "Voicebox's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
+        "description": "Cueframe Studio's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
         "sourceOffer": "Source offer",
         "gpl": "GPL-3.0",
         "thirdParty": "Third-party notices"
@@ -1546,7 +1546,7 @@
       "languagesCount": "支援 {{count}} 種語言",
       "languagesList": "語言:{{list}}",
       "onDisk": "磁碟佔用 {{size}}",
-      "zonos3Description": "Zyphra 的 ZONOS3-Mini（實驗性）。依據參考音訊，在 Voicebox 的 22 種語言中進行零樣本聲音複製（模型本身支援 43 種），輸出 44.1 kHz，無需音素轉換器。透過 transformers 版本執行：不支援串流與情緒控制。權重採用 Apache 2.0，程式碼採用 MIT。",
+      "zonos3Description": "Zyphra 的 ZONOS3-Mini（實驗性）。依據參考音訊，在 Cueframe Studio 的 22 種語言中進行零樣本聲音複製（模型本身支援 43 種），輸出 44.1 kHz，無需音素轉換器。透過 transformers 版本執行：不支援串流與情緒控制。權重採用 Apache 2.0，程式碼採用 MIT。",
       "parakeetDescription": "NVIDIA Parakeet TDT 0.6B v3。快速、準確地轉寫 25 種歐洲語言（從保加利亞語到烏克蘭語），並提供逐字時間戳記；其他語言請使用 Whisper。在 Apple Silicon 上透過 MLX 執行，其他平台則在 CPU 上執行。權重由 NVIDIA 以 CC-BY-4.0 發布。"
     },
     "actions": {
@@ -1607,21 +1607,21 @@
     "title": "麥克風存取已被封鎖",
     "blockedError": "麥克風存取已被封鎖。",
     "body": {
-      "windows": "由於存取遭拒，Voicebox 無法使用你的麥克風。如果是 Windows 封鎖了存取，請選擇「開啟隱私權設定」，開啟「麥克風存取權」和「允許桌面應用程式存取你的麥克風」，然後選擇「重試」。",
-      "macos": "由於存取遭拒，Voicebox 無法使用你的麥克風。請選擇「開啟隱私權設定」，在「隱私權與安全性」→「麥克風」中開啟 Voicebox。結束並重新開啟 Voicebox 後，macOS 才會套用此變更。",
-      "linux": "由於存取遭拒，Voicebox 無法使用你的麥克風。請確認已連接麥克風，且桌面的聲音或隱私權設定允許 Voicebox 使用它，然後選擇「重試」。",
+      "windows": "由於存取遭拒，Cueframe Studio 無法使用你的麥克風。如果是 Windows 封鎖了存取，請選擇「開啟隱私權設定」，開啟「麥克風存取權」和「允許桌面應用程式存取你的麥克風」，然後選擇「重試」。",
+      "macos": "由於存取遭拒，Cueframe Studio 無法使用你的麥克風。請選擇「開啟隱私權設定」，在「隱私權與安全性」→「麥克風」中開啟 Cueframe Studio。結束並重新開啟 Cueframe Studio 後，macOS 才會套用此變更。",
+      "linux": "由於存取遭拒，Cueframe Studio 無法使用你的麥克風。請確認已連接麥克風，且桌面的聲音或隱私權設定允許 Cueframe Studio 使用它，然後選擇「重試」。",
       "browser": "瀏覽器已封鎖此頁面存取麥克風。請點擊網址列旁的網站設定圖示，允許使用麥克風，然後選擇「重試」。"
     },
     "stillBlocked": {
       "default": "麥克風存取仍被封鎖。請檢查上述設定，然後重試。",
-      "macos": "麥克風存取仍被封鎖。如果你剛剛開啟了權限，請結束並重新開啟 Voicebox。"
+      "macos": "麥克風存取仍被封鎖。如果你剛剛開啟了權限，請結束並重新開啟 Cueframe Studio。"
     },
     "retry": "重試",
     "retrying": "正在重試…",
     "openSettings": "開啟隱私權設定"
   },
   "setup": {
-    "title": "設定 Voicebox",
+    "title": "設定 Cueframe Studio",
     "subtitle": "只要幾個簡單步驟，就能取得您的第一個聲音。每個步驟都可以略過。",
     "stepOf": "第 {{current}} 步，共 {{total}} 步",
     "steps": {
@@ -1634,7 +1634,7 @@
       "skip": "略過設定",
       "back": "返回",
       "continue": "繼續",
-      "finish": "開啟 Voicebox",
+      "finish": "開啟 Cueframe Studio",
       "recheck": "重新檢查",
       "download": "下載 {{size}}",
       "useVoice": "使用此聲音",
@@ -1645,7 +1645,7 @@
     },
     "check": {
       "title": "正在檢查這台電腦",
-      "description": "Voicebox 會檢查您的硬體，選擇能在這台電腦上順暢執行的語音引擎。",
+      "description": "Cueframe Studio 會檢查您的硬體，選擇能在這台電腦上順暢執行的語音引擎。",
       "running": "檢查中…",
       "failed": "無法執行檢查：{{error}}",
       "probe": {
@@ -1661,7 +1661,7 @@
       "cacheNotWritable": "無法寫入此處：{{error}}",
       "diskLow": "{{value}} · 下載模型的空間有點吃緊",
       "cpuOnly": "在 CPU 上執行。每句話需要數秒。我們已為您選擇輕量引擎。",
-      "selfTestFailed": "GPU 自我測試失敗，Voicebox 將改用 CPU。{{reason}}",
+      "selfTestFailed": "GPU 自我測試失敗，Cueframe Studio 將改用 CPU。{{reason}}",
       "selfTestPending": "正在測試 GPU…",
       "networkOk": "{{host}} · {{latency}} ms",
       "networkSlow": "{{host}} · {{latency}} ms，下載可能較慢",
@@ -1707,7 +1707,7 @@
     "privacy": {
       "title": "您的聲音只留在這台電腦上",
       "local": "文字、錄音和聲音都在這台電腦上處理與儲存，不會上傳任何內容。",
-      "network": "Voicebox 僅在下載您選擇的模型，以及在桌面應用程式中檢查更新時連上網路。",
+      "network": "Cueframe Studio 僅在下載您選擇的模型，以及在桌面應用程式中檢查更新時連上網路。",
       "noAccount": "無須建立帳戶，也沒有需要關閉的使用情況追蹤。"
     },
     "try": {
@@ -1719,7 +1719,7 @@
       "renderedIn": "生成用時 {{seconds}} 秒",
       "play": "再次播放",
       "failed": "沒有成功：{{error}}",
-      "noVoice": "還沒有入門聲音。返回上一步選擇一個，或開啟 Voicebox 稍後再下載。",
+      "noVoice": "還沒有入門聲音。返回上一步選擇一個，或開啟 Cueframe Studio 稍後再下載。",
       "sttTitle": "口述檢查",
       "sttAction": "重播範例",
       "sttRunning": "轉錄中…",
@@ -1760,7 +1760,7 @@
   },
   "shortcuts": {
     "title": "鍵盤快速鍵",
-    "description": "目前在 Voicebox 中可用的快速鍵。",
+    "description": "目前在 Cueframe Studio 中可用的快速鍵。",
     "scopes": {
       "global": "全域",
       "generate": "產生",
@@ -1817,7 +1817,7 @@
     },
     "empty": {
       "title": "Dub a video into another language",
-      "description": "Voicebox transcribes it, translates each line, and speaks it in the original voice.",
+      "description": "Cueframe Studio transcribes it, translates each line, and speaks it in the original voice.",
       "drop": "Drop a video or audio file here",
       "browse": "Choose a file",
       "formats": "MP4, MOV, MKV, WebM, M4V, WAV, MP3, M4A, FLAC or OGG"
@@ -1835,7 +1835,7 @@
       "setUp": "Set up",
       "builtin": "Built-in",
       "custom": "Custom",
-      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Voicebox."
+      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Cueframe Studio."
     },
     "import": {
       "title": "New dub",

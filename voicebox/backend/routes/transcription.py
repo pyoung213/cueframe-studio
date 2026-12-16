@@ -41,6 +41,18 @@ def transcript_response(transcript: TimedTranscript, fmt: str, filename: str | N
     return Response(render(transcript, fmt), media_type=SUBTITLE_MEDIA_TYPES[fmt], headers=headers)
 
 
+@router.post("/transcribe/correct", response_model=models.TranscriptCorrectionResponse)
+async def correct_transcript(body: models.TranscriptCorrectionRequest):
+    """Fix misheard words and punctuation in a voice-sample transcript, keeping every spoken word."""
+    from ..services import refinement
+
+    try:
+        text, model = await refinement.correct_reference_transcript(body.text, body.language)
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    return models.TranscriptCorrectionResponse(text=text, model=model)
+
+
 @router.post("/transcribe", response_model=models.TranscriptionResponse, response_model_exclude_none=True)
 async def transcribe_audio(
     file: UploadFile = File(...),

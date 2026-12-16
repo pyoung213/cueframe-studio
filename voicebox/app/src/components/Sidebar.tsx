@@ -332,13 +332,13 @@ export function Sidebar({ isMacOS, labelled }: SidebarProps) {
       >
         <img
           src={voiceboxLogo}
-          alt="Voicebox"
+          alt="Cueframe Studio"
           className={cn(
             'sidebar-logo object-contain shrink-0',
             labelled ? 'w-10 h-10' : 'w-12 h-12',
           )}
         />
-        {labelled && <span className="text-base font-semibold tracking-tight">Voicebox</span>}
+        {labelled && <span className="text-base font-semibold tracking-tight">Cueframe Studio</span>}
       </Link>
 
       <div

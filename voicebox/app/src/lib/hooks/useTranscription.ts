@@ -16,3 +16,10 @@ export function useTranscription() {
     }) => apiClient.transcribeAudio(file, language, model),
   });
 }
+
+export function useTranscriptCorrection() {
+  return useMutation({
+    mutationFn: ({ text, language }: { text: string; language?: LanguageCode }) =>
+      apiClient.correctTranscript(text, language),
+  });
+}

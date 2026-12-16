@@ -2,9 +2,15 @@
 
 Future work. Nothing here is implemented until it moves into the README's status table.
 
-1. **One app shell.** Rename Voicebox's Tauri app to Cueframe Studio (bundle id, icons, updater keys),
-   bring `voicebox/tauri/src-tauri` into the Cargo workspace, and expose `cueframe-core` edits as
-   Tauri commands. Keep Voicebox's voice screens working while the editor grows beside them.
+1. **One app shell.** Done: name, bundle id and visible text; update checks off. Still to do: a
+   Cueframe icon and logo, our own update feed and signing key, bringing
+   `voicebox/tauri/src-tauri` into the Cargo workspace, and exposing `cueframe-core` edits,
+   tone and performance compilation as Tauri commands.
+1a. **Performance editor.** In the narration lane: select words to set emotion or pitch, insert
+   cues from a small menu, show what the chosen voice engine cannot perform, and synthesize
+   per take with pitch applied after.
+1b. **Tone knobs.** Four knobs per track in the inspector, replacing Voicebox's visible effects
+   chain for timeline audio; Pedalboard leaves the render path.
 2. **Storage.** Atomic, revision-checked project files with request ids, as in Cueframe; immutable
    media library; durable jobs.
 3. **Multitrack audio.** Decode imported music and recordings (symphonia), mix tracks with clip

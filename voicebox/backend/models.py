@@ -210,6 +210,18 @@ class TranscriptionRequest(BaseModel):
     model: Optional[str] = Field(None, pattern="^(base|small|medium|large|turbo|parakeet-v3)$")
 
 
+class TranscriptCorrectionRequest(BaseModel):
+    """A voice-sample transcript to correct against what was likely said."""
+
+    text: str = Field(..., min_length=1, max_length=10_000)
+    language: Optional[str] = Field(None, max_length=16)
+
+
+class TranscriptCorrectionResponse(BaseModel):
+    text: str
+    model: str
+
+
 class TranscriptionResponse(BaseModel):
     """Response model for transcription.
 

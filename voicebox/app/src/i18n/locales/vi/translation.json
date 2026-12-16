@@ -205,13 +205,13 @@
       },
       "inputMonitoring": {
         "label": "Quyền Input Monitoring",
-        "ready": "macOS cho phép Voicebox nhận phím tắt toàn cục.",
-        "missing": "macOS cần cho phép Voicebox nhận phím tắt toàn cục.",
+        "ready": "macOS cho phép Cueframe Studio nhận phím tắt toàn cục.",
+        "missing": "macOS cần cho phép Cueframe Studio nhận phím tắt toàn cục.",
         "openSettings": "Mở Cài đặt"
       },
       "accessibility": {
         "label": "Quyền Accessibility",
-        "ready": "Voicebox có thể dán bản chép lời vào ứng dụng khác.",
+        "ready": "Cueframe Studio có thể dán bản chép lời vào ứng dụng khác.",
         "missing": "Cần có để dán bản chép lời vào ứng dụng đang mở.",
         "openSettings": "Mở Cài đặt"
       }
@@ -219,19 +219,19 @@
     "permissions": {
       "accessibility": {
         "title": "Cấp quyền Accessibility để bật tự động dán",
-        "body": "Voicebox cần <path>System Settings → Privacy & Security → Accessibility</path> để dán bản chép lời vào ứng dụng khác. Không có quyền này thì nội dung đọc chính tả vẫn nằm ở tab Bản ghi.",
+        "body": "Cueframe Studio cần <path>System Settings → Privacy & Security → Accessibility</path> để dán bản chép lời vào ứng dụng khác. Không có quyền này thì nội dung đọc chính tả vẫn nằm ở tab Bản ghi.",
         "openSettings": "Mở Cài đặt",
         "recheck": "Tôi đã bật rồi",
         "rechecking": "Đang kiểm tra…",
-        "stillMissing": "Vẫn chưa nhận. macOS thường yêu cầu thoát hẳn rồi mở lại Voicebox sau khi đổi quyền."
+        "stillMissing": "Vẫn chưa nhận. macOS thường yêu cầu thoát hẳn rồi mở lại Cueframe Studio sau khi đổi quyền."
       },
       "inputMonitoring": {
         "title": "Cấp quyền Input Monitoring để bật phím tắt toàn cục",
-        "body": "Voicebox cần <path>System Settings → Privacy & Security → Input Monitoring</path> để nhận tổ hợp phím đọc chính tả. Công tắc đã bật, nhưng macOS đang chặn sự kiện bàn phím cho tới khi bạn cho phép.",
+        "body": "Cueframe Studio cần <path>System Settings → Privacy & Security → Input Monitoring</path> để nhận tổ hợp phím đọc chính tả. Công tắc đã bật, nhưng macOS đang chặn sự kiện bàn phím cho tới khi bạn cho phép.",
         "openSettings": "Mở Cài đặt",
         "recheck": "Tôi đã bật rồi",
         "rechecking": "Đang kiểm tra…",
-        "stillMissing": "Vẫn chưa nhận. macOS thường yêu cầu thoát hẳn rồi mở lại Voicebox sau khi đổi quyền."
+        "stillMissing": "Vẫn chưa nhận. macOS thường yêu cầu thoát hẳn rồi mở lại Cueframe Studio sau khi đổi quyền."
       }
     }
   },
@@ -1018,7 +1018,7 @@
     },
     "language": {
       "label": "Ngôn ngữ",
-      "description": "Chọn ngôn ngữ hiển thị cho Voicebox."
+      "description": "Chọn ngôn ngữ hiển thị cho Cueframe Studio."
     },
     "theme": {
       "label": "Giao diện",
@@ -1039,7 +1039,7 @@
       },
       "serverUrl": {
         "title": "Địa chỉ máy chủ",
-        "description": "Địa chỉ của máy chủ backend Voicebox.",
+        "description": "Địa chỉ của máy chủ backend Cueframe Studio.",
         "invalidUrl": "Hãy nhập một URL hợp lệ",
         "updatedTitle": "Đã cập nhật địa chỉ máy chủ",
         "updatedDescription": "Đã kết nối tới {{url}}"
@@ -1094,7 +1094,7 @@
       },
       "api": {
         "title": "Truy cập API",
-        "description": "Tích hợp Voicebox vào quy trình của bạn qua REST API tại <code>{{url}}</code>",
+        "description": "Tích hợp Cueframe Studio vào quy trình của bạn qua REST API tại <code>{{url}}</code>",
         "viewReference": "Xem tài liệu API đầy đủ",
         "endpoints": {
           "generate": "Tạo giọng nói",
@@ -1192,13 +1192,13 @@
         },
         "autoPaste": {
           "title": "Tự dán vào ô nhập đang chọn",
-          "description": "Nếu có ô nhập văn bản đang được chọn ở ứng dụng khác, dán thẳng vào đó. Voicebox lưu lại rồi khôi phục nội dung clipboard cũ của bạn."
+          "description": "Nếu có ô nhập văn bản đang được chọn ở ứng dụng khác, dán thẳng vào đó. Cueframe Studio lưu lại rồi khôi phục nội dung clipboard cũ của bạn."
         },
         "microphone": {
           "title": "Micrô đầu vào",
           "description": "Chọn micrô dùng cho đọc chính tả và bản ghi, rồi kiểm tra mức âm lượng đầu vào.",
           "systemDefault": "Mặc định của hệ thống",
-          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Voicebox over HTTPS or localhost.",
+          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Cueframe Studio over HTTPS or localhost.",
           "unnamedDevice": "Micrô",
           "refresh": "Làm mới",
           "test": "Kiểm tra micrô",
@@ -1211,7 +1211,7 @@
         "description": "Chọn mô hình chuyển giọng nói thành văn bản chạy trên các bản ghi của bạn.",
         "model": {
           "title": "Mô hình chép lời",
-          "description": "Whisper đi kèm Voicebox và chạy hoàn toàn trên máy bạn.",
+          "description": "Whisper đi kèm Cueframe Studio và chạy hoàn toàn trên máy bạn.",
           "base": "Whisper Base · 74M · {{tail}}",
           "small": "Whisper Small · 244M · {{tail}}",
           "medium": "Whisper Medium · 769M · {{tail}}",
@@ -1299,7 +1299,7 @@
       },
       "storage": {
         "title": "Lưu trữ",
-        "description": "Bản ghi được lưu thành cặp tệp âm thanh và bản chép lời trong thư mục dữ liệu Voicebox của bạn.",
+        "description": "Bản ghi được lưu thành cặp tệp âm thanh và bản chép lời trong thư mục dữ liệu Cueframe Studio của bạn.",
         "retention": {
           "title": "Thời gian lưu",
           "description": "Giữ bản ghi trong bao lâu. Áp dụng cho cả âm thanh lẫn bản chép lời.",
@@ -1316,7 +1316,7 @@
       },
       "sidebar": {
         "aboutTitle": "Về Bản ghi",
-        "aboutBody": "Giữ một phím tắt ở bất kỳ đâu trên máy, nói, và Voicebox biến giọng bạn thành văn bản. Phát lại bằng bất kỳ giọng nào bạn đã nhân bản, dán vào bất kỳ ứng dụng nào, hoặc đẩy thẳng vào coding agent của bạn.",
+        "aboutBody": "Giữ một phím tắt ở bất kỳ đâu trên máy, nói, và Cueframe Studio biến giọng bạn thành văn bản. Phát lại bằng bất kỳ giọng nào bạn đã nhân bản, dán vào bất kỳ ứng dụng nào, hoặc đẩy thẳng vào coding agent của bạn.",
         "differencesTitle": "Điểm khác biệt",
         "local": {
           "title": "Chạy hoàn toàn cục bộ.",
@@ -1336,14 +1336,14 @@
         },
         "windowsCaveat": {
           "title": "Lưu ý trên Windows",
-          "body": "Phím tắt sẽ không hoạt động khi chính Voicebox hoặc bất kỳ ứng dụng nào chạy quyền quản trị đang được chọn. Đang khắc phục."
+          "body": "Phím tắt sẽ không hoạt động khi chính Cueframe Studio hoặc bất kỳ ứng dụng nào chạy quyền quản trị đang được chọn. Đang khắc phục."
         }
       }
     },
     "mcp": {
       "install": {
         "title": "Cài vào agent của bạn",
-        "description": "Voicebox mở một máy chủ MCP cục bộ mỗi khi ứng dụng đang chạy. Dán một trong các đoạn cấu hình sau vào phần MCP của agent.",
+        "description": "Cueframe Studio mở một máy chủ MCP cục bộ mỗi khi ứng dụng đang chạy. Dán một trong các đoạn cấu hình sau vào phần MCP của agent.",
         "http": {
           "title": "HTTP (khuyến nghị)",
           "description": "Dành cho client nói được HTTP MCP — Claude Code, Cursor, Windsurf, VS Code."
@@ -1368,8 +1368,8 @@
       },
       "bindings": {
         "title": "Giọng riêng cho từng agent",
-        "description": "Gán từng agent với từng giọng để bạn biết ai đang nói mà không cần nhìn. Agent tự nhận diện qua header X-Voicebox-Client-Id (hoặc biến môi trường VOICEBOX_CLIENT_ID với stdio).",
-        "empty": "Chưa có liên kết nào. Thêm một liên kết bên dưới, rồi cấu hình MCP client gửi kèm <code>X-Voicebox-Client-Id</code> tương ứng.",
+        "description": "Gán từng agent với từng giọng để bạn biết ai đang nói mà không cần nhìn. Agent tự nhận diện qua header X-Cueframe Studio-Client-Id (hoặc biến môi trường VOICEBOX_CLIENT_ID với stdio).",
+        "empty": "Chưa có liên kết nào. Thêm một liên kết bên dưới, rồi cấu hình MCP client gửi kèm <code>X-Cueframe Studio-Client-Id</code> tương ứng.",
         "lastSeen": "lần cuối {{when}}",
         "lastSeenTitle": "Lần cuối {{when}}",
         "neverConnected": "chưa từng kết nối",
@@ -1384,7 +1384,7 @@
       },
       "sidebar": {
         "aboutTitle": "Về MCP",
-        "aboutBody": "Model Context Protocol cho phép coding agent của bạn — Claude Code, Cursor, Windsurf — gọi các công cụ của Voicebox: đọc bằng giọng đã nhân bản, chép lời âm thanh, duyệt bản ghi.",
+        "aboutBody": "Model Context Protocol cho phép coding agent của bạn — Claude Code, Cursor, Windsurf — gọi các công cụ của Cueframe Studio: đọc bằng giọng đã nhân bản, chép lời âm thanh, duyệt bản ghi.",
         "toolsTitle": "Công cụ có sẵn",
         "tools": {
           "speak": "Đọc văn bản bằng một hồ sơ giọng.",
@@ -1444,7 +1444,7 @@
         "deleteCuda": "Xóa backend CUDA thất bại",
         "deleteRocm": "Xóa backend ROCm thất bại"
       },
-      "footer": "Voicebox tự động phát hiện và dùng GPU tốt nhất có trên máy bạn. Trên máy Mac chip Apple Silicon, backend MLX chạy trực tiếp trên Neural Engine và GPU thông qua Metal Performance Shaders (MPS), không cần thiết lập thêm. Trên Windows, bạn có thể tải backend tùy chọn CUDA (NVIDIA) hoặc ROCm (AMD) để tăng tốc bằng phần cứng. Intel XPU và DirectML cũng được hỗ trợ ở những nơi PyTorch cho phép. Khi không phát hiện GPU nào, Voicebox chuyển về CPU — mọi engine vẫn chạy, chỉ chậm hơn.",
+      "footer": "Cueframe Studio tự động phát hiện và dùng GPU tốt nhất có trên máy bạn. Trên máy Mac chip Apple Silicon, backend MLX chạy trực tiếp trên Neural Engine và GPU thông qua Metal Performance Shaders (MPS), không cần thiết lập thêm. Trên Windows, bạn có thể tải backend tùy chọn CUDA (NVIDIA) hoặc ROCm (AMD) để tăng tốc bằng phần cứng. Intel XPU và DirectML cũng được hỗ trợ ở những nơi PyTorch cho phép. Khi không phát hiện GPU nào, Cueframe Studio chuyển về CPU — mọi engine vẫn chạy, chỉ chậm hơn.",
       "rocm": {
         "title": "Backend AMD ROCm",
         "activeTitle": "Backend ROCm đang hoạt động",
@@ -1490,7 +1490,7 @@
       "legal": {
         "open": "Licenses and source offer",
         "title": "Licenses and source offer",
-        "description": "Voicebox's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
+        "description": "Cueframe Studio's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
         "sourceOffer": "Source offer",
         "gpl": "GPL-3.0",
         "thirdParty": "Third-party notices"
@@ -1552,7 +1552,7 @@
       "languagesCount": "Hỗ trợ {{count}} ngôn ngữ",
       "languagesList": "Ngôn ngữ: {{list}}",
       "onDisk": "{{size}} trên ổ đĩa",
-      "zonos3Description": "ZONOS3-Mini của Zyphra (thử nghiệm). Nhân bản giọng zero-shot từ một đoạn ghi âm mẫu ở 22 ngôn ngữ của Voicebox (mô hình hỗ trợ 43), xuất âm thanh 44,1 kHz, không cần bộ chuyển âm vị. Chạy qua bản transformers: không có phát trực tuyến hay điều khiển cảm xúc. Trọng số Apache 2.0, mã nguồn MIT.",
+      "zonos3Description": "ZONOS3-Mini của Zyphra (thử nghiệm). Nhân bản giọng zero-shot từ một đoạn ghi âm mẫu ở 22 ngôn ngữ của Cueframe Studio (mô hình hỗ trợ 43), xuất âm thanh 44,1 kHz, không cần bộ chuyển âm vị. Chạy qua bản transformers: không có phát trực tuyến hay điều khiển cảm xúc. Trọng số Apache 2.0, mã nguồn MIT.",
       "parakeetDescription": "NVIDIA Parakeet TDT 0.6B v3. Phiên âm nhanh, chính xác kèm mốc thời gian từng từ cho 25 ngôn ngữ châu Âu (từ tiếng Bulgaria đến tiếng Ukraina); dùng Whisper cho mọi ngôn ngữ khác. Chạy bằng MLX trên Apple Silicon và trên CPU ở nơi khác. Trọng số của NVIDIA theo giấy phép CC-BY-4.0."
     },
     "actions": {
@@ -1613,21 +1613,21 @@
     "title": "Quyền truy cập micrô đang bị chặn",
     "blockedError": "Quyền truy cập micrô đang bị chặn.",
     "body": {
-      "windows": "Voicebox không dùng được micrô vì quyền truy cập bị từ chối. Nếu Windows đang chặn, hãy chọn Mở cài đặt quyền riêng tư, bật Microphone access và Let desktop apps access your microphone, rồi chọn Thử lại.",
-      "macos": "Voicebox không dùng được micrô vì quyền truy cập bị từ chối. Hãy chọn Mở cài đặt quyền riêng tư và bật Voicebox trong Quyền riêng tư & Bảo mật → Micrô. macOS áp dụng thay đổi sau khi bạn thoát và mở lại Voicebox.",
-      "linux": "Voicebox không dùng được micrô vì quyền truy cập bị từ chối. Hãy kiểm tra micrô đã được kết nối và cài đặt âm thanh hoặc quyền riêng tư của môi trường desktop cho phép Voicebox dùng micrô, rồi chọn Thử lại.",
+      "windows": "Cueframe Studio không dùng được micrô vì quyền truy cập bị từ chối. Nếu Windows đang chặn, hãy chọn Mở cài đặt quyền riêng tư, bật Microphone access và Let desktop apps access your microphone, rồi chọn Thử lại.",
+      "macos": "Cueframe Studio không dùng được micrô vì quyền truy cập bị từ chối. Hãy chọn Mở cài đặt quyền riêng tư và bật Cueframe Studio trong Quyền riêng tư & Bảo mật → Micrô. macOS áp dụng thay đổi sau khi bạn thoát và mở lại Cueframe Studio.",
+      "linux": "Cueframe Studio không dùng được micrô vì quyền truy cập bị từ chối. Hãy kiểm tra micrô đã được kết nối và cài đặt âm thanh hoặc quyền riêng tư của môi trường desktop cho phép Cueframe Studio dùng micrô, rồi chọn Thử lại.",
       "browser": "Trình duyệt đã chặn quyền dùng micrô cho trang này. Hãy nhấp biểu tượng cài đặt trang cạnh thanh địa chỉ, cho phép micrô, rồi chọn Thử lại."
     },
     "stillBlocked": {
       "default": "Quyền truy cập micrô vẫn bị chặn. Hãy kiểm tra các cài đặt ở trên rồi thử lại.",
-      "macos": "Quyền truy cập micrô vẫn bị chặn. Nếu bạn vừa bật quyền, hãy thoát và mở lại Voicebox."
+      "macos": "Quyền truy cập micrô vẫn bị chặn. Nếu bạn vừa bật quyền, hãy thoát và mở lại Cueframe Studio."
     },
     "retry": "Thử lại",
     "retrying": "Đang thử…",
     "openSettings": "Mở cài đặt quyền riêng tư"
   },
   "setup": {
-    "title": "Thiết lập Voicebox",
+    "title": "Thiết lập Cueframe Studio",
     "subtitle": "Vài bước nhanh để có giọng đầu tiên. Bạn có thể bỏ qua bất kỳ bước nào.",
     "stepOf": "Bước {{current}}/{{total}}",
     "steps": {
@@ -1640,7 +1640,7 @@
       "skip": "Bỏ qua thiết lập",
       "back": "Quay lại",
       "continue": "Tiếp tục",
-      "finish": "Mở Voicebox",
+      "finish": "Mở Cueframe Studio",
       "recheck": "Kiểm tra lại",
       "download": "Tải về {{size}}",
       "useVoice": "Dùng giọng này",
@@ -1651,7 +1651,7 @@
     },
     "check": {
       "title": "Đang kiểm tra máy tính này",
-      "description": "Voicebox xem xét phần cứng của bạn để chọn engine giọng chạy tốt trên máy này.",
+      "description": "Cueframe Studio xem xét phần cứng của bạn để chọn engine giọng chạy tốt trên máy này.",
       "running": "Đang kiểm tra…",
       "failed": "Không chạy được bước kiểm tra: {{error}}",
       "probe": {
@@ -1667,7 +1667,7 @@
       "cacheNotWritable": "Không ghi được vào đây: {{error}}",
       "diskLow": "{{value}} · hơi chật để tải mô hình",
       "cpuOnly": "Chạy bằng CPU. Mỗi câu sẽ mất vài giây. Chúng tôi đã chọn engine nhẹ cho bạn.",
-      "selfTestFailed": "GPU không vượt qua bài tự kiểm tra, nên Voicebox dùng CPU. {{reason}}",
+      "selfTestFailed": "GPU không vượt qua bài tự kiểm tra, nên Cueframe Studio dùng CPU. {{reason}}",
       "selfTestPending": "Đang kiểm tra GPU…",
       "networkOk": "{{host}} · {{latency}} ms",
       "networkSlow": "{{host}} · {{latency}} ms, tải về có thể chậm",
@@ -1713,7 +1713,7 @@
     "privacy": {
       "title": "Giọng của bạn ở lại trên máy tính này",
       "local": "Văn bản, bản ghi âm và giọng đều được xử lý và lưu trên máy tính này. Không có gì được tải lên.",
-      "network": "Voicebox chỉ kết nối mạng để tải các mô hình bạn chọn và, trong ứng dụng máy tính, để kiểm tra bản cập nhật.",
+      "network": "Cueframe Studio chỉ kết nối mạng để tải các mô hình bạn chọn và, trong ứng dụng máy tính, để kiểm tra bản cập nhật.",
       "noAccount": "Không cần tạo tài khoản và không có tính năng theo dõi sử dụng nào cần tắt."
     },
     "try": {
@@ -1725,7 +1725,7 @@
       "renderedIn": "Tạo trong {{seconds}} giây",
       "play": "Phát lại",
       "failed": "Không thành công: {{error}}",
-      "noVoice": "Chưa có giọng khởi đầu. Quay lại để chọn một giọng, hoặc mở Voicebox và tải sau.",
+      "noVoice": "Chưa có giọng khởi đầu. Quay lại để chọn một giọng, hoặc mở Cueframe Studio và tải sau.",
       "sttTitle": "Kiểm tra đọc chính tả",
       "sttAction": "Phát lại một mẫu",
       "sttRunning": "Đang chép lời…",
@@ -1766,7 +1766,7 @@
   },
   "shortcuts": {
     "title": "Phím tắt",
-    "description": "Các phím tắt đang hoạt động trong Voicebox.",
+    "description": "Các phím tắt đang hoạt động trong Cueframe Studio.",
     "scopes": {
       "global": "Mọi nơi",
       "generate": "Tạo",
@@ -1823,7 +1823,7 @@
     },
     "empty": {
       "title": "Dub a video into another language",
-      "description": "Voicebox transcribes it, translates each line, and speaks it in the original voice.",
+      "description": "Cueframe Studio transcribes it, translates each line, and speaks it in the original voice.",
       "drop": "Drop a video or audio file here",
       "browse": "Choose a file",
       "formats": "MP4, MOV, MKV, WebM, M4V, WAV, MP3, M4A, FLAC or OGG"
@@ -1841,7 +1841,7 @@
       "setUp": "Set up",
       "builtin": "Built-in",
       "custom": "Custom",
-      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Voicebox."
+      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Cueframe Studio."
     },
     "import": {
       "title": "New dub",
@@ -2084,7 +2084,7 @@
       "needsAttention": "Có mục cần chú ý"
     },
     "serverDown": {
-      "title": "Công cụ Voicebox chưa chạy.",
+      "title": "Công cụ Cueframe Studio chưa chạy.",
       "openLogs": "Mở nhật ký"
     },
     "dictate": {

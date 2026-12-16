@@ -36,7 +36,7 @@
       "needsAttention": "Algo precisa de atenção"
     },
     "serverDown": {
-      "title": "O mecanismo do Voicebox não está em execução.",
+      "title": "O mecanismo do Cueframe Studio não está em execução.",
       "openLogs": "Abrir logs"
     },
     "dictate": {
@@ -251,13 +251,13 @@
       },
       "inputMonitoring": {
         "label": "Permissão de Monitoramento de Entrada",
-        "ready": "O macOS permite que o Voicebox detecte seu atalho global.",
-        "missing": "O macOS precisa permitir que o Voicebox detecte o atalho global.",
+        "ready": "O macOS permite que o Cueframe Studio detecte seu atalho global.",
+        "missing": "O macOS precisa permitir que o Cueframe Studio detecte o atalho global.",
         "openSettings": "Abrir Ajustes"
       },
       "accessibility": {
         "label": "Permissão de Acessibilidade",
-        "ready": "O Voicebox pode colar transcrições em outros apps.",
+        "ready": "O Cueframe Studio pode colar transcrições em outros apps.",
         "missing": "Necessária para que as transcrições possam ser coladas no app em foco.",
         "openSettings": "Abrir Ajustes"
       }
@@ -265,19 +265,19 @@
     "permissions": {
       "accessibility": {
         "title": "Conceda a permissão de Acessibilidade para ativar a colagem automática",
-        "body": "O Voicebox precisa de <path>Ajustes do Sistema → Privacidade e Segurança → Acessibilidade</path> para colar transcrições em outros apps. Seu ditado ainda aparece na aba Capturas sem isso.",
+        "body": "O Cueframe Studio precisa de <path>Ajustes do Sistema → Privacidade e Segurança → Acessibilidade</path> para colar transcrições em outros apps. Seu ditado ainda aparece na aba Capturas sem isso.",
         "openSettings": "Abrir Ajustes",
         "recheck": "Já ativei",
         "rechecking": "Verificando…",
-        "stillMissing": "Ainda não detectado. O macOS geralmente exige fechar e reabrir o Voicebox depois de alternar a permissão."
+        "stillMissing": "Ainda não detectado. O macOS geralmente exige fechar e reabrir o Cueframe Studio depois de alternar a permissão."
       },
       "inputMonitoring": {
         "title": "Conceda Monitoramento de Entrada para ativar o atalho global",
-        "body": "O Voicebox precisa de <path>Ajustes do Sistema → Privacidade e Segurança → Monitoramento de Entrada</path> para detectar sua combinação de ditado. A opção está ligada, mas o macOS está bloqueando os eventos de tecla até você permitir.",
+        "body": "O Cueframe Studio precisa de <path>Ajustes do Sistema → Privacidade e Segurança → Monitoramento de Entrada</path> para detectar sua combinação de ditado. A opção está ligada, mas o macOS está bloqueando os eventos de tecla até você permitir.",
         "openSettings": "Abrir Ajustes",
         "recheck": "Já ativei",
         "rechecking": "Verificando…",
-        "stillMissing": "Ainda não detectado. O macOS geralmente exige fechar e reabrir o Voicebox depois de alternar a permissão."
+        "stillMissing": "Ainda não detectado. O macOS geralmente exige fechar e reabrir o Cueframe Studio depois de alternar a permissão."
       }
     }
   },
@@ -1086,7 +1086,7 @@
     },
     "language": {
       "label": "Idioma",
-      "description": "Escolha o idioma de exibição do Voicebox."
+      "description": "Escolha o idioma de exibição do Cueframe Studio."
     },
     "theme": {
       "label": "Tema",
@@ -1107,7 +1107,7 @@
       },
       "serverUrl": {
         "title": "URL do Servidor",
-        "description": "O endereço do seu servidor backend do Voicebox.",
+        "description": "O endereço do seu servidor backend do Cueframe Studio.",
         "invalidUrl": "Digite uma URL válida",
         "updatedTitle": "URL do servidor atualizada",
         "updatedDescription": "Conectado a {{url}}"
@@ -1162,7 +1162,7 @@
       },
       "api": {
         "title": "Acesso à API",
-        "description": "Integre o Voicebox ao seu fluxo de trabalho via API REST em <code>{{url}}</code>",
+        "description": "Integre o Cueframe Studio ao seu fluxo de trabalho via API REST em <code>{{url}}</code>",
         "viewReference": "Ver a referência completa da API",
         "endpoints": {
           "generate": "Gerar fala",
@@ -1260,13 +1260,13 @@
         },
         "autoPaste": {
           "title": "Colar automaticamente no campo de texto em foco",
-          "description": "Se um campo de texto estiver em foco em outro app, cola diretamente nele. O Voicebox salva e restaura o que estava na sua área de transferência."
+          "description": "Se um campo de texto estiver em foco em outro app, cola diretamente nele. O Cueframe Studio salva e restaura o que estava na sua área de transferência."
         },
         "microphone": {
           "title": "Microfone de entrada",
           "description": "Escolha qual microfone usar no ditado e nas capturas, e teste o nível de áudio.",
           "systemDefault": "Padrão do sistema",
-          "unavailable": "O acesso ao microfone não está disponível aqui. Use o app de desktop ou abra o Voicebox por HTTPS ou localhost.",
+          "unavailable": "O acesso ao microfone não está disponível aqui. Use o app de desktop ou abra o Cueframe Studio por HTTPS ou localhost.",
           "unnamedDevice": "Microfone",
           "refresh": "Atualizar",
           "test": "Testar microfone",
@@ -1279,7 +1279,7 @@
         "description": "Escolha qual modelo de fala para texto roda nas suas capturas.",
         "model": {
           "title": "Modelo de transcrição",
-          "description": "O Whisper vem com o Voicebox e roda inteiramente na sua máquina.",
+          "description": "O Whisper vem com o Cueframe Studio e roda inteiramente na sua máquina.",
           "base": "Whisper Base · 74M · {{tail}}",
           "small": "Whisper Small · 244M · {{tail}}",
           "medium": "Whisper Medium · 769M · {{tail}}",
@@ -1367,7 +1367,7 @@
       },
       "storage": {
         "title": "Armazenamento",
-        "description": "As capturas são salvas como arquivos pareados de áudio e transcrição no seu diretório de dados do Voicebox.",
+        "description": "As capturas são salvas como arquivos pareados de áudio e transcrição no seu diretório de dados do Cueframe Studio.",
         "retention": {
           "title": "Retenção",
           "description": "Por quanto tempo manter as capturas. Vale tanto para áudio quanto para transcrições.",
@@ -1384,7 +1384,7 @@
       },
       "sidebar": {
         "aboutTitle": "Sobre as Capturas",
-        "aboutBody": "Segure um atalho em qualquer lugar da sua máquina, fale, e o Voicebox transforma sua voz em texto. Reproduza-o em qualquer voz clonada, cole-o em qualquer app ou envie-o ao seu agente de programação.",
+        "aboutBody": "Segure um atalho em qualquer lugar da sua máquina, fale, e o Cueframe Studio transforma sua voz em texto. Reproduza-o em qualquer voz clonada, cole-o em qualquer app ou envie-o ao seu agente de programação.",
         "differencesTitle": "O que muda",
         "local": {
           "title": "Totalmente local.",
@@ -1404,14 +1404,14 @@
         },
         "windowsCaveat": {
           "title": "Atenção no Windows",
-          "body": "O atalho não dispara enquanto o próprio Voicebox ou qualquer app rodando como administrador estiver em foco. Estamos trabalhando nisso."
+          "body": "O atalho não dispara enquanto o próprio Cueframe Studio ou qualquer app rodando como administrador estiver em foco. Estamos trabalhando nisso."
         }
       }
     },
     "mcp": {
       "install": {
         "title": "Instalar no seu agente",
-        "description": "O Voicebox expõe um servidor MCP local sempre que o app está aberto. Cole um destes trechos na configuração de MCP do seu agente.",
+        "description": "O Cueframe Studio expõe um servidor MCP local sempre que o app está aberto. Cole um destes trechos na configuração de MCP do seu agente.",
         "http": {
           "title": "HTTP (recomendado)",
           "description": "Para clientes que falam MCP via HTTP — Claude Code, Cursor, Windsurf, VS Code."
@@ -1436,8 +1436,8 @@
       },
       "bindings": {
         "title": "Voz por agente",
-        "description": "Vincule agentes específicos a vozes específicas para saber quem está falando sem olhar. O agente se identifica pelo cabeçalho X-Voicebox-Client-Id (ou pela variável de ambiente VOICEBOX_CLIENT_ID no stdio).",
-        "empty": "Nenhum vínculo ainda. Adicione um abaixo e configure seu cliente MCP para enviar o <code>X-Voicebox-Client-Id</code> correspondente.",
+        "description": "Vincule agentes específicos a vozes específicas para saber quem está falando sem olhar. O agente se identifica pelo cabeçalho X-Cueframe Studio-Client-Id (ou pela variável de ambiente VOICEBOX_CLIENT_ID no stdio).",
+        "empty": "Nenhum vínculo ainda. Adicione um abaixo e configure seu cliente MCP para enviar o <code>X-Cueframe Studio-Client-Id</code> correspondente.",
         "lastSeen": "visto pela última vez {{when}}",
         "lastSeenTitle": "Visto pela última vez {{when}}",
         "neverConnected": "nunca conectado",
@@ -1452,7 +1452,7 @@
       },
       "sidebar": {
         "aboutTitle": "Sobre o MCP",
-        "aboutBody": "O Model Context Protocol permite que seu agente de programação com IA — Claude Code, Cursor, Windsurf — chame as ferramentas do Voicebox. Fale em uma voz clonada, transcreva áudio, navegue pelas capturas.",
+        "aboutBody": "O Model Context Protocol permite que seu agente de programação com IA — Claude Code, Cursor, Windsurf — chame as ferramentas do Cueframe Studio. Fale em uma voz clonada, transcreva áudio, navegue pelas capturas.",
         "toolsTitle": "Ferramentas disponíveis",
         "tools": {
           "speak": "Falar texto em um perfil de voz.",
@@ -1518,7 +1518,7 @@
         "deleteCuda": "Falha ao excluir o backend CUDA",
         "deleteRocm": "Falha ao excluir o backend ROCm"
       },
-      "footer": "O Voicebox detecta e usa automaticamente a melhor GPU disponível no seu sistema. Em Macs com Apple Silicon, o backend MLX roda nativamente no Neural Engine e na GPU via Metal Performance Shaders (MPS), sem configuração adicional. No Windows e no Linux, você pode baixar backends opcionais CUDA (NVIDIA) ou ROCm (AMD) para inferência acelerada por hardware. Intel XPU e DirectML também são suportados quando disponíveis através do PyTorch. Quando nenhuma GPU é detectada, o Voicebox recorre à CPU — todos os motores ainda funcionam, só que mais devagar.",
+      "footer": "O Cueframe Studio detecta e usa automaticamente a melhor GPU disponível no seu sistema. Em Macs com Apple Silicon, o backend MLX roda nativamente no Neural Engine e na GPU via Metal Performance Shaders (MPS), sem configuração adicional. No Windows e no Linux, você pode baixar backends opcionais CUDA (NVIDIA) ou ROCm (AMD) para inferência acelerada por hardware. Intel XPU e DirectML também são suportados quando disponíveis através do PyTorch. Quando nenhuma GPU é detectada, o Cueframe Studio recorre à CPU — todos os motores ainda funcionam, só que mais devagar.",
       "rocm": {
         "title": "Backend AMD ROCm",
         "activeTitle": "Backend ROCm ativo",
@@ -1564,7 +1564,7 @@
       "legal": {
         "open": "Licenças e oferta de código-fonte",
         "title": "Licenças e oferta de código-fonte",
-        "description": "O código-fonte do Voicebox é MIT. Os binários distribuídos incluem componentes GPL-3.0 e são distribuídos sob a GPL-3.0.",
+        "description": "O código-fonte do Cueframe Studio é MIT. Os binários distribuídos incluem componentes GPL-3.0 e são distribuídos sob a GPL-3.0.",
         "sourceOffer": "Oferta de código-fonte",
         "gpl": "GPL-3.0",
         "thirdParty": "Avisos de terceiros"
@@ -1626,7 +1626,7 @@
       "languagesCount": "{{count}} idiomas suportados",
       "languagesList": "Idiomas: {{list}}",
       "onDisk": "{{size}} em disco",
-      "zonos3Description": "ZONOS3-Mini da Zyphra (experimental). Clonagem de voz zero-shot a partir de um clipe de referência em 22 dos idiomas do Voicebox (o modelo cobre 43), saída em 44,1 kHz, sem fonemizador. Roda pela versão para transformers: sem streaming nem controle de emoção. Pesos Apache 2.0, código MIT.",
+      "zonos3Description": "ZONOS3-Mini da Zyphra (experimental). Clonagem de voz zero-shot a partir de um clipe de referência em 22 dos idiomas do Cueframe Studio (o modelo cobre 43), saída em 44,1 kHz, sem fonemizador. Roda pela versão para transformers: sem streaming nem controle de emoção. Pesos Apache 2.0, código MIT.",
       "parakeetDescription": "NVIDIA Parakeet TDT 0.6B v3. Transcrição rápida e precisa com marcação de tempo por palavra em 25 idiomas europeus (do búlgaro ao ucraniano); para qualquer outro idioma, use o Whisper. Roda com MLX no Apple Silicon e na CPU nos demais. Pesos da NVIDIA sob CC-BY-4.0."
     },
     "actions": {
@@ -1687,21 +1687,21 @@
     "title": "O acesso ao microfone está bloqueado",
     "blockedError": "O acesso ao microfone está bloqueado.",
     "body": {
-      "windows": "O Voicebox não pode usar seu microfone porque o acesso foi negado. Se o Windows estiver bloqueando, escolha Abrir configurações de privacidade, ative Acesso ao microfone e Permitir que aplicativos da área de trabalho acessem seu microfone e depois escolha Tentar novamente.",
-      "macos": "O Voicebox não pode usar seu microfone porque o acesso foi negado. Escolha Abrir configurações de privacidade e ative o Voicebox em Privacidade e Segurança → Microfone. O macOS aplica a alteração depois que você fecha e abre o Voicebox novamente.",
-      "linux": "O Voicebox não pode usar seu microfone porque o acesso foi negado. Verifique se há um microfone conectado e se as configurações de som ou privacidade do seu desktop permitem que o Voicebox o use, depois escolha Tentar novamente.",
+      "windows": "O Cueframe Studio não pode usar seu microfone porque o acesso foi negado. Se o Windows estiver bloqueando, escolha Abrir configurações de privacidade, ative Acesso ao microfone e Permitir que aplicativos da área de trabalho acessem seu microfone e depois escolha Tentar novamente.",
+      "macos": "O Cueframe Studio não pode usar seu microfone porque o acesso foi negado. Escolha Abrir configurações de privacidade e ative o Cueframe Studio em Privacidade e Segurança → Microfone. O macOS aplica a alteração depois que você fecha e abre o Cueframe Studio novamente.",
+      "linux": "O Cueframe Studio não pode usar seu microfone porque o acesso foi negado. Verifique se há um microfone conectado e se as configurações de som ou privacidade do seu desktop permitem que o Cueframe Studio o use, depois escolha Tentar novamente.",
       "browser": "Seu navegador bloqueou o acesso ao microfone nesta página. Clique no ícone de configurações do site ao lado da barra de endereços, permita o microfone e depois escolha Tentar novamente."
     },
     "stillBlocked": {
       "default": "O acesso ao microfone continua bloqueado. Verifique as configurações acima e tente novamente.",
-      "macos": "O acesso ao microfone continua bloqueado. Se você acabou de ativá-lo, feche e abra o Voicebox novamente."
+      "macos": "O acesso ao microfone continua bloqueado. Se você acabou de ativá-lo, feche e abra o Cueframe Studio novamente."
     },
     "retry": "Tentar novamente",
     "retrying": "Tentando…",
     "openSettings": "Abrir configurações de privacidade"
   },
   "setup": {
-    "title": "Configurar o Voicebox",
+    "title": "Configurar o Cueframe Studio",
     "subtitle": "Alguns passos rápidos até sua primeira voz. Você pode pular qualquer um deles.",
     "stepOf": "Etapa {{current}} de {{total}}",
     "steps": {
@@ -1714,7 +1714,7 @@
       "skip": "Pular configuração",
       "back": "Voltar",
       "continue": "Continuar",
-      "finish": "Abrir o Voicebox",
+      "finish": "Abrir o Cueframe Studio",
       "recheck": "Verificar de novo",
       "download": "Baixar {{size}}",
       "useVoice": "Usar esta voz",
@@ -1725,7 +1725,7 @@
     },
     "check": {
       "title": "Verificando este computador",
-      "description": "O Voicebox analisa seu hardware para escolher um mecanismo de voz que funcione bem aqui.",
+      "description": "O Cueframe Studio analisa seu hardware para escolher um mecanismo de voz que funcione bem aqui.",
       "running": "Verificando…",
       "failed": "Não foi possível fazer a verificação: {{error}}",
       "probe": {
@@ -1741,7 +1741,7 @@
       "cacheNotWritable": "Não é possível gravar aqui: {{error}}",
       "diskLow": "{{value}} · apertado para baixar modelos",
       "cpuOnly": "Roda na CPU. Espere alguns segundos por frase. Escolhemos um mecanismo leve para você.",
-      "selfTestFailed": "O autoteste da GPU falhou, então o Voicebox usa a CPU. {{reason}}",
+      "selfTestFailed": "O autoteste da GPU falhou, então o Cueframe Studio usa a CPU. {{reason}}",
       "selfTestPending": "Testando a GPU…",
       "networkOk": "{{host}} · {{latency}} ms",
       "networkSlow": "{{host}} · {{latency}} ms, os downloads podem ficar lentos",
@@ -1787,7 +1787,7 @@
     "privacy": {
       "title": "Sua voz fica neste computador",
       "local": "Textos, gravações e vozes são processados e armazenados neste computador. Nada é enviado.",
-      "network": "O Voicebox só se conecta à internet para baixar os modelos que você escolher e, no app para desktop, para verificar atualizações.",
+      "network": "O Cueframe Studio só se conecta à internet para baixar os modelos que você escolher e, no app para desktop, para verificar atualizações.",
       "noAccount": "Não há conta para criar nem rastreamento de uso para desativar."
     },
     "try": {
@@ -1799,7 +1799,7 @@
       "renderedIn": "Gerado em {{seconds}} s",
       "play": "Ouvir de novo",
       "failed": "Não funcionou: {{error}}",
-      "noVoice": "Ainda não há uma voz inicial. Volte para escolher uma ou abra o Voicebox e baixe uma depois.",
+      "noVoice": "Ainda não há uma voz inicial. Volte para escolher uma ou abra o Cueframe Studio e baixe uma depois.",
       "sttTitle": "Teste de ditado",
       "sttAction": "Reproduzir uma amostra",
       "sttRunning": "Transcrevendo…",
@@ -1840,7 +1840,7 @@
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
-    "description": "Os atalhos que funcionam agora no Voicebox.",
+    "description": "Os atalhos que funcionam agora no Cueframe Studio.",
     "scopes": {
       "global": "Em qualquer lugar",
       "generate": "Gerar",
@@ -1897,7 +1897,7 @@
     },
     "empty": {
       "title": "Duble um vídeo em outro idioma",
-      "description": "O Voicebox transcreve, traduz cada fala e a pronuncia na voz original.",
+      "description": "O Cueframe Studio transcreve, traduz cada fala e a pronuncia na voz original.",
       "drop": "Solte um arquivo de vídeo ou áudio aqui",
       "browse": "Escolher um arquivo",
       "formats": "MP4, MOV, MKV, WebM, M4V, WAV, MP3, M4A, FLAC ou OGG"
@@ -1915,7 +1915,7 @@
       "setUp": "Configurar",
       "builtin": "Integrado",
       "custom": "Personalizado",
-      "noFfmpeg": "O ffmpeg não foi encontrado, então não é possível ler vídeo nem áudio. Instale o ffmpeg e reinicie o Voicebox."
+      "noFfmpeg": "O ffmpeg não foi encontrado, então não é possível ler vídeo nem áudio. Instale o ffmpeg e reinicie o Cueframe Studio."
     },
     "import": {
       "title": "Nova dublagem",

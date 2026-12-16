@@ -55,12 +55,31 @@ class OpenAICompatLLMBackend:
         # Empty string means "no auth" — the app UI stores an empty field
         # the same way an unset field looks in the DB.
         self.api_key = api_key or None
+        # Set after the server refuses classic sampling parameters.
+        self._reasoning = False
         self.timeout = timeout
         # ``model_size`` / ``_current_model_size`` are read by the shared
         # download-progress / unload plumbing on other backends. Report the
         # remote model name so the routes layer can echo it back to clients.
         self.model_size = model
         self._current_model_size = model
+
+    def _payload(self, messages: list[dict], max_tokens: int, temperature: float) -> dict:
+        if self._reasoning:
+            # Reasoning tokens count against the limit, so leave room beyond the answer.
+            return {
+                "model": self.model,
+                "messages": messages,
+                "max_completion_tokens": max(4 * max_tokens, 2048),
+                "stream": False,
+            }
+        return {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "stream": False,
+        }
 
     def is_loaded(self) -> bool:
         """Return ``True`` unconditionally — the remote server owns model state.
@@ -107,13 +126,7 @@ class OpenAICompatLLMBackend:
                 content in either the chat or legacy completion shapes.
         """
         messages = _build_messages(prompt, system, examples)
-        payload = {
-            "model": self.model,
-            "messages": messages,
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "stream": False,
-        }
+        payload = self._payload(messages, max_tokens, temperature)
         headers = {"Content-Type": "application/json"}
         if self.api_key:
             headers["Authorization"] = f"Bearer {self.api_key}"
@@ -123,6 +136,11 @@ class OpenAICompatLLMBackend:
         async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=True) as client:
             try:
                 response = await client.post(url, headers=headers, json=payload)
+                if not self._reasoning and _rejects_sampling_params(response):
+                    # Reasoning models refuse max_tokens/temperature. Switch once and remember.
+                    self._reasoning = True
+                    payload = self._payload(messages, max_tokens, temperature)
+                    response = await client.post(url, headers=headers, json=payload)
                 response.raise_for_status()
             except httpx.HTTPStatusError as exc:
                 # Truncate the body — some servers echo the whole prompt in
@@ -154,6 +172,14 @@ class OpenAICompatLLMBackend:
                 ) from exc
 
         return _extract_content(data, display_url)
+
+
+def _rejects_sampling_params(response: httpx.Response) -> bool:
+    """Whether a 400 says the model wants max_completion_tokens or a default temperature."""
+    if response.status_code != 400:
+        return False
+    body = response.text.lower()
+    return "max_completion_tokens" in body or ("temperature" in body and "unsupported" in body)
 
 
 def _build_messages(

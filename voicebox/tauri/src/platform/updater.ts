@@ -2,6 +2,10 @@ import { relaunch } from '@tauri-apps/plugin-process';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import type { PlatformUpdater, UpdateStatus } from '@/platform/types';
 
+// Cueframe Studio has no release feed yet. The inherited Voicebox feed would install
+// Voicebox over this app, so update checks stay off until our own feed and signing key exist.
+const UPDATE_FEED_CONFIGURED = false;
+
 // Check if we're on Windows (NSIS installer handles restart automatically)
 const isWindows = () => {
   return navigator.userAgent.includes('Windows');
@@ -37,6 +41,7 @@ class TauriUpdater implements PlatformUpdater {
   }
 
   async checkForUpdates(): Promise<void> {
+    if (!UPDATE_FEED_CONFIGURED) return;
     try {
       this.status = { ...this.status, checking: true, error: undefined };
       this.notifySubscribers();

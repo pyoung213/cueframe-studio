@@ -4,6 +4,12 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+pub mod performance;
+mod tone;
+
+pub use performance::Performance;
+pub use tone::Tone;
+
 /// Newest project file format this build reads and writes.
 pub const SCHEMA_VERSION: u32 = 1;
 /// Timeline positions and lengths, in microseconds.
@@ -94,6 +100,9 @@ pub struct Clip {
     pub fade_in_us: Micros,
     #[serde(default)]
     pub fade_out_us: Micros,
+    /// How a narration clip is performed. Only narration clips carry one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub performance: Option<Performance>,
 }
 
 impl Clip {
@@ -107,6 +116,7 @@ impl Clip {
             gain_db: 0.0,
             fade_in_us: 0,
             fade_out_us: 0,
+            performance: None,
         }
     }
 
@@ -125,7 +135,7 @@ impl Clip {
         if self.fade_in_us.saturating_add(self.fade_out_us) > self.duration_us {
             return invalid("Fades cannot be longer than the clip.");
         }
-        Ok(())
+        self.performance.as_ref().map_or(Ok(()), Performance::validate)
     }
 }
 
@@ -138,9 +148,9 @@ pub struct Track {
     pub muted: bool,
     #[serde(default)]
     pub gain_db: f32,
-    /// Effect chain applied to the whole track, by chain id.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chain: Option<String>,
+    /// The track's sound, as a few simple knobs.
+    #[serde(default)]
+    pub tone: Tone,
     /// Sorted by start, never overlapping.
     #[serde(default)]
     pub clips: Vec<Clip>,
@@ -154,7 +164,10 @@ impl Track {
             kind,
             muted: false,
             gain_db: 0.0,
-            chain: None,
+            tone: match kind {
+                TrackKind::Narration | TrackKind::Recording => Tone::VOICE,
+                TrackKind::Video | TrackKind::Music => Tone::default(),
+            },
             clips: Vec::new(),
         }
     }
@@ -173,6 +186,9 @@ impl Track {
     /// Inserts in start order, refusing any overlap.
     fn place(&mut self, clip: Clip) -> Result<(), EditError> {
         clip.validate()?;
+        if clip.performance.is_some() && self.kind != TrackKind::Narration {
+            return invalid("Only narration clips have a performance.");
+        }
         if self.clips.len() >= MAX_CLIPS_PER_TRACK {
             return invalid("A track holds up to 2,000 clips.");
         }
@@ -192,6 +208,10 @@ impl Track {
         }
         if !GAIN_DB_RANGE.contains(&self.gain_db) {
             return invalid("Track gain must be between −60 and +24 dB.");
+        }
+        self.tone.validate()?;
+        if self.kind != TrackKind::Narration && self.clips.iter().any(|c| c.performance.is_some()) {
+            return invalid("Only narration clips have a performance.");
         }
         if self.clips.len() > MAX_CLIPS_PER_TRACK {
             return invalid("A track holds up to 2,000 clips.");

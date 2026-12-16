@@ -104,3 +104,82 @@ fn bad_chain_files_name_the_problem() {
     ));
     assert!(Chain::new(&ChainSpec::voice_clean(), 0.0).is_err());
 }
+
+fn band_level(tone: cueframe_core::Tone, hz: f32) -> f32 {
+    let spec = crate::tone::voice_chain(&tone).unwrap();
+    let mut chain = Chain::new(&spec, RATE).unwrap();
+    let input = sine(hz, RATE as usize, 0.05);
+    rms(&chain.render(&input)[RATE as usize / 2..]) / rms(&input)
+}
+
+#[test]
+fn tone_knobs_move_the_parts_of_the_spectrum_they_name() {
+    use cueframe_core::Tone;
+    let warm = Tone { warmth: 1.0, ..Tone::default() };
+    let thin = Tone { warmth: -1.0, ..Tone::default() };
+    assert!(band_level(warm, 150.0) > 1.6 * band_level(thin, 150.0));
+    assert!((band_level(warm, 2_000.0) / band_level(thin, 2_000.0) - 1.0).abs() < 0.2, "warmth leaves the mids alone");
+
+    let airy = Tone { air: 1.0, ..Tone::default() };
+    let dark = Tone { air: -1.0, ..Tone::default() };
+    assert!(band_level(airy, 12_000.0) > 1.6 * band_level(dark, 12_000.0));
+
+    let clear = Tone { clarity: 1.0, ..Tone::default() };
+    let soft = Tone { clarity: -1.0, ..Tone::default() };
+    assert!(band_level(clear, 3_500.0) > 1.6 * band_level(soft, 3_500.0));
+}
+
+#[test]
+fn evenness_narrows_the_gap_between_loud_and_quiet_speech() {
+    use cueframe_core::Tone;
+    let spread = |evenness| {
+        let mut chain = Chain::new(&crate::tone::voice_chain(&Tone { evenness, ..Tone::default() }).unwrap(), RATE).unwrap();
+        let second = RATE as usize;
+        let mut input = sine(1_000.0, second, 0.5);
+        input.extend(sine(1_000.0, second, 0.05));
+        let output = chain.render(&input);
+        rms(&output[second / 2..second]) / rms(&output[second + second / 2..])
+    };
+    assert!(spread(1.0) < 0.6 * spread(0.0), "{} vs {}", spread(1.0), spread(0.0));
+}
+
+#[test]
+fn every_tone_setting_builds_a_valid_chain_and_bad_ones_are_refused() {
+    use cueframe_core::Tone;
+    for w in [-1.0, 0.0, 1.0] {
+        for e in [0.0, 1.0] {
+            let tone = Tone { warmth: w, clarity: -w, air: w, evenness: e };
+            Chain::new(&crate::tone::voice_chain(&tone).unwrap(), RATE).unwrap();
+        }
+    }
+    assert!(crate::tone::voice_chain(&Tone { warmth: 2.0, ..Tone::default() }).is_err());
+}
+
+fn mono_sine(hz: f32, seconds: f32) -> Vec<f32> {
+    (0..(RATE * seconds) as usize)
+        .map(|i| (std::f32::consts::TAU * hz * i as f32 / RATE).sin() * 0.5)
+        .collect()
+}
+
+fn frequency(samples: &[f32]) -> f64 {
+    let mut estimator = dsp::pitch::PitchEstimator::new(4096).unwrap();
+    let middle = samples.len() / 2 - 2048;
+    let period = estimator.period_frames(&samples[middle..middle + 4096], 20..=2_000).unwrap();
+    f64::from(RATE) / period
+}
+
+#[test]
+fn pitch_shift_moves_the_note_and_keeps_the_length() {
+    let input = mono_sine(220.0, 0.6);
+    for semitones in [12.0f32, 5.0, -5.0, -12.0] {
+        let output = crate::pitch::shift(&input, RATE, semitones).unwrap();
+        assert_eq!(output.len(), input.len());
+        let expected = 220.0 * 2f64.powf(f64::from(semitones) / 12.0);
+        let measured = frequency(&output);
+        assert!((measured / expected - 1.0).abs() < 0.01, "{semitones}: {measured} Hz, wanted {expected}");
+        assert!(output.iter().all(|s| s.is_finite() && s.abs() < 1.0));
+    }
+    assert_eq!(crate::pitch::shift(&input, RATE, 0.0).unwrap(), input);
+    assert!(crate::pitch::shift(&input, RATE, 13.0).is_err());
+    assert!(crate::pitch::shift(&input, RATE, f32::NAN).is_err());
+}

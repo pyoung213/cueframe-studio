@@ -10,7 +10,7 @@ import type { StarterDownloadState } from './useStarterDownload';
 // The starter voices are English presets, so the line stays English whatever
 // the interface language is.
 const WELCOME_LINE =
-  "Hi, I'm your new Voicebox voice. Everything you hear was made right here on your computer.";
+  "Hi, I'm your new Cueframe Studio voice. Everything you hear was made right here on your computer.";
 
 type Phase = 'waiting' | 'preparing' | 'generating' | 'done' | 'error';
 
@@ -55,7 +55,7 @@ function waitForGeneration(generationId: string, sources: Set<EventSource>): Pro
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) {
         finish();
-        reject(new Error('Lost connection to Voicebox'));
+        reject(new Error('Lost connection to the voice engine'));
       }
     };
   });

@@ -11,11 +11,11 @@ own repository and keeps working. Nothing here is released yet.
 
 | Part | State |
 |---|---|
-| `crates/core` | Projects, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files |
-| `crates/audio` | JSON effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated offline render; built-in **Clean Voice** chain |
+| `crates/core` | Projects, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files. Per-track **tone** knobs. Narration **performance** markup (breath, laugh, cough, pauses; emotion and pitch per passage) compiled to what each voice engine can perform, with anything unsupported reported |
+| `crates/audio` | Effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated render; the hidden voice chain behind the tone knobs; length-preserving pitch shift |
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
-| `voicebox/` | Voicebox 0.7.1 source, unmodified, to become the app shell and voice engine |
-| App shell, storage, capture, export, MCP | Not started; see the [roadmap](docs/Roadmap.md) |
+| `voicebox/` | Voicebox 0.7.1, renamed Cueframe Studio (name, bundle id, visible text), inherited update checks off. Voice samples can be corrected by an LLM that keeps every spoken word; the LLM can come from the environment (Azure supported) |
+| Not yet wired | The Rust crates are not yet called from the app; the performance editor and tone knobs have no UI yet. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
 
 ## Develop
 
@@ -26,6 +26,33 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-Voicebox builds on its own for now: see [voicebox/README.md](voicebox/README.md) (Bun, Python 3.11+, Tauri 2).
+### Voice engine
+
+The voice engine is Voicebox's Python server. One-time setup (Python 3.12, Bun):
+
+```sh
+cd voicebox
+python3.12 -m venv backend/venv
+backend/venv/bin/python -m pip install -r backend/requirements.txt
+backend/venv/bin/python -m pip install --no-deps -r backend/requirements-nodeps.txt
+backend/venv/bin/python -m pip install -r backend/requirements-mlx.txt   # Apple Silicon
+bun install
+```
+
+Transcript correction and other LLM steps use a local Qwen model unless an OpenAI-compatible
+endpoint is set in the environment, which wins over the app's saved settings. For an Azure
+deployment:
+
+```sh
+export AZURE_OPENAI_ENDPOINT=https://<resource>.services.ai.azure.com
+export AZURE_OPENAI_API_KEY=...            # never commit it
+export CUEFRAME_LLM_MODEL=gpt-5.4-mini     # the deployment name
+backend/venv/bin/python -m uvicorn backend.main:app --port 17493
+```
+
+Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODEL` and
+`CUEFRAME_LLM_API_KEY`. Reasoning models are detected and sent `max_completion_tokens`.
+Run the backend tests with `backend/venv/bin/python -m pytest backend/tests` (install
+`pytest pytest-asyncio` first), and the app with `bun run dev` from `voicebox/`.
 
 See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md) and [roadmap](docs/Roadmap.md).

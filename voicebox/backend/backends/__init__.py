@@ -16,6 +16,7 @@ import asyncio
 import functools
 import inspect
 import logging
+import os
 import time
 import threading
 from dataclasses import dataclass, field
@@ -1430,6 +1431,34 @@ def set_llm_config(
             _llm_backends.pop(_OPENAI_COMPAT_CACHE_KEY, None)
 
 
+_ENV_LLM_CACHE_KEY = "openai_compat_env"
+
+
+def env_llm_config() -> Optional[Tuple[str, str, Optional[str]]]:
+    """An OpenAI-compatible LLM named in the environment, which wins over saved settings.
+
+    ``CUEFRAME_LLM_ENDPOINT`` / ``CUEFRAME_LLM_MODEL`` / ``CUEFRAME_LLM_API_KEY`` name any
+    OpenAI-compatible server. For Azure, ``AZURE_OPENAI_ENDPOINT`` and
+    ``AZURE_OPENAI_API_KEY`` stand in for the endpoint and key (the v1 path is added), with
+    ``CUEFRAME_LLM_MODEL`` naming the deployment. Keys stay in the environment, never in the
+    database or logs.
+    """
+    endpoint = os.environ.get("CUEFRAME_LLM_ENDPOINT", "").strip().rstrip("/")
+    model = os.environ.get("CUEFRAME_LLM_MODEL", "").strip()
+    api_key = os.environ.get("CUEFRAME_LLM_API_KEY", "").strip() or None
+    if not endpoint:
+        azure = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip().rstrip("/")
+        if azure:
+            endpoint = f"{azure}/openai/v1"
+            api_key = api_key or os.environ.get("AZURE_OPENAI_API_KEY", "").strip() or None
+    if not (endpoint and model):
+        return None
+    if not endpoint.startswith(("https://", "http://127.0.0.1", "http://localhost")):
+        logger.warning("Ignoring the LLM endpoint from the environment: it must be an https:// URL.")
+        return None
+    return endpoint, model, api_key
+
+
 def get_llm_backend() -> LLMBackend:
     """Get or create the active LLM backend.
 
@@ -1445,7 +1474,14 @@ def get_llm_backend() -> LLMBackend:
     """
     from .openai_compat_backend import OpenAICompatLLMBackend
 
+    env = env_llm_config()
     with _llm_backends_lock:
+        if env is not None:
+            cached = _llm_backends.get(_ENV_LLM_CACHE_KEY)
+            if cached is None or (cached.endpoint, cached.model, cached.api_key) != env:
+                cached = OpenAICompatLLMBackend(endpoint=env[0], model=env[1], api_key=env[2])
+                _llm_backends[_ENV_LLM_CACHE_KEY] = cached
+            return cached
         endpoint = _custom_llm_endpoint
         model = _custom_llm_model
         api_key = _custom_llm_api_key

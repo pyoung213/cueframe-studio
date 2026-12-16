@@ -505,6 +505,14 @@ class ApiClient {
     return response.json();
   }
 
+  /** Fixes misheard words in a voice-sample transcript, keeping every spoken word. */
+  async correctTranscript(text: string, language?: LanguageCode): Promise<{ text: string; model: string }> {
+    return this.request('/transcribe/correct', {
+      method: 'POST',
+      body: JSON.stringify({ text, language }),
+    });
+  }
+
   // Captures
   async listCaptures(limit = 50, offset = 0): Promise<CaptureListResponse> {
     return this.request<CaptureListResponse>(

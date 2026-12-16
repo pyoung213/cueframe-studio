@@ -7,6 +7,9 @@ use dsp::{compressor, equalizer, limiter, utility};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod pitch;
+pub mod tone;
+
 pub const CHAIN_SCHEMA_VERSION: u32 = 1;
 pub const MAX_SLOTS: usize = 16;
 pub type Frame = [f32; 2];

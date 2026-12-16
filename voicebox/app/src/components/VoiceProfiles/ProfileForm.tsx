@@ -51,7 +51,7 @@ import {
   useUploadAvatar,
 } from '@/lib/hooks/useProfiles';
 import { useSystemAudioCapture } from '@/lib/hooks/useSystemAudioCapture';
-import { useTranscription } from '@/lib/hooks/useTranscription';
+import { useTranscriptCorrection, useTranscription } from '@/lib/hooks/useTranscription';
 import { useUnavailableEngines } from '@/lib/hooks/useUnavailableEngines';
 import { convertToWav, getAudioDuration } from '@/lib/utils/audio';
 import {
@@ -179,6 +179,7 @@ export function ProfileForm() {
   const uploadAvatar = useUploadAvatar();
   const deleteAvatar = useDeleteAvatar();
   const transcribe = useTranscription();
+  const correctTranscript = useTranscriptCorrection();
   const { toast } = useToast();
   const [voiceSource, setVoiceSource] = useState<'clone' | 'builtin' | 'design'>('clone');
   const [designPrompt, setDesignPrompt] = useState<string>('');
@@ -494,6 +495,21 @@ export function ProfileForm() {
         title: t('profileForm.toast.transcribeFailed'),
         description:
           error instanceof Error ? error.message : t('profileForm.toast.transcribeFailedFallback'),
+        variant: 'destructive',
+      });
+    }
+  }
+
+  async function handleCorrectTranscript() {
+    const text = form.getValues('referenceText')?.trim();
+    if (!text) return;
+    try {
+      const result = await correctTranscript.mutateAsync({ text, language: form.getValues('language') });
+      form.setValue('referenceText', result.text, { shouldValidate: true, shouldDirty: true });
+    } catch (error) {
+      toast({
+        title: t('profileForm.toast.fixTranscriptFailed'),
+        description: error instanceof Error ? error.message : undefined,
         variant: 'destructive',
       });
     }
@@ -1240,6 +1256,23 @@ export function ProfileForm() {
                                     {...field}
                                   />
                                 </FormControl>
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs text-muted-foreground">
+                                    {t('profileForm.fields.referenceTextHint')}
+                                  </p>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={handleCorrectTranscript}
+                                    disabled={!field.value?.trim() || correctTranscript.isPending}
+                                  >
+                                    <Sparkles className="mr-2 h-4 w-4" />
+                                    {correctTranscript.isPending
+                                      ? t('profileForm.fields.fixingTranscript')
+                                      : t('profileForm.fields.fixTranscript')}
+                                  </Button>
+                                </div>
                                 <FormMessage />
                               </FormItem>
                             )}

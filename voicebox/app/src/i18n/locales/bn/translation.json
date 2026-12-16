@@ -206,13 +206,13 @@
       },
       "inputMonitoring": {
         "label": "ইনপুট মনিটরিং অনুমতি",
-        "ready": "macOS Voicebox-কে আপনার গ্লোবাল শর্টকাট সনাক্ত করতে দেয়।",
-        "missing": "macOS-কে Voicebox-কে গ্লোবাল শর্টকাট সনাক্ত করতে দিতে হবে।",
+        "ready": "macOS Cueframe Studio-কে আপনার গ্লোবাল শর্টকাট সনাক্ত করতে দেয়।",
+        "missing": "macOS-কে Cueframe Studio-কে গ্লোবাল শর্টকাট সনাক্ত করতে দিতে হবে।",
         "openSettings": "সেটিংস খুলুন"
       },
       "accessibility": {
         "label": "অ্যাক্সেসিবিলিটি অনুমতি",
-        "ready": "Voicebox অন্যান্য অ্যাপে ট্রান্সক্রিপ্শন পেস্ট করতে পারে।",
+        "ready": "Cueframe Studio অন্যান্য অ্যাপে ট্রান্সক্রিপ্শন পেস্ট করতে পারে।",
         "missing": "ট্রান্সক্রিপ্শন ফোকাসড অ্যাপে পেস্ট করতে প্রয়োজন।",
         "openSettings": "সেটিংস খুলুন"
       }
@@ -220,19 +220,19 @@
     "permissions": {
       "accessibility": {
         "title": "অটো-পেস্ট সক্রিয় করতে অ্যাক্সেসিবিলিটি অনুমতি দিন",
-        "body": "Voicebox-কে অন্যান্য অ্যাপে ট্রান্সক্রিপ্শন পেস্ট করতে <path>সিস্টেম সেটিংস → গোপনীয়তা ও নিরাপত্তা → অ্যাক্সেসিবিলিটি</path> প্রয়োজন। এটি ছাড়াও আপনার বক্তৃতা ক্যাপচার ট্যাবে থাকবে।",
+        "body": "Cueframe Studio-কে অন্যান্য অ্যাপে ট্রান্সক্রিপ্শন পেস্ট করতে <path>সিস্টেম সেটিংস → গোপনীয়তা ও নিরাপত্তা → অ্যাক্সেসিবিলিটি</path> প্রয়োজন। এটি ছাড়াও আপনার বক্তৃতা ক্যাপচার ট্যাবে থাকবে।",
         "openSettings": "সেটিংস খুলুন",
         "recheck": "আমি এটি সক্রিয় করেছি",
         "rechecking": "যাচাই হচ্ছে…",
-        "stillMissing": "এখনো সনাক্ত হয়নি। সাধারণত অনুমতি টগল করার পর Voicebox বন্ধ করে পুনরায় খুলতে হয়।"
+        "stillMissing": "এখনো সনাক্ত হয়নি। সাধারণত অনুমতি টগল করার পর Cueframe Studio বন্ধ করে পুনরায় খুলতে হয়।"
       },
       "inputMonitoring": {
         "title": "গ্লোবাল শর্টকাট সক্রিয় করতে ইনপুট মনিটরিং দিন",
-        "body": "Voicebox-কে আপনার বক্তৃতা কর্ড সনাক্ত করতে <path>সিস্টেম সেটিংস → গোপনীয়তা ও নিরাপত্তা → ইনপুট মনিটরিং</path> প্রয়োজন। টগল চালু আছে, কিন্তু আপনি অনুমতি না দেওয়া পর্যন্ত macOS কী ইভেন্ট ব্লক করছে।",
+        "body": "Cueframe Studio-কে আপনার বক্তৃতা কর্ড সনাক্ত করতে <path>সিস্টেম সেটিংস → গোপনীয়তা ও নিরাপত্তা → ইনপুট মনিটরিং</path> প্রয়োজন। টগল চালু আছে, কিন্তু আপনি অনুমতি না দেওয়া পর্যন্ত macOS কী ইভেন্ট ব্লক করছে।",
         "openSettings": "সেটিংস খুলুন",
         "recheck": "আমি এটি সক্রিয় করেছি",
         "rechecking": "যাচাই হচ্ছে…",
-        "stillMissing": "এখনো সনাক্ত হয়নি। সাধারণত অনুমতি টগল করার পর Voicebox বন্ধ করে পুনরায় খুলতে হয়।"
+        "stillMissing": "এখনো সনাক্ত হয়নি। সাধারণত অনুমতি টগল করার পর Cueframe Studio বন্ধ করে পুনরায় খুলতে হয়।"
       }
     }
   },
@@ -1019,7 +1019,7 @@
     },
     "language": {
       "label": "ভাষা",
-      "description": "Voicebox এর প্রদর্শন ভাষা নির্বাচন করুন।"
+      "description": "Cueframe Studio এর প্রদর্শন ভাষা নির্বাচন করুন।"
     },
     "theme": {
       "label": "থিম",
@@ -1095,7 +1095,7 @@
       },
       "api": {
         "title": "API অ্যাক্সেস",
-        "description": "<code>{{url}}</code> এ REST API এর মাধ্যমে Voicebox আপনার কাজের ধারায় একীভূত করুন",
+        "description": "<code>{{url}}</code> এ REST API এর মাধ্যমে Cueframe Studio আপনার কাজের ধারায় একীভূত করুন",
         "viewReference": "সম্পূর্ণ API রেফারেন্স দেখুন",
         "endpoints": {
           "generate": "বক্তৃতা তৈরি করুন",
@@ -1193,13 +1193,13 @@
         },
         "autoPaste": {
           "title": "ফোকাসড টেক্সট ফিল্ডে অটো-পেস্ট",
-          "description": "অন্য একটি অ্যাপে কোনো টেক্সট ইনপুট ফোকাসড থাকলে, সরাসরি সেখানে পেস্ট করুন। Voicebox আপনার ক্লিপবোর্ডে যা ছিল সেটি সংরক্ষণ এবং পুনরুদ্ধার করে।"
+          "description": "অন্য একটি অ্যাপে কোনো টেক্সট ইনপুট ফোকাসড থাকলে, সরাসরি সেখানে পেস্ট করুন। Cueframe Studio আপনার ক্লিপবোর্ডে যা ছিল সেটি সংরক্ষণ এবং পুনরুদ্ধার করে।"
         },
         "microphone": {
           "title": "ইনপুট মাইক্রোফোন",
           "description": "বক্তৃতা ও ক্যাপচারে কোন মাইক্রোফোন ব্যবহার করবেন তা বেছে নিন এবং এর ইনপুট লেভেল পরীক্ষা করুন।",
           "systemDefault": "সিস্টেম ডিফল্ট",
-          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Voicebox over HTTPS or localhost.",
+          "unavailable": "Microphone access isn't available here. Use the desktop app, or open Cueframe Studio over HTTPS or localhost.",
           "unnamedDevice": "মাইক্রোফোন",
           "refresh": "রিফ্রেশ",
           "test": "মাইক্রোফোন পরীক্ষা করুন",
@@ -1212,7 +1212,7 @@
         "description": "আপনার ক্যাপচারে কোন বাক্য-থেকে-পাঠ্য মডেল চলবে তা বাছাই করুন।",
         "model": {
           "title": "ট্রান্সক্রিপশন মডেল",
-          "description": "Whisper Voicebox এর সাথে আসে এবং সম্পূর্ণরূপে আপনার মেশিনে চলে।",
+          "description": "Whisper Cueframe Studio এর সাথে আসে এবং সম্পূর্ণরূপে আপনার মেশিনে চলে।",
           "base": "Whisper Base · 74M · {{tail}}",
           "small": "Whisper Small · 244M · {{tail}}",
           "medium": "Whisper Medium · 769M · {{tail}}",
@@ -1300,7 +1300,7 @@
       },
       "storage": {
         "title": "স্টোরেজ",
-        "description": "ক্যাপচার Voicebox ডেটা ডিরেক্টরিতে জোড়া অডিও এবং ট্রান্সক্রিপ্ট ফাইল হিসেবে সংরক্ষিত হয়।",
+        "description": "ক্যাপচার Cueframe Studio ডেটা ডিরেক্টরিতে জোড়া অডিও এবং ট্রান্সক্রিপ্ট ফাইল হিসেবে সংরক্ষিত হয়।",
         "retention": {
           "title": "সংরক্ষণ",
           "description": "ক্যাপচার কতদিন রাখতে হবে। অডিও এবং ট্রান্সক্রিপ্ট উভয়ে প্রয়োগ হয়।",
@@ -1317,7 +1317,7 @@
       },
       "sidebar": {
         "aboutTitle": "ক্যাপচার সম্পর্কে",
-        "aboutBody": "আপনার মেশিনের যেকোনো জায়গায় একটি শর্টকাট ধরে রাখুন, কথা বলুন, এবং Voicebox আপনার কণ্ঠস্বরকে পাঠ্যে রূপান্তরিত করে। যেকোনো ক্লোন করা কণ্ঠস্বরে পুনরায় চালান, যেকোনো অ্যাপে পেস্ট করুন, অথবা আপনার কোডিং এজেন্টে পাঠান।",
+        "aboutBody": "আপনার মেশিনের যেকোনো জায়গায় একটি শর্টকাট ধরে রাখুন, কথা বলুন, এবং Cueframe Studio আপনার কণ্ঠস্বরকে পাঠ্যে রূপান্তরিত করে। যেকোনো ক্লোন করা কণ্ঠস্বরে পুনরায় চালান, যেকোনো অ্যাপে পেস্ট করুন, অথবা আপনার কোডিং এজেন্টে পাঠান।",
         "differencesTitle": "কী আলাদা",
         "local": {
           "title": "সম্পূর্ণ স্থানীয়।",
@@ -1337,14 +1337,14 @@
         },
         "windowsCaveat": {
           "title": "Windows সম্পর্কে সতর্কতা",
-          "body": "Voicebox নিজে বা অ্যাডমিনিস্ট্রেটর হিসেবে চলা কোনো অ্যাপ ফোকাসড থাকলে শর্টকাট কাজ করবে না। কাজ চলছে।"
+          "body": "Cueframe Studio নিজে বা অ্যাডমিনিস্ট্রেটর হিসেবে চলা কোনো অ্যাপ ফোকাসড থাকলে শর্টকাট কাজ করবে না। কাজ চলছে।"
         }
       }
     },
     "mcp": {
       "install": {
         "title": "আপনার এজেন্টে ইনস্টল করুন",
-        "description": "Voicebox অ্যাপ খোলা থাকলে একটি স্থানীয় MCP সার্ভার প্রকাশ করে। আপনার এজেন্টের MCP কনফিগে এই কোনো একটি স্নিপেট পেস্ট করুন।",
+        "description": "Cueframe Studio অ্যাপ খোলা থাকলে একটি স্থানীয় MCP সার্ভার প্রকাশ করে। আপনার এজেন্টের MCP কনফিগে এই কোনো একটি স্নিপেট পেস্ট করুন।",
         "http": {
           "title": "HTTP (সুপারিশকৃত)",
           "description": "যে ক্লায়েন্ট HTTP MCP বোঝে — Claude Code, Cursor, Windsurf, VS Code।"
@@ -1369,8 +1369,8 @@
       },
       "bindings": {
         "title": "প্রতি-এজেন্ট কণ্ঠস্বর",
-        "description": "নির্দিষ্ট এজেন্টকে নির্দিষ্ট কণ্ঠস্বরে বাইন্ড করুন যাতে কে কথা বলছে তা দেখার প্রয়োজন না হয়। এজেন্ট X-Voicebox-Client-Id হেডার (বা stdio এর জন্য VOICEBOX_CLIENT_ID env) দ্বারা নিজেকে চিহ্নিত করে।",
-        "empty": "এখনো কোনো বাইন্ডিং নেই। নিচে একটি যোগ করুন, তারপর আপনার MCP ক্লায়েন্টকে মিলিত <code>X-Voicebox-Client-Id</code> পাঠাতে কনফিগার করুন।",
+        "description": "নির্দিষ্ট এজেন্টকে নির্দিষ্ট কণ্ঠস্বরে বাইন্ড করুন যাতে কে কথা বলছে তা দেখার প্রয়োজন না হয়। এজেন্ট X-Cueframe Studio-Client-Id হেডার (বা stdio এর জন্য VOICEBOX_CLIENT_ID env) দ্বারা নিজেকে চিহ্নিত করে।",
+        "empty": "এখনো কোনো বাইন্ডিং নেই। নিচে একটি যোগ করুন, তারপর আপনার MCP ক্লায়েন্টকে মিলিত <code>X-Cueframe Studio-Client-Id</code> পাঠাতে কনফিগার করুন।",
         "lastSeen": "শেষ দেখা হয়েছে {{when}}",
         "lastSeenTitle": "শেষ দেখা হয়েছে {{when}}",
         "neverConnected": "কখনো সংযুক্ত হয়নি",
@@ -1385,7 +1385,7 @@
       },
       "sidebar": {
         "aboutTitle": "MCP সম্পর্কে",
-        "aboutBody": "Model Context Protocol আপনার AI কোডিং এজেন্ট — Claude Code, Cursor, Windsurf — Voicebox টুলস কল করতে দেয়। ক্লোন করা কণ্ঠস্বরে কথা বলুন, অডিও ট্রান্সক্রিপ্ট করুন, ক্যাপচার ব্রাউজ করুন।",
+        "aboutBody": "Model Context Protocol আপনার AI কোডিং এজেন্ট — Claude Code, Cursor, Windsurf — Cueframe Studio টুলস কল করতে দেয়। ক্লোন করা কণ্ঠস্বরে কথা বলুন, অডিও ট্রান্সক্রিপ্ট করুন, ক্যাপচার ব্রাউজ করুন।",
         "toolsTitle": "উপলব্ধ টুলস",
         "tools": {
           "speak": "কণ্ঠস্বর প্রোফাইলে টেক্সট বলুন।",
@@ -1445,7 +1445,7 @@
         "deleteCuda": "CUDA ব্যাকএন্ড মুছে ফেলতে ব্যর্থ",
         "deleteRocm": "ROCm ব্যাকএন্ড মুছে ফেলতে ব্যর্থ"
       },
-      "footer": "Voicebox স্বয়ংক্রিয়ভাবে আপনার সিস্টেমে সেরা উপলব্ধ GPU সনাক্ত এবং ব্যবহার করে। Apple Silicon Macs এ, MLX ব্যাকএন্ড Neural Engine এবং Metal Performance Shaders (MPS) এর মাধ্যমে GPU তে সরাসরি চলে, অতিরিক্ত সেটআপের প্রয়োজন নেই। Windows এ, হার্ডওয়্যার-অ্যাক্সেলারেটেড ইনফারেন্সের জন্য ঐচ্ছিক CUDA (NVIDIA) বা ROCm (AMD) ব্যাকএন্ড ডাউনলোড করতে পারেন। Intel XPU এবং DirectML পাইথর এর মাধ্যমে যেখানে উপলব্ধ সেখানেও সমর্থিত। কোনো GPU সনাক্ত না হলে, Voicebox CPU তে ফিরে যায় — সকল ইঞ্জিন কাজ করে, শুধু ধীরতর।",
+      "footer": "Cueframe Studio স্বয়ংক্রিয়ভাবে আপনার সিস্টেমে সেরা উপলব্ধ GPU সনাক্ত এবং ব্যবহার করে। Apple Silicon Macs এ, MLX ব্যাকএন্ড Neural Engine এবং Metal Performance Shaders (MPS) এর মাধ্যমে GPU তে সরাসরি চলে, অতিরিক্ত সেটআপের প্রয়োজন নেই। Windows এ, হার্ডওয়্যার-অ্যাক্সেলারেটেড ইনফারেন্সের জন্য ঐচ্ছিক CUDA (NVIDIA) বা ROCm (AMD) ব্যাকএন্ড ডাউনলোড করতে পারেন। Intel XPU এবং DirectML পাইথর এর মাধ্যমে যেখানে উপলব্ধ সেখানেও সমর্থিত। কোনো GPU সনাক্ত না হলে, Cueframe Studio CPU তে ফিরে যায় — সকল ইঞ্জিন কাজ করে, শুধু ধীরতর।",
       "rocm": {
         "title": "AMD ROCm ব্যাকএন্ড",
         "activeTitle": "ROCm ব্যাকএন্ড সক্রিয়",
@@ -1491,7 +1491,7 @@
       "legal": {
         "open": "Licenses and source offer",
         "title": "Licenses and source offer",
-        "description": "Voicebox's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
+        "description": "Cueframe Studio's source is MIT. The distributed binaries bundle GPL-3.0 components and are distributed under GPL-3.0.",
         "sourceOffer": "Source offer",
         "gpl": "GPL-3.0",
         "thirdParty": "Third-party notices"
@@ -1553,7 +1553,7 @@
       "languagesCount": "{{count}}টি ভাষা সমর্থিত",
       "languagesList": "ভাষা: {{list}}",
       "onDisk": "ডিস্কে {{size}}",
-      "zonos3Description": "Zyphra-র ZONOS3-Mini (পরীক্ষামূলক)। একটি রেফারেন্স ক্লিপ থেকে Voicebox-এর ২২টি ভাষায় (মডেলটি ৪৩টি ভাষা সমর্থন করে) জিরো-শট ভয়েস ক্লোনিং, ৪৪.১ kHz আউটপুট, কোনো ফোনেমাইজার লাগে না। transformers সংস্করণে চলে: স্ট্রিমিং বা আবেগ নিয়ন্ত্রণ নেই। ওয়েট Apache 2.0, কোড MIT।",
+      "zonos3Description": "Zyphra-র ZONOS3-Mini (পরীক্ষামূলক)। একটি রেফারেন্স ক্লিপ থেকে Cueframe Studio-এর ২২টি ভাষায় (মডেলটি ৪৩টি ভাষা সমর্থন করে) জিরো-শট ভয়েস ক্লোনিং, ৪৪.১ kHz আউটপুট, কোনো ফোনেমাইজার লাগে না। transformers সংস্করণে চলে: স্ট্রিমিং বা আবেগ নিয়ন্ত্রণ নেই। ওয়েট Apache 2.0, কোড MIT।",
       "parakeetDescription": "NVIDIA Parakeet TDT 0.6B v3। ২৫টি ইউরোপীয় ভাষায় (বুলগেরিয়ান থেকে ইউক্রেনীয়) শব্দ-টাইমস্ট্যাম্পসহ দ্রুত ও নির্ভুল ট্রান্সক্রিপশন; অন্য যেকোনো ভাষার জন্য Whisper ব্যবহার করুন। Apple Silicon-এ MLX-এ এবং অন্যত্র CPU-তে চলে। NVIDIA-র CC-BY-4.0 ওয়েটস।"
     },
     "actions": {
@@ -1614,21 +1614,21 @@
     "title": "মাইক্রোফোন অ্যাক্সেস ব্লক করা আছে",
     "blockedError": "মাইক্রোফোন অ্যাক্সেস ব্লক করা আছে।",
     "body": {
-      "windows": "অ্যাক্সেস প্রত্যাখ্যান করায় Voicebox আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। Windows ব্লক করে থাকলে, প্রাইভেসি সেটিংস খুলুন বেছে নিন, Microphone access এবং Let desktop apps access your microphone চালু করুন, তারপর আবার চেষ্টা করুন বেছে নিন।",
-      "macos": "অ্যাক্সেস প্রত্যাখ্যান করায় Voicebox আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। প্রাইভেসি সেটিংস খুলুন বেছে নিন এবং Privacy & Security → Microphone-এ Voicebox চালু করুন। Voicebox বন্ধ করে আবার খোলার পর macOS পরিবর্তনটি প্রয়োগ করে।",
-      "linux": "অ্যাক্সেস প্রত্যাখ্যান করায় Voicebox আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। মাইক্রোফোন সংযুক্ত আছে কিনা এবং আপনার ডেস্কটপের সাউন্ড বা প্রাইভেসি সেটিংস Voicebox-কে এটি ব্যবহার করতে দেয় কিনা দেখুন, তারপর আবার চেষ্টা করুন বেছে নিন।",
+      "windows": "অ্যাক্সেস প্রত্যাখ্যান করায় Cueframe Studio আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। Windows ব্লক করে থাকলে, প্রাইভেসি সেটিংস খুলুন বেছে নিন, Microphone access এবং Let desktop apps access your microphone চালু করুন, তারপর আবার চেষ্টা করুন বেছে নিন।",
+      "macos": "অ্যাক্সেস প্রত্যাখ্যান করায় Cueframe Studio আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। প্রাইভেসি সেটিংস খুলুন বেছে নিন এবং Privacy & Security → Microphone-এ Cueframe Studio চালু করুন। Cueframe Studio বন্ধ করে আবার খোলার পর macOS পরিবর্তনটি প্রয়োগ করে।",
+      "linux": "অ্যাক্সেস প্রত্যাখ্যান করায় Cueframe Studio আপনার মাইক্রোফোন ব্যবহার করতে পারছে না। মাইক্রোফোন সংযুক্ত আছে কিনা এবং আপনার ডেস্কটপের সাউন্ড বা প্রাইভেসি সেটিংস Cueframe Studio-কে এটি ব্যবহার করতে দেয় কিনা দেখুন, তারপর আবার চেষ্টা করুন বেছে নিন।",
       "browser": "আপনার ব্রাউজার এই পেজের জন্য মাইক্রোফোন অ্যাক্সেস ব্লক করেছে। অ্যাড্রেস বারের পাশের সাইট সেটিংস আইকনে ক্লিক করুন, মাইক্রোফোনের অনুমতি দিন, তারপর আবার চেষ্টা করুন বেছে নিন।"
     },
     "stillBlocked": {
       "default": "মাইক্রোফোন অ্যাক্সেস এখনও ব্লক করা আছে। উপরের সেটিংস দেখে আবার চেষ্টা করুন।",
-      "macos": "মাইক্রোফোন অ্যাক্সেস এখনও ব্লক করা আছে। এইমাত্র চালু করে থাকলে, Voicebox বন্ধ করে আবার খুলুন।"
+      "macos": "মাইক্রোফোন অ্যাক্সেস এখনও ব্লক করা আছে। এইমাত্র চালু করে থাকলে, Cueframe Studio বন্ধ করে আবার খুলুন।"
     },
     "retry": "আবার চেষ্টা করুন",
     "retrying": "চেষ্টা করা হচ্ছে…",
     "openSettings": "প্রাইভেসি সেটিংস খুলুন"
   },
   "setup": {
-    "title": "Voicebox সেট আপ করুন",
+    "title": "Cueframe Studio সেট আপ করুন",
     "subtitle": "আপনার প্রথম কণ্ঠস্বর পেতে কয়েকটি দ্রুত ধাপ। যেকোনো ধাপ এড়িয়ে যেতে পারেন।",
     "stepOf": "ধাপ {{current}}/{{total}}",
     "steps": {
@@ -1641,7 +1641,7 @@
       "skip": "সেটআপ এড়িয়ে যান",
       "back": "পেছনে",
       "continue": "চালিয়ে যান",
-      "finish": "Voicebox খুলুন",
+      "finish": "Cueframe Studio খুলুন",
       "recheck": "আবার যাচাই করুন",
       "download": "{{size}} ডাউনলোড করুন",
       "useVoice": "এই কণ্ঠস্বর ব্যবহার করুন",
@@ -1652,7 +1652,7 @@
     },
     "check": {
       "title": "এই কম্পিউটার যাচাই করা হচ্ছে",
-      "description": "এখানে ভালোভাবে চলবে এমন একটি কণ্ঠস্বর ইঞ্জিন বেছে নিতে Voicebox আপনার হার্ডওয়্যার দেখে নেয়।",
+      "description": "এখানে ভালোভাবে চলবে এমন একটি কণ্ঠস্বর ইঞ্জিন বেছে নিতে Cueframe Studio আপনার হার্ডওয়্যার দেখে নেয়।",
       "running": "যাচাই করা হচ্ছে…",
       "failed": "যাচাই চালানো যায়নি: {{error}}",
       "probe": {
@@ -1668,7 +1668,7 @@
       "cacheNotWritable": "এখানে লেখা যাচ্ছে না: {{error}}",
       "diskLow": "{{value}} · মডেল ডাউনলোডের জন্য জায়গা কম",
       "cpuOnly": "CPU-তে চলে। প্রতিটি বাক্যে কয়েক সেকেন্ড লাগতে পারে। আমরা আপনার জন্য একটি হালকা ইঞ্জিন বেছে নিয়েছি।",
-      "selfTestFailed": "GPU স্ব-পরীক্ষা ব্যর্থ হয়েছে, তাই Voicebox CPU ব্যবহার করছে। {{reason}}",
+      "selfTestFailed": "GPU স্ব-পরীক্ষা ব্যর্থ হয়েছে, তাই Cueframe Studio CPU ব্যবহার করছে। {{reason}}",
       "selfTestPending": "GPU পরীক্ষা করা হচ্ছে…",
       "networkOk": "{{host}} · {{latency}} ms",
       "networkSlow": "{{host}} · {{latency}} ms, ডাউনলোড ধীর হতে পারে",
@@ -1714,7 +1714,7 @@
     "privacy": {
       "title": "আপনার কণ্ঠস্বর এই কম্পিউটারেই থাকে",
       "local": "টেক্সট, রেকর্ডিং ও কণ্ঠস্বর এই কম্পিউটারেই প্রক্রিয়া ও সংরক্ষণ করা হয়। কিছুই আপলোড হয় না।",
-      "network": "Voicebox শুধু আপনার বেছে নেওয়া মডেল ডাউনলোড করতে এবং ডেস্কটপ অ্যাপে আপডেট খুঁজতে অনলাইনে যায়।",
+      "network": "Cueframe Studio শুধু আপনার বেছে নেওয়া মডেল ডাউনলোড করতে এবং ডেস্কটপ অ্যাপে আপডেট খুঁজতে অনলাইনে যায়।",
       "noAccount": "কোনো অ্যাকাউন্ট খুলতে হবে না, বন্ধ করার মতো কোনো ব্যবহার ট্র্যাকিংও নেই।"
     },
     "try": {
@@ -1726,7 +1726,7 @@
       "renderedIn": "{{seconds}} সেকেন্ডে তৈরি হয়েছে",
       "play": "আবার চালান",
       "failed": "কাজ হয়নি: {{error}}",
-      "noVoice": "এখনো কোনো শুরুর কণ্ঠস্বর নেই। একটি বেছে নিতে পেছনে যান, অথবা Voicebox খুলে পরে একটি ডাউনলোড করুন।",
+      "noVoice": "এখনো কোনো শুরুর কণ্ঠস্বর নেই। একটি বেছে নিতে পেছনে যান, অথবা Cueframe Studio খুলে পরে একটি ডাউনলোড করুন।",
       "sttTitle": "বক্তৃতা যাচাই",
       "sttAction": "একটি স্যাম্পল আবার চালান",
       "sttRunning": "ট্রান্সক্রিপ্ট হচ্ছে…",
@@ -1767,7 +1767,7 @@
   },
   "shortcuts": {
     "title": "কীবোর্ড শর্টকাট",
-    "description": "Voicebox-এ এখন যে শর্টকাটগুলো কাজ করে।",
+    "description": "Cueframe Studio-এ এখন যে শর্টকাটগুলো কাজ করে।",
     "scopes": {
       "global": "সব জায়গায়",
       "generate": "তৈরি",
@@ -1824,7 +1824,7 @@
     },
     "empty": {
       "title": "Dub a video into another language",
-      "description": "Voicebox transcribes it, translates each line, and speaks it in the original voice.",
+      "description": "Cueframe Studio transcribes it, translates each line, and speaks it in the original voice.",
       "drop": "Drop a video or audio file here",
       "browse": "Choose a file",
       "formats": "MP4, MOV, MKV, WebM, M4V, WAV, MP3, M4A, FLAC or OGG"
@@ -1842,7 +1842,7 @@
       "setUp": "Set up",
       "builtin": "Built-in",
       "custom": "Custom",
-      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Voicebox."
+      "noFfmpeg": "ffmpeg wasn't found, so video and audio can't be read. Install ffmpeg and restart Cueframe Studio."
     },
     "import": {
       "title": "New dub",
@@ -2085,7 +2085,7 @@
       "needsAttention": "কিছু বিষয়ে মনোযোগ প্রয়োজন"
     },
     "serverDown": {
-      "title": "Voicebox ইঞ্জিন চলছে না।",
+      "title": "Cueframe Studio ইঞ্জিন চলছে না।",
       "openLogs": "লগ খুলুন"
     },
     "dictate": {
