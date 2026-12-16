@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dc-under-floor",
+  "description": "Constant 5e-7: below 1e-6, so levels read the -120 dBFS floor.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "dc",
+      "amplitude": 5e-07
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -120.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -120.0,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0
+  }
+}

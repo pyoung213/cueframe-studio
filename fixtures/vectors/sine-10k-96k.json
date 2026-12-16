@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "sine-10k-96k",
+  "description": "10 kHz sine at -6 dBFS peak, 96 kHz.",
+  "sample_rate_hz": 96000,
+  "frames": 96000,
+  "components": [
+    {
+      "kind": "sine",
+      "frequency_hz": 10000,
+      "amplitude": 0.5,
+      "phase_radians": 0.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -6.0206,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -9.0309,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {
+        "high": {
+          "value": -6.0206,
+          "tolerance_db": 0.05
+        }
+      },
+      "others_below_dbfs": -50.0
+    },
+    "true_peak_dbtp": {
+      "value": -5.8498,
+      "tolerance_db": 0.01
+    }
+  }
+}

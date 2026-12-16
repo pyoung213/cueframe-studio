@@ -1,0 +1,693 @@
+{
+  "arp": false,
+  "bars": 64,
+  "beats_per_bar": 4.0,
+  "blueprint": "anthem",
+  "form": "pop",
+  "format": "blueprint-song",
+  "key": "C",
+  "melody": 1,
+  "mode": "major",
+  "mood": "uplifting",
+  "sections": [
+    {
+      "bars": 4,
+      "chords": [
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        }
+      ],
+      "name": "intro",
+      "start_bar": 0
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        }
+      ],
+      "name": "verse",
+      "start_bar": 4
+    },
+    {
+      "bars": 4,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 2,
+          "symbol": "Dm"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 2.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 2.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        }
+      ],
+      "name": "pre-chorus",
+      "start_bar": 12
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        }
+      ],
+      "name": "chorus",
+      "start_bar": 16
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        }
+      ],
+      "name": "verse",
+      "start_bar": 24
+    },
+    {
+      "bars": 4,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 2,
+          "symbol": "Dm"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 4,
+          "symbol": "Em"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 2.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 2.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        }
+      ],
+      "name": "pre-chorus",
+      "start_bar": 32
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        }
+      ],
+      "name": "chorus",
+      "start_bar": 36
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 2,
+          "symbol": "Dm"
+        },
+        {
+          "beats": 8.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        }
+      ],
+      "name": "bridge",
+      "start_bar": 44
+    },
+    {
+      "bars": 8,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            3,
+            7
+          ],
+          "root": 9,
+          "symbol": "Am"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        }
+      ],
+      "name": "chorus",
+      "start_bar": 52
+    },
+    {
+      "bars": 4,
+      "chords": [
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 7,
+          "symbol": "G"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 5,
+          "symbol": "F"
+        },
+        {
+          "beats": 4.0,
+          "intervals": [
+            0,
+            4,
+            7
+          ],
+          "root": 0,
+          "symbol": "C"
+        }
+      ],
+      "name": "outro",
+      "start_bar": 60
+    }
+  ],
+  "seed": 1,
+  "tempo_bpm": 120.0,
+  "title": "anthem",
+  "tracks": [
+    "Chords",
+    "Bass",
+    "Lead"
+  ],
+  "version": 1
+}

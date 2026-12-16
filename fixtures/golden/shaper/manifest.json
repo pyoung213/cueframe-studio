@@ -1,0 +1,47 @@
+{
+  "block": "shaper",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "curve_name": "tanh",
+      "drive": 1.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "tanh",
+      "drive": 4.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "soft_clip",
+      "drive": 1.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "soft_clip",
+      "drive": 4.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "hard_clip",
+      "drive": 1.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "hard_clip",
+      "drive": 4.0,
+      "bias": 0.0
+    },
+    {
+      "curve_name": "biased_tanh",
+      "drive": 1.0,
+      "bias": 0.4
+    },
+    {
+      "curve_name": "biased_tanh",
+      "drive": 4.0,
+      "bias": 0.4
+    }
+  ]
+}

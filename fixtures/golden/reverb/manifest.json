@@ -1,0 +1,39 @@
+{
+  "block": "reverb",
+  "frames": 24000,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "predelay_ms": 10.0,
+      "size": 1.0,
+      "decay_s": 2.0,
+      "damping_hz": 8000.0,
+      "modulation": 0.5,
+      "mix": 0.5
+    },
+    {
+      "predelay_ms": 0.0,
+      "size": 0.5,
+      "decay_s": 0.3,
+      "damping_hz": 2000.0,
+      "modulation": 0.0,
+      "mix": 1.0
+    },
+    {
+      "predelay_ms": 50.0,
+      "size": 2.0,
+      "decay_s": 10.0,
+      "damping_hz": 20000.0,
+      "modulation": 1.0,
+      "mix": 0.5
+    },
+    {
+      "predelay_ms": 3.0,
+      "size": 0.7,
+      "decay_s": 30.0,
+      "damping_hz": 30000.0,
+      "modulation": 1.0,
+      "mix": 1.0
+    }
+  ]
+}

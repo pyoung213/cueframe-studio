@@ -1,0 +1,84 @@
+{
+  "block": "ladder",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "cutoff_hz": 1000.0,
+      "resonance": 0.0,
+      "drive": 0.0,
+      "warm": false,
+      "tap": "low_pass_24"
+    },
+    {
+      "cutoff_hz": 300.0,
+      "resonance": 0.8,
+      "drive": 0.4,
+      "warm": false,
+      "tap": "low_pass_12"
+    },
+    {
+      "cutoff_hz": 2500.0,
+      "resonance": 1.05,
+      "drive": 0.0,
+      "warm": true,
+      "tap": "band_pass_12"
+    },
+    {
+      "cutoff_hz": 800.0,
+      "resonance": 0.5,
+      "drive": 1.0,
+      "warm": false,
+      "tap": "band_pass_24"
+    },
+    {
+      "cutoff_hz": 800.0,
+      "resonance": 0.5,
+      "drive": 1.0,
+      "warm": true,
+      "tap": "band_pass_24"
+    },
+    {
+      "cutoff_hz": 4000.0,
+      "resonance": 0.3,
+      "drive": 0.75,
+      "warm": false,
+      "tap": "high_pass_12"
+    },
+    {
+      "cutoff_hz": 3500.0,
+      "resonance": 0.0,
+      "drive": 0.6,
+      "warm": true,
+      "tap": "high_pass_24"
+    },
+    {
+      "cutoff_hz": 600.0,
+      "resonance": 1.0,
+      "drive": 0.0,
+      "warm": false,
+      "tap": "high_pass_24"
+    },
+    {
+      "cutoff_hz": 1500.0,
+      "resonance": 1.4,
+      "drive": 0.25,
+      "warm": false,
+      "tap": "low_pass_24"
+    },
+    {
+      "cutoff_hz": 900.0,
+      "resonance": 2.0,
+      "drive": 1.0,
+      "warm": true,
+      "tap": "low_pass_24"
+    },
+    {
+      "cutoff_hz": 30000.0,
+      "resonance": 0.9,
+      "drive": 0.0,
+      "warm": false,
+      "tap": "low_pass_24"
+    }
+  ]
+}

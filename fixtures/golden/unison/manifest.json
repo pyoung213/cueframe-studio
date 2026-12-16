@@ -1,0 +1,106 @@
+{
+  "block": "unison",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 1,
+      "detune": 0.0,
+      "spread": 0.0,
+      "frequency_hz": 220.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 4,
+      "detune": 0.45,
+      "spread": 0.5,
+      "frequency_hz": 220.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 8,
+      "detune": 0.0,
+      "spread": 0.0,
+      "frequency_hz": 220.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "pulse",
+      "width": 0.3,
+      "voices": 7,
+      "detune": 1.0,
+      "spread": 1.0,
+      "frequency_hz": 880.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "triangle",
+      "width": 0.5,
+      "voices": 5,
+      "detune": 0.2,
+      "spread": 0.75,
+      "frequency_hz": 3520.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "sine",
+      "width": 0.5,
+      "voices": 3,
+      "detune": 0.8,
+      "spread": 0.25,
+      "frequency_hz": 55.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 2,
+      "detune": 1.0,
+      "spread": 1.0,
+      "frequency_hz": 7040.0,
+      "change_at": 0,
+      "change_voices": 1,
+      "change_spread": 0.0
+    },
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 8,
+      "detune": 0.6,
+      "spread": 0.0,
+      "frequency_hz": 220.0,
+      "change_at": 1000,
+      "change_voices": 3,
+      "change_spread": 0.9
+    },
+    {
+      "shape": "saw",
+      "width": 0.5,
+      "voices": 2,
+      "detune": 0.6,
+      "spread": 1.0,
+      "frequency_hz": 220.0,
+      "change_at": 1500,
+      "change_voices": 6,
+      "change_spread": 0.3
+    }
+  ]
+}

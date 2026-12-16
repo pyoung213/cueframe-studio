@@ -1,0 +1,16 @@
+{
+  "block": "tapers",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "mode": "db"
+    },
+    {
+      "mode": "hz"
+    },
+    {
+      "mode": "gain_to_db"
+    }
+  ]
+}

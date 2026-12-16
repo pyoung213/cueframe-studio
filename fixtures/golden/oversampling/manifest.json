@@ -1,0 +1,37 @@
+{
+  "block": "oversampling",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "factor": 2,
+      "process": "linear",
+      "drive": 1.0
+    },
+    {
+      "factor": 2,
+      "process": "hard_clip",
+      "drive": 4.0
+    },
+    {
+      "factor": 4,
+      "process": "linear",
+      "drive": 1.0
+    },
+    {
+      "factor": 4,
+      "process": "hard_clip",
+      "drive": 4.0
+    },
+    {
+      "factor": 8,
+      "process": "linear",
+      "drive": 1.0
+    },
+    {
+      "factor": 8,
+      "process": "hard_clip",
+      "drive": 4.0
+    }
+  ]
+}

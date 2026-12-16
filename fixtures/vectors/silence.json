@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "silence",
+  "description": "Digital silence: every meter sits at the floor.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [],
+  "expected": {
+    "peak_dbfs": {
+      "value": -120.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -120.0,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {},
+      "others_below_dbfs": -119.0
+    }
+  }
+}

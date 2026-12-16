@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "sine-100hz-minus-20",
+  "description": "100 Hz sine at -20 dBFS peak.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "sine",
+      "frequency_hz": 100,
+      "amplitude": 0.1,
+      "phase_radians": 0.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -20.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -23.0103,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {
+        "bass": {
+          "value": -20.0,
+          "tolerance_db": 0.05
+        }
+      },
+      "others_below_dbfs": -50.0
+    },
+    "true_peak_dbtp": {
+      "value": -19.9863,
+      "tolerance_db": 0.01
+    }
+  }
+}

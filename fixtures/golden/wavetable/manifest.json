@@ -1,0 +1,1461 @@
+{
+  "block": "wavetable",
+  "frames": 6000,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          69,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.5,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 1800.0,
+          "resonance": 0.55,
+          "key_tracking": 0.5
+        },
+        "amp": {
+          "attack_ms": 8.0,
+          "decay_ms": 40.0,
+          "sustain": 0.6,
+          "release_ms": 25.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          10,
+          57,
+          0.9
+        ],
+        [
+          3000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.5,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 9.0
+          },
+          {
+            "shape": "triangle",
+            "rate_hz": 2.0
+          }
+        ],
+        "routes": [
+          {
+            "source": "lfo1",
+            "destination": "position1",
+            "amount": 0.5
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          48,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 2
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 0.5,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.7,
+            "position": 0.0,
+            "transpose_semitones": 12.0,
+            "detune_cents": 3.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 60.0,
+          "sustain": 0.0,
+          "release_ms": 10.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          {
+            "source": "envelope",
+            "destination": "position2",
+            "amount": 1.0
+          },
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          52,
+          0.8
+        ],
+        [
+          4000,
+          52,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 1
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.5,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "triangle",
+            "rate_hz": 11.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          {
+            "source": "lfo2",
+            "destination": "position1",
+            "amount": -0.5
+          },
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          40,
+          1.0
+        ],
+        [
+          100,
+          64,
+          0.7
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 3
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "band_pass",
+          "cutoff_hz": 400.0,
+          "resonance": 0.3,
+          "key_tracking": 1.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 5.0,
+          "decay_ms": 50.0,
+          "sustain": 0.2,
+          "release_ms": 30.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          {
+            "source": "envelope",
+            "destination": "cutoff",
+            "amount": 0.4
+          },
+          null,
+          {
+            "source": "velocity",
+            "destination": "position1",
+            "amount": 0.8
+          },
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          60,
+          0.6
+        ],
+        [
+          1500,
+          72,
+          1.0
+        ],
+        [
+          3500,
+          60,
+          0.0
+        ],
+        [
+          4200,
+          72,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "harmonics": [
+            [
+              [
+                1.0,
+                0.0
+              ],
+              [
+                0.5,
+                0.25
+              ],
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.3,
+                0.6
+              ]
+            ],
+            [
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ],
+              [
+                0.2,
+                0.0
+              ]
+            ]
+          ]
+        },
+        {
+          "points": [
+            [
+              [
+                0.0,
+                -1.0
+              ],
+              [
+                0.5,
+                1.0
+              ]
+            ],
+            [
+              [
+                0.1,
+                0.8
+              ],
+              [
+                0.4,
+                -0.6
+              ],
+              [
+                0.7,
+                0.2
+              ]
+            ]
+          ]
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 0.6,
+            "position": 0.3,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.6,
+            "position": 0.7,
+            "transpose_semitones": -12.0,
+            "detune_cents": -7.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          65,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 1.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "high_pass",
+          "cutoff_hz": 300.0,
+          "resonance": 0.5,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sample_and_hold",
+            "rate_hz": 30.0
+          },
+          {
+            "shape": "square",
+            "rate_hz": 4.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          {
+            "source": "lfo1",
+            "destination": "resonance",
+            "amount": 0.4
+          },
+          null,
+          {
+            "source": "lfo2",
+            "destination": "level1",
+            "amount": -0.5
+          },
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          55,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 1
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 0.5,
+            "position": 0.66,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.5,
+            "position": 0.2,
+            "transpose_semitones": 0.0,
+            "detune_cents": 9.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 2.0,
+          "decay_ms": 20.0,
+          "sustain": 0.7,
+          "release_ms": 15.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ],
+        [
+          5,
+          64,
+          0.9
+        ],
+        [
+          10,
+          67,
+          0.8
+        ],
+        [
+          15,
+          71,
+          0.7
+        ],
+        [
+          800,
+          74,
+          0.9
+        ],
+        [
+          1200,
+          60,
+          0.0
+        ],
+        [
+          1300,
+          64,
+          0.0
+        ],
+        [
+          2600,
+          67,
+          0.0
+        ],
+        [
+          2700,
+          74,
+          0.0
+        ],
+        [
+          4500,
+          71,
+          0.0
+        ]
+      ],
+      "sustain": [
+        [
+          1000,
+          true
+        ],
+        [
+          3000,
+          false
+        ]
+      ],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 2
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.25,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 1800.0,
+          "resonance": 0.55,
+          "key_tracking": 0.5
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          {
+            "source": "mod_wheel",
+            "destination": "pitch",
+            "amount": 0.5
+          },
+          null,
+          {
+            "source": "key",
+            "destination": "position1",
+            "amount": 1.0
+          },
+          null,
+          null,
+          null,
+          null,
+          {
+            "source": "mod_wheel",
+            "destination": "cutoff",
+            "amount": -0.3
+          }
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          76,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [
+        [
+          1000,
+          2.0
+        ],
+        [
+          2500,
+          -7.0
+        ]
+      ],
+      "wheel": [
+        [
+          1500,
+          0.25
+        ],
+        [
+          3500,
+          1.0
+        ]
+      ],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.2,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate_hz": 6.0
+          },
+          {
+            "shape": "ramp_down",
+            "rate_hz": 3.0
+          }
+        ],
+        "routes": [
+          {
+            "source": "lfo1",
+            "destination": "position1",
+            "amount": 0.3
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          62,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": [
+        [
+          1500,
+          {
+            "oscillators": [
+              {
+                "level": 1.0,
+                "position": 0.2,
+                "transpose_semitones": 0.0,
+                "detune_cents": 0.0
+              },
+              {
+                "level": 0.0,
+                "position": 0.0,
+                "transpose_semitones": 0.0,
+                "detune_cents": 0.0
+              }
+            ],
+            "filter": {
+              "mode": "low_pass",
+              "cutoff_hz": 20000.0,
+              "resonance": 0.0,
+              "key_tracking": 0.0
+            },
+            "amp": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "envelope": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "lfos": [
+              {
+                "shape": "ramp_up",
+                "rate_hz": 6.0
+              },
+              {
+                "shape": "ramp_down",
+                "rate_hz": 3.0
+              }
+            ],
+            "routes": [
+              {
+                "source": "lfo1",
+                "destination": "position1",
+                "amount": 0.6
+              },
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "velocity_sensitivity": 0.0
+          }
+        ],
+        [
+          3000,
+          {
+            "oscillators": [
+              {
+                "level": 1.0,
+                "position": 0.2,
+                "transpose_semitones": 0.0,
+                "detune_cents": 0.0
+              },
+              {
+                "level": 0.0,
+                "position": 0.0,
+                "transpose_semitones": 0.0,
+                "detune_cents": 0.0
+              }
+            ],
+            "filter": {
+              "mode": "low_pass",
+              "cutoff_hz": 20000.0,
+              "resonance": 0.0,
+              "key_tracking": 0.0
+            },
+            "amp": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "envelope": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "lfos": [
+              {
+                "shape": "ramp_up",
+                "rate_hz": 6.0
+              },
+              {
+                "shape": "ramp_down",
+                "rate_hz": 3.0
+              }
+            ],
+            "routes": [
+              {
+                "source": "lfo2",
+                "destination": "position1",
+                "amount": 0.6
+              },
+              null,
+              null,
+              null,
+              null,
+              null,
+              null,
+              null
+            ],
+            "velocity_sensitivity": 0.0
+          }
+        ]
+      ]
+    },
+    {
+      "tables": [
+        {
+          "factory": 3
+        },
+        {
+          "factory": 2
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 0.4,
+            "position": 1.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.5,
+            "transpose_semitones": 7.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          {
+            "source": "key",
+            "destination": "level2",
+            "amount": 0.9
+          },
+          null,
+          {
+            "source": "velocity",
+            "destination": "position2",
+            "amount": -0.5
+          },
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.8
+      },
+      "notes": [
+        [
+          0,
+          50,
+          0.3
+        ],
+        [
+          0,
+          74,
+          1.0
+        ],
+        [
+          0,
+          86,
+          0.6
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 3
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 1.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.3,
+            "position": 0.66,
+            "transpose_semitones": 0.0,
+            "detune_cents": -40.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "triangle",
+            "rate_hz": 3.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          {
+            "source": "lfo1",
+            "destination": "pitch",
+            "amount": 0.75
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          96,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    },
+    {
+      "tables": [
+        {
+          "factory": 0
+        },
+        {
+          "factory": 0
+        }
+      ],
+      "patch": {
+        "oscillators": [
+          {
+            "level": 1.0,
+            "position": 0.9,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          },
+          {
+            "level": 0.0,
+            "position": 0.0,
+            "transpose_semitones": 0.0,
+            "detune_cents": 0.0
+          }
+        ],
+        "filter": {
+          "mode": "low_pass",
+          "cutoff_hz": 20000.0,
+          "resonance": 0.0,
+          "key_tracking": 0.0
+        },
+        "amp": {
+          "attack_ms": 30.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 60.0
+        },
+        "envelope": {
+          "attack_ms": 0.0,
+          "decay_ms": 0.0,
+          "sustain": 1.0,
+          "release_ms": 0.0
+        },
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          },
+          {
+            "shape": "sine",
+            "rate_hz": 1.0
+          }
+        ],
+        "routes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "velocity_sensitivity": 0.0
+      },
+      "notes": [
+        [
+          0,
+          58,
+          1.0
+        ],
+        [
+          1200,
+          58,
+          0.0
+        ],
+        [
+          1900,
+          58,
+          0.5
+        ],
+        [
+          3600,
+          58,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "wheel": [],
+      "patches": []
+    }
+  ]
+}

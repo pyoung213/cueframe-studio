@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "sine-997hz-44k1",
+  "description": "AES17 997 Hz tone at -6 dBFS peak, 44.1 kHz.",
+  "sample_rate_hz": 44100,
+  "frames": 44100,
+  "components": [
+    {
+      "kind": "sine",
+      "frequency_hz": 997,
+      "amplitude": 0.5,
+      "phase_radians": 0.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -6.0206,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -9.0309,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {
+        "mid": {
+          "value": -6.0206,
+          "tolerance_db": 0.05
+        }
+      },
+      "others_below_dbfs": -50.0
+    },
+    "true_peak_dbtp": {
+      "value": -6.0126,
+      "tolerance_db": 0.01
+    }
+  }
+}

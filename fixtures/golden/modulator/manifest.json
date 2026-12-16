@@ -1,0 +1,79 @@
+{
+  "block": "modulator",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "mode": "chorus",
+      "rate_hz": 3.0,
+      "depth": 0.6,
+      "feedback": 0.0,
+      "spread": 0.5,
+      "mix": 0.5
+    },
+    {
+      "mode": "chorus",
+      "rate_hz": 7.0,
+      "depth": 1.0,
+      "feedback": -0.4,
+      "spread": 1.0,
+      "mix": 1.0
+    },
+    {
+      "mode": "flanger",
+      "rate_hz": 5.0,
+      "depth": 0.8,
+      "feedback": 0.7,
+      "spread": 0.5,
+      "mix": 0.5
+    },
+    {
+      "mode": "flanger",
+      "rate_hz": 3.0,
+      "depth": 0.3,
+      "feedback": -0.9,
+      "spread": 0.0,
+      "mix": 0.7
+    },
+    {
+      "mode": "phaser",
+      "rate_hz": 4.0,
+      "depth": 0.9,
+      "feedback": 0.6,
+      "spread": 0.5,
+      "mix": 0.5
+    },
+    {
+      "mode": "phaser",
+      "rate_hz": 11.0,
+      "depth": 0.4,
+      "feedback": -0.5,
+      "spread": 1.0,
+      "mix": 1.0
+    },
+    {
+      "mode": "chorus",
+      "rate_hz": 20.0,
+      "depth": 1.0,
+      "feedback": 0.95,
+      "spread": 0.25,
+      "mix": 0.5
+    },
+    {
+      "mode": "flanger",
+      "rate_hz": 20.0,
+      "depth": 1.0,
+      "feedback": -0.95,
+      "spread": 0.5,
+      "mix": 1.0
+    },
+    {
+      "mode": "phaser",
+      "rate_hz": 20.0,
+      "depth": 1.0,
+      "feedback": -0.95,
+      "spread": 0.75,
+      "mix": 0.5
+    }
+  ]
+}

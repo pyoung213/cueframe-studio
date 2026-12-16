@@ -1,0 +1,123 @@
+{
+  "block": "multiband",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "low_hz": 200.0,
+      "high_hz": 3000.0,
+      "bands": [
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": 0.0
+        },
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": 0.0
+        },
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": 0.0
+        }
+      ],
+      "mix": 1.0,
+      "output_db": 0.0
+    },
+    {
+      "low_hz": 200.0,
+      "high_hz": 3000.0,
+      "bands": [
+        {
+          "threshold_db": -24.0,
+          "ratio": 4.0,
+          "attack_ms": 5.0,
+          "release_ms": 80.0,
+          "makeup_db": 3.0
+        },
+        {
+          "threshold_db": -18.0,
+          "ratio": 2.0,
+          "attack_ms": 10.0,
+          "release_ms": 120.0,
+          "makeup_db": 0.0
+        },
+        {
+          "threshold_db": -30.0,
+          "ratio": 8.0,
+          "attack_ms": 1.0,
+          "release_ms": 40.0,
+          "makeup_db": 6.0
+        }
+      ],
+      "mix": 1.0,
+      "output_db": 0.0
+    },
+    {
+      "low_hz": 120.0,
+      "high_hz": 6000.0,
+      "bands": [
+        {
+          "threshold_db": -12.0,
+          "ratio": 20.0,
+          "attack_ms": 0.1,
+          "release_ms": 10.0,
+          "makeup_db": 0.0
+        },
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": -6.0
+        },
+        {
+          "threshold_db": -40.0,
+          "ratio": 3.0,
+          "attack_ms": 20.0,
+          "release_ms": 300.0,
+          "makeup_db": 0.0
+        }
+      ],
+      "mix": 0.5,
+      "output_db": -3.0
+    },
+    {
+      "low_hz": 2500.0,
+      "high_hz": 900.0,
+      "bands": [
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": 4.0
+        },
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": 0.0
+        },
+        {
+          "threshold_db": 0.0,
+          "ratio": 1.0,
+          "attack_ms": 10.0,
+          "release_ms": 100.0,
+          "makeup_db": -4.0
+        }
+      ],
+      "mix": 1.0,
+      "output_db": 0.0
+    }
+  ]
+}

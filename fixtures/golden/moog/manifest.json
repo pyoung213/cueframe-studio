@@ -1,0 +1,87 @@
+{
+  "block": "moog",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "factor": 1,
+      "cutoff_hz": 1000.0,
+      "resonance": 0.0,
+      "drive": 0.0,
+      "compensation": 0.0,
+      "tap": "low_pass_24"
+    },
+    {
+      "factor": 1,
+      "cutoff_hz": 300.0,
+      "resonance": 0.8,
+      "drive": 0.4,
+      "compensation": 0.0,
+      "tap": "low_pass_12"
+    },
+    {
+      "factor": 2,
+      "cutoff_hz": 2500.0,
+      "resonance": 0.95,
+      "drive": 0.0,
+      "compensation": 0.0,
+      "tap": "band_pass_12"
+    },
+    {
+      "factor": 1,
+      "cutoff_hz": 800.0,
+      "resonance": 0.5,
+      "drive": 1.0,
+      "compensation": 1.0,
+      "tap": "band_pass_24"
+    },
+    {
+      "factor": 4,
+      "cutoff_hz": 4000.0,
+      "resonance": 0.3,
+      "drive": 0.75,
+      "compensation": 0.0,
+      "tap": "high_pass_12"
+    },
+    {
+      "factor": 1,
+      "cutoff_hz": 600.0,
+      "resonance": 0.9,
+      "drive": 0.0,
+      "compensation": 0.5,
+      "tap": "high_pass_24"
+    },
+    {
+      "factor": 2,
+      "cutoff_hz": 1500.0,
+      "resonance": 1.1,
+      "drive": 0.25,
+      "compensation": 0.0,
+      "tap": "low_pass_24"
+    },
+    {
+      "factor": 4,
+      "cutoff_hz": 900.0,
+      "resonance": 1.2,
+      "drive": 1.0,
+      "compensation": 1.0,
+      "tap": "low_pass_24"
+    },
+    {
+      "factor": 1,
+      "cutoff_hz": 30000.0,
+      "resonance": 0.9,
+      "drive": 0.0,
+      "compensation": 0.0,
+      "tap": "low_pass_24"
+    },
+    {
+      "factor": 1,
+      "cutoff_hz": 18000.0,
+      "resonance": 0.0,
+      "drive": 1.0,
+      "compensation": 0.0,
+      "tap": "low_pass_24"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dc-over-floor",
+  "description": "Constant 2e-6: just above the floor, -113.98 dBFS.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "dc",
+      "amplitude": 2e-06
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -113.9794,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -113.9794,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0
+  }
+}

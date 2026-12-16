@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dc-at-clip-threshold",
+  "description": "Constant 0.999: every sample counts as clipped.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "dc",
+      "amplitude": 0.999
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -0.0087,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -0.0087,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 48000
+  }
+}

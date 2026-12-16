@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "square-1k",
+  "description": "Naive 1 kHz square at 0.8.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "square",
+      "frequency_hz": 1000,
+      "amplitude": 0.8
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -1.9382,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -1.9382,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0
+  }
+}

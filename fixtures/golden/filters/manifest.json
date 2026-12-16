@@ -1,0 +1,103 @@
+{
+  "block": "filters",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "mode": "low_pass",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "low_pass",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "high_pass",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "high_pass",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "band_pass",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "band_pass",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "notch",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "notch",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "all_pass",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "all_pass",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 0.0
+    },
+    {
+      "mode": "low_shelf",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": -9.0
+    },
+    {
+      "mode": "low_shelf",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 12.0
+    },
+    {
+      "mode": "high_shelf",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": -9.0
+    },
+    {
+      "mode": "high_shelf",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 12.0
+    },
+    {
+      "mode": "peak",
+      "cutoff_hz": 180.0,
+      "q": 0.6,
+      "gain_db": -9.0
+    },
+    {
+      "mode": "peak",
+      "cutoff_hz": 6400.0,
+      "q": 1.8,
+      "gain_db": 12.0
+    }
+  ]
+}

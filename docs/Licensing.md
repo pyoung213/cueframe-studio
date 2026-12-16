@@ -1,0 +1,39 @@
+# Licensing and provenance
+
+Cueframe Studio is intended to ship as a closed-source commercial product. Everything bundled into
+the shipped app must allow that.
+
+## Vendored code
+
+| Path | From | Licence | Notes |
+|---|---|---|---|
+| `voicebox/` | github.com/jamiepine/voicebox at `3448b18eb769349bf64a1e54737aa368a1446678` (2026-12-16, v0.7.1), without history | MIT (source) | Keep `voicebox/LICENSE` and the copyright notice in the shipped app's credits |
+| `crates/dsp`, `fixtures/` | audio-platform `plugins/dsp` and `fixtures/` at `b2e3c58` | Owner's own code | Same author; no third-party code |
+
+## Voicebox components that cannot ship as they are
+
+Voicebox's *source* is MIT, but its released binaries are GPL-3.0 because the Python sidecar bundles:
+
+| Component | Licence | Used for | Plan |
+|---|---|---|---|
+| pedalboard | GPL-3.0 | Audio effects | Replace with `cueframe-audio` chains |
+| espeak-ng (espeakng-loader, piper_phonemize) | GPL-3.0+ | Phonemes for Kokoro and similar engines | Drop those engines or use a permissive phonemizer |
+| phonemizer-fork | GPL-3.0 | Phonemes | Same |
+| pykakasi | GPL-3.0+ | Japanese readings | Drop or replace |
+
+LGPL pieces (FFmpeg/LAME as separate executables, soxr, num2words) are acceptable if they stay
+dynamically linked or separate processes, with their notices and source offers. MPL-2.0 crates
+(symphonia, cssparser) are acceptable with their notices.
+
+## Model weights
+
+Each TTS/STT/LLM model has its own licence, separate from the code. Before a model is offered in
+the shipped app, record its licence here and confirm it allows commercial use and redistribution
+(or download on demand under the user's acceptance). Known now:
+
+| Model | Status |
+|---|---|
+| OmniVoice | CC-BY-NC: **excluded** from commercial builds |
+| Qwen3-TTS family, Chatterbox, Kokoro, LuxTTS, TADA, Whisper, Parakeet, Qwen3 LLM | **To check** |
+
+This page tracks engineering facts, not legal advice; have the final list reviewed before release.

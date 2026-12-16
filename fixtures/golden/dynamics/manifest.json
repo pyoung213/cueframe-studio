@@ -1,0 +1,36 @@
+{
+  "block": "dynamics",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "processor": "peak",
+      "attack_ms": 0.1,
+      "release_ms": 1.0
+    },
+    {
+      "processor": "peak",
+      "attack_ms": 0.0,
+      "release_ms": 0.5
+    },
+    {
+      "processor": "rms",
+      "window_ms": 0.3
+    },
+    {
+      "processor": "gain_computer",
+      "threshold_db": -12.0,
+      "ratio": 4.0,
+      "knee_db": 6.0
+    },
+    {
+      "processor": "gain_computer",
+      "threshold_db": -6.0,
+      "ratio": 2.0,
+      "knee_db": 0.0
+    },
+    {
+      "processor": "true_peak"
+    }
+  ]
+}

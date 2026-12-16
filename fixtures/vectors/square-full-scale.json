@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "square-full-scale",
+  "description": "Full-scale square: every sample counts as clipped.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "square",
+      "frequency_hz": 1000,
+      "amplitude": 1.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": 0.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": 0.0,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 48000
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "block": "denormal",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {}
+  ]
+}

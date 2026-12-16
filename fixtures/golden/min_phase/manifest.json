@@ -1,0 +1,63 @@
+{
+  "block": "min_phase",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "shape": "saw",
+      "frequency_hz": 1234.5,
+      "second_hz": 97.0,
+      "second_shape": "pulse",
+      "retrigger_phase": 0.0,
+      "reset_phase": 0.5
+    },
+    {
+      "shape": "pulse",
+      "frequency_hz": 3001.0,
+      "second_hz": 523.25,
+      "second_shape": "falling_ramp",
+      "retrigger_phase": 0.25,
+      "reset_phase": 0.0
+    },
+    {
+      "shape": "quarter_pulse",
+      "frequency_hz": 440.0,
+      "second_hz": 9000.0,
+      "second_shape": "saw",
+      "retrigger_phase": 0.8,
+      "reset_phase": 0.75
+    },
+    {
+      "shape": "eighth_pulse",
+      "frequency_hz": 7040.0,
+      "second_hz": 65.4,
+      "second_shape": "triangle",
+      "retrigger_phase": 0.9,
+      "reset_phase": 0.875
+    },
+    {
+      "shape": "falling_ramp",
+      "frequency_hz": 12075.0,
+      "second_hz": 2000.0,
+      "second_shape": "eighth_pulse",
+      "retrigger_phase": 0.5,
+      "reset_phase": 0.3
+    },
+    {
+      "shape": "triangle",
+      "frequency_hz": 2950.0,
+      "second_hz": 30000.0,
+      "second_shape": "quarter_pulse",
+      "retrigger_phase": 0.1,
+      "reset_phase": 0.5
+    },
+    {
+      "shape": "sine",
+      "frequency_hz": 1777.0,
+      "second_hz": 311.0,
+      "second_shape": "saw",
+      "retrigger_phase": 0.6,
+      "reset_phase": 0.2
+    }
+  ]
+}

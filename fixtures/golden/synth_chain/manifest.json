@@ -1,0 +1,6073 @@
+{
+  "block": "synth_chain",
+  "frames": 9600,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "distortion": {
+          "kind": "overdrive",
+          "amount": 0.3,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "distortion": {
+          "kind": "fold_back",
+          "amount": 0.8,
+          "mix": 0.6
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "distortion": {
+          "kind": "clip",
+          "amount": 0.5,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "distortion": {
+          "kind": "decimate",
+          "amount": 0.4,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "distortion": {
+          "kind": "bit_crush",
+          "amount": 0.9,
+          "mix": 0.7
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "phaser": {
+          "center": 0.45,
+          "spread": 0.3,
+          "feedback": 0.6,
+          "lfo_gain": 6.0,
+          "rate_hz": 2.0,
+          "offset": 0.25,
+          "width": 0.6,
+          "mix": 0.8
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "phaser": {
+          "center": 0.45,
+          "spread": 0.0,
+          "feedback": -0.9,
+          "lfo_gain": 10.0,
+          "rate_hz": 2.0,
+          "offset": 0.25,
+          "width": 0.6,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "chorus": {
+          "delay_ms": 12.7,
+          "depth": 0.7,
+          "rate_hz": 1.5,
+          "feedback": 0.4,
+          "dual": true,
+          "mix": 0.5
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "chorus": {
+          "delay_ms": 12.7,
+          "depth": 1.0,
+          "rate_hz": 1.5,
+          "feedback": -0.6,
+          "dual": false,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "equalizer": {
+          "slope": "one_pole",
+          "bass_db": 12.0,
+          "bass_hz": 110.0,
+          "treble_db": -6.0,
+          "treble_hz": 3520.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "equalizer": {
+          "slope": "two_pole",
+          "bass_db": -9.0,
+          "bass_hz": 110.0,
+          "treble_db": 15.0,
+          "treble_hz": 3520.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "reverb": {
+          "size": 0.4,
+          "damping": 0.5,
+          "width": 0.7,
+          "predelay_ms": 5.0,
+          "mix": 0.4
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "reverb": {
+          "size": 1.0,
+          "damping": 0.0,
+          "width": 0.0,
+          "predelay_ms": 5.0,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "delay": {
+          "left_ms": 37.0,
+          "right_ms": 53.0,
+          "feedback": 0.7,
+          "ping_pong": true,
+          "low_cut_hz": 120.0,
+          "high_cut_hz": 5000.0,
+          "smear": 0.6,
+          "spread": 0.5,
+          "width": 0.8,
+          "mix": 0.6
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "delay": {
+          "left_ms": 37.0,
+          "right_ms": 53.0,
+          "feedback": 0.7,
+          "ping_pong": false,
+          "low_cut_hz": 120.0,
+          "high_cut_hz": 5000.0,
+          "smear": 0.0,
+          "spread": 0.5,
+          "width": 1.0,
+          "mix": 1.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "compressor": {
+          "threshold_db": -20.0,
+          "ratio": 4.0,
+          "attack_ms": 5.0,
+          "release_ms": 80.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 1.0
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 12.0,
+                "volume": 0.5,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 3000.0,
+              "resonance": 0.4,
+              "drive": 0.0,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 1.0,
+              "decay_ms": 25.0,
+              "sustain": 0.0,
+              "release_ms": 40.0
+            },
+            "mix": 0.0
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 4,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.9
+        ],
+        [
+          1500,
+          "on",
+          64,
+          0.9
+        ],
+        [
+          1700,
+          "off",
+          60
+        ],
+        [
+          2000,
+          "control",
+          64,
+          1.0
+        ],
+        [
+          2100,
+          "on",
+          67,
+          0.8
+        ],
+        [
+          2200,
+          "off",
+          67
+        ],
+        [
+          2300,
+          "control",
+          121,
+          0.0
+        ],
+        [
+          2400,
+          "on",
+          72,
+          0.7
+        ],
+        [
+          3400,
+          "on",
+          74,
+          0.7
+        ],
+        [
+          3500,
+          "off",
+          72
+        ],
+        [
+          3600,
+          "on",
+          76,
+          0.7
+        ],
+        [
+          3700,
+          "on",
+          77,
+          0.7
+        ],
+        [
+          3800,
+          "on",
+          79,
+          0.7
+        ],
+        [
+          4000,
+          "all_off"
+        ]
+      ],
+      "main_volume": 1.0,
+      "effects": {
+        "compressor": {
+          "threshold_db": -40.0,
+          "ratio": 100.0,
+          "attack_ms": 0.0,
+          "release_ms": 80.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 10.0,
+              "decay_ms": 40.0,
+              "sustain": 0.3,
+              "release_ms": 20.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "a"
+                ],
+                "amount": 0.4
+              },
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.02
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 2.0,
+              "decay_ms": 30.0,
+              "sustain": 0.5,
+              "release_ms": 10.0
+            },
+            "routes": [
+              {
+                "destination": [
+                  "mix",
+                  "b"
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "ramp_up",
+            "rate": [
+              "hz",
+              8.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "both"
+                ],
+                "amount": 0.01
+              },
+              {
+                "destination": [
+                  "pan",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "shape": "triangle",
+            "rate": [
+              "beats",
+              0.25
+            ],
+            "gain": 0.8,
+            "offset": 0.4,
+            "free": false,
+            "routes": [
+              {
+                "destination": [
+                  "resonance",
+                  "b"
+                ],
+                "amount": 0.5
+              },
+              {
+                "destination": [
+                  "lfo_rate",
+                  0
+                ],
+                "amount": 0.3
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": [
+              "velocity"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "volume",
+                  "a"
+                ],
+                "amount": -0.4
+              },
+              {
+                "destination": [
+                  "phase",
+                  "a"
+                ],
+                "amount": 0.5
+              }
+            ]
+          },
+          {
+            "source": [
+              "mod_wheel"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "cutoff",
+                  "b"
+                ],
+                "amount": 0.3
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "amp_envelope",
+              0
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "lfo_gain",
+                  1
+                ],
+                "amount": -0.5
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": [
+              "key_track"
+            ],
+            "routes": [
+              {
+                "destination": [
+                  "pitch",
+                  "a"
+                ],
+                "amount": -0.01
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          1000,
+          "control",
+          1,
+          0.7
+        ],
+        [
+          1500,
+          "on",
+          67,
+          0.3
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4000,
+          "off",
+          67
+        ]
+      ],
+      "main_volume": 0.7,
+      "effects": {
+        "distortion": {
+          "kind": "overdrive",
+          "amount": 0.3,
+          "mix": 1.0
+        },
+        "phaser": {
+          "center": 0.45,
+          "spread": 0.3,
+          "feedback": 0.6,
+          "lfo_gain": 6.0,
+          "rate_hz": 2.0,
+          "offset": 0.25,
+          "width": 0.6,
+          "mix": 0.8
+        },
+        "chorus": {
+          "delay_ms": 12.7,
+          "depth": 0.7,
+          "rate_hz": 1.5,
+          "feedback": 0.4,
+          "dual": true,
+          "mix": 0.5
+        },
+        "equalizer": {
+          "slope": "one_pole",
+          "bass_db": 12.0,
+          "bass_hz": 110.0,
+          "treble_db": -6.0,
+          "treble_hz": 3520.0
+        },
+        "reverb": {
+          "size": 0.4,
+          "damping": 0.5,
+          "width": 0.7,
+          "predelay_ms": 5.0,
+          "mix": 0.4
+        },
+        "delay": {
+          "left_ms": 37.0,
+          "right_ms": 53.0,
+          "feedback": 0.7,
+          "ping_pong": true,
+          "low_cut_hz": 120.0,
+          "high_cut_hz": 5000.0,
+          "smear": 0.6,
+          "spread": 0.5,
+          "width": 0.8,
+          "mix": 0.6
+        },
+        "compressor": {
+          "threshold_db": -20.0,
+          "ratio": 4.0,
+          "attack_ms": 5.0,
+          "release_ms": 80.0
+        }
+      }
+    },
+    {
+      "patch": {
+        "parts": [
+          {
+            "oscillators": [
+              {
+                "waveform": "saw",
+                "unison": {
+                  "voices": 3,
+                  "detune": 0.4,
+                  "spread": 0.6
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.7,
+                "pan": 0.3,
+                "phase": 0.25,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "pulse",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": -12.0,
+                "volume": 0.4,
+                "pan": 0.8,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "own",
+              "cutoff_hz": 2000.0,
+              "resonance": 0.6,
+              "drive": 0.3,
+              "warm": false,
+              "analog": false,
+              "tap": "low_pass_24"
+            },
+            "amp": {
+              "attack_ms": 5.0,
+              "decay_ms": 40.0,
+              "sustain": 0.6,
+              "release_ms": 30.0
+            },
+            "mix": 0.7
+          },
+          {
+            "oscillators": [
+              {
+                "waveform": "sine",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 7.03,
+                "volume": 0.8,
+                "pan": 0.5,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              },
+              {
+                "waveform": "noise",
+                "unison": {
+                  "voices": 1,
+                  "detune": 0.0,
+                  "spread": 0.0
+                },
+                "transpose_semitones": 0.0,
+                "volume": 0.2,
+                "pan": 0.1,
+                "phase": 0.0,
+                "retrigger": true,
+                "invert": false
+              }
+            ],
+            "filter": {
+              "input": "both",
+              "cutoff_hz": 900.0,
+              "resonance": 0.0,
+              "drive": 0.0,
+              "warm": true,
+              "analog": false,
+              "tap": "high_pass_12"
+            },
+            "amp": {
+              "attack_ms": 12.0,
+              "decay_ms": 20.0,
+              "sustain": 0.3,
+              "release_ms": 15.0
+            },
+            "mix": 0.5
+          }
+        ],
+        "filter_control": {
+          "cutoff_octaves": 0.0,
+          "resonance": 0.0,
+          "keytrack": 0.0
+        },
+        "polyphony": 16,
+        "legato": false,
+        "glide_mode": "normal",
+        "glide_ms": 0.0,
+        "bend_range_semitones": 2.0,
+        "drift": 0.015,
+        "tuning_hz": 440.0,
+        "mod_envelopes": [
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "times": {
+              "attack_ms": 0.0,
+              "decay_ms": 0.0,
+              "sustain": 1.0,
+              "release_ms": 0.0
+            },
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "lfos": [
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "shape": "sine",
+            "rate": [
+              "hz",
+              1.0
+            ],
+            "gain": 1.0,
+            "offset": 0.0,
+            "free": false,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ],
+        "mod_slots": [
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          },
+          {
+            "source": null,
+            "routes": [
+              {
+                "destination": null,
+                "amount": 0.0
+              },
+              {
+                "destination": null,
+                "amount": 0.0
+              }
+            ]
+          }
+        ]
+      },
+      "events": [
+        [
+          0,
+          "on",
+          60,
+          0.8
+        ],
+        [
+          500,
+          "on",
+          64,
+          0.5
+        ],
+        [
+          3000,
+          "off",
+          60
+        ],
+        [
+          4500,
+          "off",
+          64
+        ]
+      ],
+      "main_volume": 0.6,
+      "effects": {
+        "equalizer": {
+          "slope": "one_pole",
+          "bass_db": -8.0,
+          "bass_hz": 300.0,
+          "treble_db": 9.0,
+          "treble_hz": 1500.0
+        },
+        "compressor": {
+          "threshold_db": -32.0,
+          "ratio": 12.0,
+          "attack_ms": 1.5,
+          "release_ms": 250.0
+        }
+      }
+    }
+  ]
+}

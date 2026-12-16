@@ -1,0 +1,283 @@
+{
+  "block": "equalizer",
+  "frames": 1024,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "bands": [
+        {
+          "enabled": true,
+          "shape": "low_cut",
+          "frequency_hz": 40.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 2
+        },
+        {
+          "enabled": true,
+          "shape": "low_shelf",
+          "frequency_hz": 120.0,
+          "gain_db": 4.0,
+          "q": 0.8,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "bell",
+          "frequency_hz": 400.0,
+          "gain_db": -6.0,
+          "q": 2.5,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "bell",
+          "frequency_hz": 2500.0,
+          "gain_db": 3.0,
+          "q": 1.0,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "notch",
+          "frequency_hz": 6000.0,
+          "gain_db": 0.0,
+          "q": 8.0,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "high_shelf",
+          "frequency_hz": 9000.0,
+          "gain_db": -3.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "high_cut",
+          "frequency_hz": 18000.0,
+          "gain_db": 0.0,
+          "q": 1.2,
+          "stages": 2
+        }
+      ],
+      "output_db": 0.0
+    },
+    {
+      "bands": [
+        {
+          "enabled": true,
+          "shape": "low_cut",
+          "frequency_hz": 300.0,
+          "gain_db": 0.0,
+          "q": 3.0,
+          "stages": 4
+        },
+        {
+          "enabled": true,
+          "shape": "bell",
+          "frequency_hz": 1500.0,
+          "gain_db": 12.0,
+          "q": 6.0,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "bell",
+          "frequency_hz": 1500.0,
+          "gain_db": -12.0,
+          "q": 0.3,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "high_cut",
+          "frequency_hz": 5000.0,
+          "gain_db": 0.0,
+          "q": 0.5,
+          "stages": 3
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "high_shelf",
+          "frequency_hz": 3000.0,
+          "gain_db": 9.0,
+          "q": 1.5,
+          "stages": 1
+        }
+      ],
+      "output_db": -6.0
+    },
+    {
+      "bands": [
+        {
+          "enabled": true,
+          "shape": "low_shelf",
+          "frequency_hz": 25000.0,
+          "gain_db": -9.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "bell",
+          "frequency_hz": 5.0,
+          "gain_db": 18.0,
+          "q": 40.0,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "high_cut",
+          "frequency_hz": 100.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": true,
+          "shape": "low_cut",
+          "frequency_hz": 20.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        }
+      ],
+      "output_db": 4.5
+    },
+    {
+      "bands": [
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        },
+        {
+          "enabled": false,
+          "shape": "bell",
+          "frequency_hz": 1000.0,
+          "gain_db": 0.0,
+          "q": 0.7071067811865476,
+          "stages": 1
+        }
+      ],
+      "output_db": 0.0
+    }
+  ]
+}

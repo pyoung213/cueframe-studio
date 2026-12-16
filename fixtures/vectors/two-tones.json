@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "two-tones",
+  "description": "120 Hz at -6 dBFS plus 4 kHz at -12 dBFS: two bands, one each.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "sine",
+      "frequency_hz": 120,
+      "amplitude": 0.5,
+      "phase_radians": 0.0
+    },
+    {
+      "kind": "sine",
+      "frequency_hz": 4000,
+      "amplitude": 0.25,
+      "phase_radians": 0.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -2.4995,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -8.0618,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {
+        "bass": {
+          "value": -6.0206,
+          "tolerance_db": 0.05
+        },
+        "upper_mid": {
+          "value": -12.0412,
+          "tolerance_db": 0.05
+        }
+      },
+      "others_below_dbfs": -50.0
+    }
+  }
+}

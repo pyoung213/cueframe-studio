@@ -1,0 +1,380 @@
+//! Project rules and timeline arithmetic. No I/O: storage, audio and UI build on these values.
+
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use uuid::Uuid;
+
+/// Newest project file format this build reads and writes.
+pub const SCHEMA_VERSION: u32 = 1;
+/// Timeline positions and lengths, in microseconds.
+pub type Micros = u64;
+
+pub const MAX_PROJECT_US: Micros = 4 * 60 * 60 * 1_000_000;
+pub const MIN_CLIP_US: Micros = 10_000;
+pub const GAIN_DB_RANGE: std::ops::RangeInclusive<f32> = -60.0..=24.0;
+const MAX_TRACKS: usize = 64;
+const MAX_CLIPS_PER_TRACK: usize = 2_000;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EditError {
+    TrackNotFound(Uuid),
+    ClipNotFound(Uuid),
+    Overlap { track: Uuid },
+    WrongTrackKind { expected: Media, found: TrackKind },
+    Invalid(String),
+    UnsupportedSchema(u32),
+    Json(String),
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TrackNotFound(id) => write!(f, "No track {id}."),
+            Self::ClipNotFound(id) => write!(f, "No clip {id}."),
+            Self::Overlap { .. } => write!(f, "Clips on one track cannot overlap."),
+            Self::WrongTrackKind { expected, found } => {
+                write!(f, "A {expected:?} clip cannot go on a {found:?} track.")
+            }
+            Self::Invalid(message) => f.write_str(message),
+            Self::UnsupportedSchema(version) => write!(
+                f,
+                "This project uses format {version}; this build reads up to {SCHEMA_VERSION}."
+            ),
+            Self::Json(message) => write!(f, "The project file is not valid: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for EditError {}
+
+fn invalid<T>(message: &str) -> Result<T, EditError> {
+    Err(EditError::Invalid(message.to_owned()))
+}
+
+/// What a clip carries, which decides the tracks it may sit on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Media {
+    Video,
+    Audio,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    /// Generated or imported narration.
+    Narration,
+    Music,
+    /// The user's own recorded voice or sound.
+    Recording,
+}
+
+impl TrackKind {
+    pub fn media(self) -> Media {
+        match self {
+            Self::Video => Media::Video,
+            Self::Narration | Self::Music | Self::Recording => Media::Audio,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    pub id: Uuid,
+    pub asset_id: Uuid,
+    /// Where the clip starts on the timeline.
+    pub start_us: Micros,
+    /// Where in the source asset playback begins.
+    pub source_in_us: Micros,
+    pub duration_us: Micros,
+    #[serde(default)]
+    pub gain_db: f32,
+    #[serde(default)]
+    pub fade_in_us: Micros,
+    #[serde(default)]
+    pub fade_out_us: Micros,
+}
+
+impl Clip {
+    pub fn new(asset_id: Uuid, start_us: Micros, source_in_us: Micros, duration_us: Micros) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            asset_id,
+            start_us,
+            source_in_us,
+            duration_us,
+            gain_db: 0.0,
+            fade_in_us: 0,
+            fade_out_us: 0,
+        }
+    }
+
+    pub fn end_us(&self) -> Micros {
+        self.start_us + self.duration_us
+    }
+
+    fn validate(&self) -> Result<(), EditError> {
+        let end = self.start_us.checked_add(self.duration_us);
+        if self.duration_us < MIN_CLIP_US || end.is_none_or(|end| end > MAX_PROJECT_US) {
+            return invalid("A clip must last at least 10 ms and end within four hours.");
+        }
+        if !GAIN_DB_RANGE.contains(&self.gain_db) {
+            return invalid("Clip gain must be between −60 and +24 dB.");
+        }
+        if self.fade_in_us.saturating_add(self.fade_out_us) > self.duration_us {
+            return invalid("Fades cannot be longer than the clip.");
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    pub id: Uuid,
+    pub name: String,
+    pub kind: TrackKind,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub gain_db: f32,
+    /// Effect chain applied to the whole track, by chain id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<String>,
+    /// Sorted by start, never overlapping.
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn new(kind: TrackKind, name: &str) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            kind,
+            muted: false,
+            gain_db: 0.0,
+            chain: None,
+            clips: Vec::new(),
+        }
+    }
+
+    pub fn end_us(&self) -> Micros {
+        self.clips.last().map_or(0, Clip::end_us)
+    }
+
+    fn clip_index(&self, clip: Uuid) -> Result<usize, EditError> {
+        self.clips
+            .iter()
+            .position(|c| c.id == clip)
+            .ok_or(EditError::ClipNotFound(clip))
+    }
+
+    /// Inserts in start order, refusing any overlap.
+    fn place(&mut self, clip: Clip) -> Result<(), EditError> {
+        clip.validate()?;
+        if self.clips.len() >= MAX_CLIPS_PER_TRACK {
+            return invalid("A track holds up to 2,000 clips.");
+        }
+        let index = self.clips.partition_point(|c| c.start_us < clip.start_us);
+        let hits_previous = index > 0 && self.clips[index - 1].end_us() > clip.start_us;
+        let hits_next = self.clips.get(index).is_some_and(|next| clip.end_us() > next.start_us);
+        if hits_previous || hits_next {
+            return Err(EditError::Overlap { track: self.id });
+        }
+        self.clips.insert(index, clip);
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<(), EditError> {
+        if self.name.trim().is_empty() || self.name.chars().count() > 100 {
+            return invalid("A track needs a name of up to 100 characters.");
+        }
+        if !GAIN_DB_RANGE.contains(&self.gain_db) {
+            return invalid("Track gain must be between −60 and +24 dB.");
+        }
+        if self.clips.len() > MAX_CLIPS_PER_TRACK {
+            return invalid("A track holds up to 2,000 clips.");
+        }
+        for clip in &self.clips {
+            clip.validate()?;
+        }
+        if self.clips.windows(2).any(|pair| pair[0].end_us() > pair[1].start_us) {
+            return Err(EditError::Overlap { track: self.id });
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Project {
+    pub schema_version: u32,
+    pub id: Uuid,
+    pub title: String,
+    pub tracks: Vec<Track>,
+}
+
+impl Project {
+    /// A new project with one video, one narration and one music track.
+    pub fn new(title: &str) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            id: Uuid::new_v4(),
+            title: title.to_owned(),
+            tracks: vec![
+                Track::new(TrackKind::Video, "Video"),
+                Track::new(TrackKind::Narration, "Narration"),
+                Track::new(TrackKind::Music, "Music"),
+            ],
+        }
+    }
+
+    pub fn duration_us(&self) -> Micros {
+        self.tracks.iter().map(Track::end_us).max().unwrap_or(0)
+    }
+
+    pub fn track(&self, id: Uuid) -> Result<&Track, EditError> {
+        self.tracks.iter().find(|t| t.id == id).ok_or(EditError::TrackNotFound(id))
+    }
+
+    fn track_mut(&mut self, id: Uuid) -> Result<&mut Track, EditError> {
+        self.tracks.iter_mut().find(|t| t.id == id).ok_or(EditError::TrackNotFound(id))
+    }
+
+    pub fn add_track(&mut self, kind: TrackKind, name: &str) -> Result<Uuid, EditError> {
+        if self.tracks.len() >= MAX_TRACKS {
+            return invalid("A project holds up to 64 tracks.");
+        }
+        let track = Track::new(kind, name);
+        track.validate()?;
+        let id = track.id;
+        self.tracks.push(track);
+        Ok(id)
+    }
+
+    pub fn insert_clip(&mut self, track: Uuid, media: Media, clip: Clip) -> Result<Uuid, EditError> {
+        let track = self.track_mut(track)?;
+        if track.kind.media() != media {
+            return Err(EditError::WrongTrackKind { expected: media, found: track.kind });
+        }
+        let id = clip.id;
+        track.place(clip)?;
+        Ok(id)
+    }
+
+    pub fn remove_clip(&mut self, track: Uuid, clip: Uuid) -> Result<Clip, EditError> {
+        let track = self.track_mut(track)?;
+        let index = track.clip_index(clip)?;
+        Ok(track.clips.remove(index))
+    }
+
+    /// Cuts a clip in two at a timeline position strictly inside it. Returns the new right half's id.
+    pub fn split_clip(&mut self, track: Uuid, clip: Uuid, at_us: Micros) -> Result<Uuid, EditError> {
+        let track = self.track_mut(track)?;
+        let index = track.clip_index(clip)?;
+        let left = &track.clips[index];
+        if at_us < left.start_us + MIN_CLIP_US || at_us + MIN_CLIP_US > left.end_us() {
+            return invalid("Split at least 10 ms inside the clip.");
+        }
+        let left_duration = at_us - left.start_us;
+        let mut right = left.clone();
+        right.id = Uuid::new_v4();
+        right.start_us = at_us;
+        right.source_in_us = left.source_in_us + left_duration;
+        right.duration_us = left.duration_us - left_duration;
+        right.fade_in_us = 0;
+        right.fade_out_us = left.fade_out_us.min(right.duration_us);
+
+        let left = &mut track.clips[index];
+        left.duration_us = left_duration;
+        left.fade_in_us = left.fade_in_us.min(left_duration);
+        left.fade_out_us = 0;
+        let id = right.id;
+        track.clips.insert(index + 1, right);
+        Ok(id)
+    }
+
+    /// Moves a clip's edges on the timeline, keeping its content anchored to the timeline:
+    /// moving the start later skips into the source.
+    pub fn trim_clip(&mut self, track: Uuid, clip: Uuid, start_us: Micros, end_us: Micros) -> Result<(), EditError> {
+        let track = self.track_mut(track)?;
+        let index = track.clip_index(clip)?;
+        let mut trimmed = track.clips[index].clone();
+        let Some(source_in) = (trimmed.source_in_us + start_us).checked_sub(trimmed.start_us) else {
+            return invalid("A clip cannot start before its source does.");
+        };
+        if end_us <= start_us {
+            return invalid("A clip must end after it starts.");
+        }
+        trimmed.source_in_us = source_in;
+        trimmed.start_us = start_us;
+        trimmed.duration_us = end_us - start_us;
+        trimmed.fade_in_us = trimmed.fade_in_us.min(trimmed.duration_us);
+        trimmed.fade_out_us = trimmed.fade_out_us.min(trimmed.duration_us - trimmed.fade_in_us);
+        let original = track.clips.remove(index);
+        track.place(trimmed).inspect_err(|_| track.clips.insert(index, original))
+    }
+
+    /// Moves a clip to a new start, on the same track or another track of the same media.
+    pub fn move_clip(&mut self, from: Uuid, clip: Uuid, to: Uuid, start_us: Micros) -> Result<(), EditError> {
+        let media = self.track(from)?.kind.media();
+        let to_kind = self.track(to)?.kind;
+        if to_kind.media() != media {
+            return Err(EditError::WrongTrackKind { expected: media, found: to_kind });
+        }
+        let source = self.track_mut(from)?;
+        let index = source.clip_index(clip)?;
+        let original = source.clips.remove(index);
+        let mut moved = original.clone();
+        moved.start_us = start_us;
+        let placed = self.track_mut(to)?.place(moved);
+        if placed.is_err() {
+            self.track_mut(from)?.clips.insert(index, original);
+        }
+        placed
+    }
+
+    pub fn validate(&self) -> Result<(), EditError> {
+        if self.schema_version != SCHEMA_VERSION {
+            return Err(EditError::UnsupportedSchema(self.schema_version));
+        }
+        if self.title.trim().is_empty() || self.title.chars().count() > 200 {
+            return invalid("A project needs a title of up to 200 characters.");
+        }
+        if self.tracks.len() > MAX_TRACKS {
+            return invalid("A project holds up to 64 tracks.");
+        }
+        let mut ids = std::collections::HashSet::new();
+        for track in &self.tracks {
+            track.validate()?;
+            let unique = ids.insert(track.id) && track.clips.iter().all(|c| ids.insert(c.id));
+            if !unique {
+                return invalid("Track and clip ids must be unique.");
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads a project file. Newer formats are refused before decoding so they are never rewritten.
+    pub fn from_json(bytes: &[u8]) -> Result<Self, EditError> {
+        #[derive(Deserialize)]
+        struct Header {
+            schema_version: u32,
+        }
+        let header: Header = serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
+        if header.schema_version != SCHEMA_VERSION {
+            return Err(EditError::UnsupportedSchema(header.schema_version));
+        }
+        let project: Self = serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
+        project.validate()?;
+        Ok(project)
+    }
+
+    pub fn to_json(&self) -> Result<Vec<u8>, EditError> {
+        self.validate()?;
+        serde_json::to_vec_pretty(self).map_err(|e| EditError::Json(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

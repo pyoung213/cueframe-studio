@@ -1,0 +1,23 @@
+{
+  "block": "smoothing",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "steps": 0,
+      "target": -0.75
+    },
+    {
+      "steps": 1,
+      "target": -0.75
+    },
+    {
+      "steps": 73,
+      "target": -0.75
+    },
+    {
+      "steps": 200,
+      "target": -0.75
+    }
+  ]
+}

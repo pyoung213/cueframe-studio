@@ -1,0 +1,106 @@
+use super::*;
+
+const RATE: f32 = 48_000.0;
+
+fn noise(frames: usize, amplitude: f32) -> Vec<Frame> {
+    let mut state = 0x1234_5678_u32;
+    (0..frames)
+        .map(|_| {
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state as f32 / u32::MAX as f32 * 2.0 - 1.0) * amplitude
+            };
+            [next(), next()]
+        })
+        .collect()
+}
+
+fn sine(hz: f32, frames: usize, amplitude: f32) -> Vec<Frame> {
+    (0..frames)
+        .map(|i| {
+            let s = (std::f32::consts::TAU * hz * i as f32 / RATE).sin() * amplitude;
+            [s, s]
+        })
+        .collect()
+}
+
+fn rms(frames: &[Frame]) -> f32 {
+    (frames.iter().map(|[l, r]| l * l + r * r).sum::<f32>() / (2 * frames.len()) as f32).sqrt()
+}
+
+#[test]
+fn clean_voice_keeps_hot_input_under_its_ceiling() {
+    let mut chain = Chain::new(&ChainSpec::voice_clean(), RATE).unwrap();
+    assert!(chain.latency_samples() > 0);
+    let input = noise(RATE as usize * 2, 0.99);
+    let output = chain.render(&input);
+    assert_eq!(output.len(), input.len());
+    let ceiling = 10f32.powf(-1.0 / 20.0);
+    let peak = output.iter().flatten().fold(0f32, |peak, s| peak.max(s.abs()));
+    assert!(peak <= ceiling + 1e-3, "peak {peak} above ceiling {ceiling}");
+    assert!(output.iter().flatten().all(|s| s.is_finite()));
+}
+
+#[test]
+fn silence_stays_silent() {
+    let mut chain = Chain::new(&ChainSpec::voice_clean(), RATE).unwrap();
+    let output = chain.render(&vec![[0.0; 2]; 4_800]);
+    assert!(output.iter().flatten().all(|s| s.abs() < 1e-9));
+}
+
+#[test]
+fn rumble_is_cut_while_speech_band_passes() {
+    let spec = ChainSpec {
+        slots: ChainSpec::voice_clean().slots.into_iter().take(2).collect(),
+        ..ChainSpec::voice_clean()
+    };
+    let settle = RATE as usize / 2;
+    let level = |hz| {
+        let mut chain = Chain::new(&spec, RATE).unwrap();
+        rms(&chain.render(&sine(hz, RATE as usize, 0.25))[settle..]) / rms(&sine(hz, RATE as usize, 0.25))
+    };
+    assert!(level(30.0) < 0.2, "30 Hz rumble kept at {}", level(30.0));
+    assert!(level(1_000.0) > 0.8, "1 kHz speech reduced to {}", level(1_000.0));
+}
+
+#[test]
+fn render_removes_the_chain_latency() {
+    let spec = ChainSpec {
+        schema_version: CHAIN_SCHEMA_VERSION,
+        id: "limit".into(),
+        name: "Limit".into(),
+        slots: vec![Effect::Limiter { ceiling_db: -1.0, input_db: 0.0, release_ms: 50.0 }],
+    };
+    let mut chain = Chain::new(&spec, RATE).unwrap();
+    let mut input = vec![[0.0; 2]; 2_000];
+    input[500] = [0.1, 0.1];
+    let output = chain.render(&input);
+    let loudest = output
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1[0].abs().total_cmp(&b.1[0].abs()))
+        .unwrap()
+        .0;
+    assert_eq!(loudest, 500);
+}
+
+#[test]
+fn bad_chain_files_name_the_problem() {
+    let mut spec: serde_json::Value = serde_json::to_value(ChainSpec::voice_clean()).unwrap();
+    spec["slots"][2]["ratio"] = 0.5.into();
+    let err = ChainSpec::from_json(&serde_json::to_vec(&spec).unwrap()).unwrap_err();
+    assert!(matches!(err, ChainError::Invalid { slot: Some(2), .. }), "{err}");
+
+    spec["schema_version"] = 2.into();
+    assert_eq!(
+        ChainSpec::from_json(&serde_json::to_vec(&spec).unwrap()),
+        Err(ChainError::UnsupportedSchema(2))
+    );
+    assert!(matches!(
+        ChainSpec::from_json(br#"{"schema_version":1,"id":"x","name":"X","slots":[{"effect":"flanger"}]}"#),
+        Err(ChainError::Json(_))
+    ));
+    assert!(Chain::new(&ChainSpec::voice_clean(), 0.0).is_err());
+}

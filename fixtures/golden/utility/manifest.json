@@ -1,0 +1,57 @@
+{
+  "block": "utility",
+  "frames": 256,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "gain_linear": 1.0,
+      "balance": 0.0,
+      "width": 1.0,
+      "flip_left": false,
+      "flip_right": false,
+      "dc_block": false,
+      "mono_bass": false,
+      "mono_below_hz": 120.0
+    },
+    {
+      "gain_linear": 0.8,
+      "balance": -0.3,
+      "width": 1.4,
+      "flip_left": true,
+      "flip_right": false,
+      "dc_block": false,
+      "mono_bass": false,
+      "mono_below_hz": 120.0
+    },
+    {
+      "gain_linear": 1.2,
+      "balance": 0.0,
+      "width": 1.0,
+      "flip_left": false,
+      "flip_right": true,
+      "dc_block": true,
+      "mono_bass": false,
+      "mono_below_hz": 120.0
+    },
+    {
+      "gain_linear": 1.0,
+      "balance": 0.25,
+      "width": 0.6,
+      "flip_left": false,
+      "flip_right": false,
+      "dc_block": false,
+      "mono_bass": true,
+      "mono_below_hz": 120.0
+    },
+    {
+      "gain_linear": 0.5,
+      "balance": 0.0,
+      "width": 2.0,
+      "flip_left": true,
+      "flip_right": true,
+      "dc_block": true,
+      "mono_bass": true,
+      "mono_below_hz": 300.0
+    }
+  ]
+}

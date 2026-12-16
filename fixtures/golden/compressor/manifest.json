@@ -1,0 +1,67 @@
+{
+  "block": "compressor",
+  "frames": 1024,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "threshold_db": -18.0,
+      "ratio": 4.0,
+      "knee_db": 6.0,
+      "attack_ms": 5.0,
+      "release_ms": 50.0,
+      "detection": "peak",
+      "sidechain_hpf_hz": null,
+      "auto_makeup": true,
+      "makeup_db": 0.0,
+      "mix": 1.0
+    },
+    {
+      "threshold_db": -24.0,
+      "ratio": 2.0,
+      "knee_db": 0.0,
+      "attack_ms": 1.0,
+      "release_ms": 20.0,
+      "detection": "rms",
+      "sidechain_hpf_hz": 150.0,
+      "auto_makeup": false,
+      "makeup_db": 3.0,
+      "mix": 0.5
+    },
+    {
+      "threshold_db": -6.0,
+      "ratio": 20.0,
+      "knee_db": 12.0,
+      "attack_ms": 0.0,
+      "release_ms": 5.0,
+      "detection": "peak",
+      "sidechain_hpf_hz": 80.0,
+      "auto_makeup": true,
+      "makeup_db": 0.0,
+      "mix": 1.0
+    },
+    {
+      "threshold_db": 0.0,
+      "ratio": 1.0,
+      "knee_db": 0.0,
+      "attack_ms": 5.0,
+      "release_ms": 50.0,
+      "detection": "peak",
+      "sidechain_hpf_hz": null,
+      "auto_makeup": false,
+      "makeup_db": 0.0,
+      "mix": 1.0
+    },
+    {
+      "threshold_db": -60.0,
+      "ratio": 20.0,
+      "knee_db": 0.0,
+      "attack_ms": 5.0,
+      "release_ms": 50.0,
+      "detection": "peak",
+      "sidechain_hpf_hz": null,
+      "auto_makeup": true,
+      "makeup_db": 6.0,
+      "mix": 0.75
+    }
+  ]
+}

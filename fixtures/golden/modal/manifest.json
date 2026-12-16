@@ -1,0 +1,532 @@
+{
+  "block": "modal",
+  "frames": 9600,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "settings": {
+        "model": 1,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 0,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 1,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 2,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 3,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 4,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 5,
+        "hardness": 0.8,
+        "position": 0.15,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          64,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 0,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 1.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          48,
+          1.0
+        ],
+        [
+          10,
+          55,
+          0.7
+        ],
+        [
+          20,
+          64,
+          0.5
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 2,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.05,
+        "tube": 0.6,
+        "tremolo_rate_hz": 6.0,
+        "tremolo_depth": 0.5
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ],
+        [
+          2000,
+          60,
+          0.0
+        ],
+        [
+          2000,
+          67,
+          0.8
+        ],
+        [
+          5000,
+          67,
+          0.0
+        ]
+      ],
+      "sustain": [
+        [
+          1000,
+          true
+        ],
+        [
+          4000,
+          false
+        ]
+      ],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 4,
+        "hardness": 0.2,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          57,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": [
+        [
+          3000,
+          {
+            "model": 4,
+            "hardness": 1.0,
+            "position": 0.4,
+            "decay_s": 0.3,
+            "damping": 1.0,
+            "release_s": 0.3,
+            "tube": 0.0,
+            "tremolo_rate_hz": 5.0,
+            "tremolo_depth": 0.0
+          }
+        ]
+      ]
+    },
+    {
+      "settings": {
+        "model": 1,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ],
+        [
+          800,
+          62,
+          0.9
+        ],
+        [
+          1600,
+          64,
+          0.8
+        ],
+        [
+          2400,
+          65,
+          0.7
+        ],
+        [
+          3200,
+          67,
+          0.6
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 3,
+        "hardness": 0.0,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          72,
+          1.0
+        ],
+        [
+          600,
+          72,
+          0.4
+        ],
+        [
+          1200,
+          72,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 3,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          0,
+          1.0
+        ],
+        [
+          10,
+          127,
+          1.0
+        ],
+        [
+          20,
+          21,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 5,
+        "hardness": 1000000000.0,
+        "position": -3.0,
+        "decay_s": 1000000000.0,
+        "damping": 7.0,
+        "release_s": 0.0,
+        "tube": 2.0,
+        "tremolo_rate_hz": 1000000.0,
+        "tremolo_depth": -1.0
+      },
+      "notes": [
+        [
+          0,
+          60,
+          2.0
+        ],
+        [
+          100,
+          61,
+          -1.0
+        ],
+        [
+          200,
+          62,
+          0.5
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 5,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.02,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          45,
+          1.0
+        ],
+        [
+          0,
+          45,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 0,
+        "hardness": 0.5,
+        "position": 0.5,
+        "decay_s": 2.0,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 0.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          76,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": [
+        [
+          1500,
+          {
+            "model": 1,
+            "hardness": 0.5,
+            "position": 0.224,
+            "decay_s": 2.0,
+            "damping": 0.3,
+            "release_s": 0.3,
+            "tube": 1.0,
+            "tremolo_rate_hz": 5.0,
+            "tremolo_depth": 0.0
+          }
+        ]
+      ]
+    },
+    {
+      "settings": {
+        "model": 1,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 30.0,
+        "damping": 0.3,
+        "release_s": 0.01,
+        "tube": 1.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          36,
+          1.0
+        ],
+        [
+          2000,
+          36,
+          0.0
+        ],
+        [
+          2020,
+          36,
+          0.3
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    },
+    {
+      "settings": {
+        "model": 2,
+        "hardness": 0.5,
+        "position": 0.4,
+        "decay_s": 0.05,
+        "damping": 0.3,
+        "release_s": 0.3,
+        "tube": 1.0,
+        "tremolo_rate_hz": 5.0,
+        "tremolo_depth": 0.0
+      },
+      "notes": [
+        [
+          0,
+          48,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "changes": []
+    }
+  ]
+}

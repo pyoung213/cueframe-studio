@@ -1,0 +1,47 @@
+{
+  "block": "saturator",
+  "frames": 256,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "curve_name": "tanh",
+      "factor": 2,
+      "drive_db": 12.0,
+      "tilt_db": 0.0,
+      "mix": 1.0,
+      "output_db": 0.0
+    },
+    {
+      "curve_name": "soft_clip",
+      "factor": 4,
+      "drive_db": 6.0,
+      "tilt_db": 4.5,
+      "mix": 0.5,
+      "output_db": -3.0
+    },
+    {
+      "curve_name": "hard_clip",
+      "factor": 8,
+      "drive_db": 18.0,
+      "tilt_db": -6.0,
+      "mix": 1.0,
+      "output_db": -6.0
+    },
+    {
+      "curve_name": "biased_tanh",
+      "factor": 2,
+      "drive_db": 9.0,
+      "tilt_db": 12.0,
+      "mix": 0.75,
+      "output_db": 0.0
+    },
+    {
+      "curve_name": "tanh",
+      "factor": 1,
+      "drive_db": 24.0,
+      "tilt_db": 3.0,
+      "mix": 1.0,
+      "output_db": -12.0
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "block": "gain",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "gain_linear": 0.0
+    },
+    {
+      "gain_linear": 0.37
+    },
+    {
+      "gain_linear": 1.0
+    },
+    {
+      "gain_linear": 1.6
+    }
+  ]
+}

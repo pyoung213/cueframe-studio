@@ -1,0 +1,1345 @@
+{
+  "block": "fm",
+  "frames": 9600,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "patch": {
+        "algorithm": 0,
+        "feedback": 0.0,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 1.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.2,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          69,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 0,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 1,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 2,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 3,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 4,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 5,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 6,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 7,
+        "feedback": 0.3,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          57,
+          0.9
+        ],
+        [
+          4000,
+          57,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 7,
+        "feedback": 1.0,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 1.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          45,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 0,
+        "feedback": 0.0,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.9,
+            "velocity_sensitivity": 0.6,
+            "attack_ms": 1.0,
+            "decay_ms": 900.0,
+            "sustain": 0.0,
+            "release_ms": 80.0
+          },
+          {
+            "fixed": false,
+            "ratio": 14.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.12,
+            "velocity_sensitivity": 1.0,
+            "attack_ms": 0.0,
+            "decay_ms": 60.0,
+            "sustain": 0.0,
+            "release_ms": 40.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 3.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 1.0,
+            "decay_ms": 1200.0,
+            "sustain": 0.0,
+            "release_ms": 80.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.18,
+            "velocity_sensitivity": 0.8,
+            "attack_ms": 0.0,
+            "decay_ms": 400.0,
+            "sustain": 0.1,
+            "release_ms": 80.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ],
+        [
+          0,
+          64,
+          0.8
+        ],
+        [
+          0,
+          67,
+          0.6
+        ],
+        [
+          3000,
+          60,
+          0.0
+        ],
+        [
+          3000,
+          64,
+          0.0
+        ],
+        [
+          5000,
+          67,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 4,
+        "feedback": 0.2,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 3000.0,
+            "sustain": 0.0,
+            "release_ms": 400.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.3,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 1500.0,
+            "sustain": 0.0,
+            "release_ms": 300.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": -7.0,
+            "level": 0.6,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 2500.0,
+            "sustain": 0.0,
+            "release_ms": 400.0
+          },
+          {
+            "fixed": false,
+            "ratio": 3.5,
+            "fixed_hz": 440.0,
+            "detune_cents": 7.0,
+            "level": 0.25,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 1800.0,
+            "sustain": 0.0,
+            "release_ms": 300.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          72,
+          0.7
+        ],
+        [
+          1500,
+          79,
+          1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [
+        [
+          2500,
+          2.0
+        ],
+        [
+          6000,
+          -12.0
+        ]
+      ],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 2,
+        "feedback": 0.5,
+        "operators": [
+          {
+            "fixed": true,
+            "ratio": 1.0,
+            "fixed_hz": 110.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": true,
+            "ratio": 1.0,
+            "fixed_hz": 1234.5,
+            "detune_cents": 0.0,
+            "level": 0.4,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 2.0,
+            "fixed_hz": 440.0,
+            "detune_cents": -33.0,
+            "level": 0.3,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 7.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 21.0,
+            "level": 0.2,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          40,
+          1.0
+        ],
+        [
+          2000,
+          90,
+          0.4
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 5,
+        "feedback": 0.0,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.6,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.6,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.6,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.6,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          60,
+          1.0
+        ],
+        [
+          600,
+          62,
+          1.0
+        ],
+        [
+          1200,
+          64,
+          1.0
+        ],
+        [
+          1800,
+          65,
+          1.0
+        ],
+        [
+          2400,
+          67,
+          1.0
+        ],
+        [
+          2400,
+          62,
+          0.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 6,
+        "feedback": 0.4,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.7,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 2.0,
+            "decay_ms": 120.0,
+            "sustain": 0.2,
+            "release_ms": 30.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          48,
+          0.8
+        ],
+        [
+          100,
+          48,
+          0.0
+        ],
+        [
+          200,
+          55,
+          0.6
+        ],
+        [
+          300,
+          55,
+          0.0
+        ],
+        [
+          5000,
+          48,
+          0.5
+        ]
+      ],
+      "sustain": [
+        [
+          50,
+          true
+        ],
+        [
+          4000,
+          false
+        ]
+      ],
+      "bends": [],
+      "patches": []
+    },
+    {
+      "patch": {
+        "algorithm": 1,
+        "feedback": 0.6,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 5.0,
+            "decay_ms": 50.0,
+            "sustain": 0.5,
+            "release_ms": 20.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 5.0,
+            "decay_ms": 50.0,
+            "sustain": 0.5,
+            "release_ms": 20.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 5.0,
+            "decay_ms": 50.0,
+            "sustain": 0.5,
+            "release_ms": 20.0
+          },
+          {
+            "fixed": false,
+            "ratio": 1.0,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 0.8,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 5.0,
+            "decay_ms": 50.0,
+            "sustain": 0.5,
+            "release_ms": 20.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          62,
+          1.0
+        ],
+        [
+          2000,
+          62,
+          0.9
+        ]
+      ],
+      "sustain": [],
+      "bends": [],
+      "patches": [
+        [
+          1000,
+          {
+            "algorithm": 3,
+            "feedback": 0.9,
+            "operators": [
+              {
+                "fixed": false,
+                "ratio": 2.0,
+                "fixed_hz": 440.0,
+                "detune_cents": 0.0,
+                "level": 0.5,
+                "velocity_sensitivity": 0.0,
+                "attack_ms": 5.0,
+                "decay_ms": 20.0,
+                "sustain": 0.7,
+                "release_ms": 10.0
+              },
+              {
+                "fixed": false,
+                "ratio": 2.0,
+                "fixed_hz": 440.0,
+                "detune_cents": 0.0,
+                "level": 0.5,
+                "velocity_sensitivity": 0.0,
+                "attack_ms": 5.0,
+                "decay_ms": 20.0,
+                "sustain": 0.7,
+                "release_ms": 10.0
+              },
+              {
+                "fixed": false,
+                "ratio": 2.0,
+                "fixed_hz": 440.0,
+                "detune_cents": 0.0,
+                "level": 0.5,
+                "velocity_sensitivity": 0.0,
+                "attack_ms": 5.0,
+                "decay_ms": 20.0,
+                "sustain": 0.7,
+                "release_ms": 10.0
+              },
+              {
+                "fixed": false,
+                "ratio": 2.0,
+                "fixed_hz": 440.0,
+                "detune_cents": 0.0,
+                "level": 0.5,
+                "velocity_sensitivity": 0.0,
+                "attack_ms": 5.0,
+                "decay_ms": 20.0,
+                "sustain": 0.7,
+                "release_ms": 10.0
+              }
+            ]
+          }
+        ]
+      ]
+    },
+    {
+      "patch": {
+        "algorithm": 7,
+        "feedback": 3.0,
+        "operators": [
+          {
+            "fixed": false,
+            "ratio": 0.1,
+            "fixed_hz": 440.0,
+            "detune_cents": 500.0,
+            "level": 7.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": -1.0,
+            "decay_ms": 1000000000.0,
+            "sustain": 2.0,
+            "release_ms": -5.0
+          },
+          {
+            "fixed": true,
+            "ratio": 100.0,
+            "fixed_hz": 1000000000.0,
+            "detune_cents": 0.0,
+            "level": -1.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 0.01,
+            "fixed_hz": 440.0,
+            "detune_cents": 0.0,
+            "level": 1.0,
+            "velocity_sensitivity": -2.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          },
+          {
+            "fixed": false,
+            "ratio": 32.0,
+            "fixed_hz": 440.0,
+            "detune_cents": -500.0,
+            "level": 1.0,
+            "velocity_sensitivity": 0.0,
+            "attack_ms": 0.0,
+            "decay_ms": 0.0,
+            "sustain": 1.0,
+            "release_ms": 0.0
+          }
+        ]
+      },
+      "notes": [
+        [
+          0,
+          127,
+          0.5
+        ],
+        [
+          0,
+          0,
+          3.0
+        ],
+        [
+          300,
+          0,
+          -1.0
+        ]
+      ],
+      "sustain": [],
+      "bends": [
+        [
+          100,
+          1000.0
+        ]
+      ],
+      "patches": []
+    }
+  ]
+}

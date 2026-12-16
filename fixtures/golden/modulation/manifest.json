@@ -1,0 +1,111 @@
+{
+  "block": "modulation",
+  "frames": 4096,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "source": "envelope",
+      "attack_ms": 10.0,
+      "decay_ms": 15.0,
+      "sustain": 0.5,
+      "release_ms": 20.0,
+      "curve_constant": 2.0,
+      "squared": false,
+      "retrigger": "from_current",
+      "note_off": 2400,
+      "note_on_again": 3500
+    },
+    {
+      "source": "envelope",
+      "attack_ms": 10.0,
+      "decay_ms": 15.0,
+      "sustain": 0.3,
+      "release_ms": 20.0,
+      "curve_constant": 5.0,
+      "squared": true,
+      "retrigger": "from_current",
+      "note_off": 2400,
+      "note_on_again": 3500
+    },
+    {
+      "source": "envelope",
+      "attack_ms": 10.0,
+      "decay_ms": 15.0,
+      "sustain": 0.0,
+      "release_ms": 20.0,
+      "curve_constant": 0.5,
+      "squared": false,
+      "retrigger": "from_zero",
+      "note_off": 3000,
+      "note_on_again": 3500
+    },
+    {
+      "source": "envelope",
+      "attack_ms": 0.0,
+      "decay_ms": 7.3,
+      "sustain": 0.5,
+      "release_ms": 33.3,
+      "curve_constant": 2.0,
+      "squared": false,
+      "retrigger": "from_current",
+      "note_off": 2400,
+      "note_on_again": 2600
+    },
+    {
+      "source": "lfo",
+      "shape": "sine",
+      "rate_hz": 37.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "ramp",
+      "rate_hz": 37.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "quarter_pulse",
+      "rate_hz": 37.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "eighth_pulse",
+      "rate_hz": 53.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "tri_saw",
+      "rate_hz": 37.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "random",
+      "rate_hz": 29.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    },
+    {
+      "source": "lfo",
+      "shape": "chaos",
+      "rate_hz": 100.0,
+      "seed": 11,
+      "phase_offset": 0.3,
+      "retrigger_frame": 2000
+    }
+  ]
+}

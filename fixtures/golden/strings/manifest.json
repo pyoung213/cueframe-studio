@@ -1,0 +1,526 @@
+{
+  "block": "strings",
+  "frames": 9600,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          220.0,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 3,
+      "settings": {
+        "decay_s": 8.0,
+        "release_s": 0.2,
+        "damping": 0.0,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          41.2,
+          0.9
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.8,
+        "dispersion": 0.6,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          2637.0205078125,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 1.0,
+        "pick_position": 0.5,
+        "pick_direction": 1.0,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          110.0,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.02,
+        "pick_direction": 0.3,
+        "noise": 0.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          329.6275634765625,
+          0.8
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.03,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          195.99771118164062,
+          1.0
+        ]
+      ],
+      "releases": [
+        3000
+      ],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 0,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          196.0,
+          1.0
+        ],
+        [
+          2400,
+          294.0,
+          0.7
+        ],
+        [
+          4800,
+          392.0,
+          0.5
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          147.0,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [
+        [
+          3000,
+          {
+            "decay_s": 0.5,
+            "release_s": 0.2,
+            "damping": 0.9,
+            "dispersion": 0.4,
+            "pick_position": 0.1,
+            "pick_direction": 0.3,
+            "noise": 1.0
+          }
+        ]
+      ],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 1.0,
+        "size": 0.5
+      },
+      "plucks": [
+        [
+          0,
+          82.4,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": [
+        [
+          4000,
+          {
+            "mix": 0.8,
+            "size": 2.0
+          }
+        ]
+      ]
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 1000000000.0,
+        "release_s": 0.0,
+        "damping": -3.0,
+        "dispersion": 7.0,
+        "pick_position": 0.0,
+        "pick_direction": 2.0,
+        "noise": -1.0
+      },
+      "body": {
+        "mix": 3.0,
+        "size": 100.0
+      },
+      "plucks": [
+        [
+          0,
+          1000000.0,
+          2.0
+        ],
+        [
+          4000,
+          5.0,
+          -1.0
+        ],
+        [
+          5000,
+          60.0,
+          0.5
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          440.0,
+          0.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 9,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.02,
+        "damping": 0.3,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          523.25,
+          1.0
+        ],
+        [
+          7000,
+          523.25,
+          1.0
+        ]
+      ],
+      "releases": [
+        100
+      ],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.2,
+        "damping": 0.5,
+        "dispersion": 0.2,
+        "pick_position": 0.2,
+        "pick_direction": 0.6,
+        "noise": 0.5
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          65.4063949584961,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 1.5,
+        "release_s": 0.2,
+        "damping": 0.6,
+        "dispersion": 0.3,
+        "pick_position": 0.12,
+        "pick_direction": 0.5,
+        "noise": 0.7
+      },
+      "body": {
+        "mix": 0.8,
+        "size": 1.3
+      },
+      "plucks": [
+        [
+          0,
+          82.40689086914062,
+          0.9
+        ],
+        [
+          6000,
+          82.40689086914062,
+          0.6
+        ]
+      ],
+      "releases": [
+        8000
+      ],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 3.0,
+        "release_s": 0.05,
+        "damping": 0.3,
+        "dispersion": 0.1,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          659.255126953125,
+          1.0
+        ]
+      ],
+      "releases": [
+        2000
+      ],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 12.0,
+        "release_s": 0.2,
+        "damping": 0.1,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 0.2
+      },
+      "body": {
+        "mix": 0.0,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          55.0,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [],
+      "body_changes": []
+    },
+    {
+      "seed": 1,
+      "settings": {
+        "decay_s": 0.5,
+        "release_s": 0.2,
+        "damping": 1.0,
+        "dispersion": 0.0,
+        "pick_position": 0.2,
+        "pick_direction": 0.3,
+        "noise": 1.0
+      },
+      "body": {
+        "mix": 0.5,
+        "size": 1.0
+      },
+      "plucks": [
+        [
+          0,
+          2000.0,
+          1.0
+        ],
+        [
+          10,
+          1800.0,
+          1.0
+        ]
+      ],
+      "releases": [],
+      "changes": [
+        [
+          8,
+          {
+            "decay_s": 0.5,
+            "release_s": 0.2,
+            "damping": 1.0,
+            "dispersion": 0.0,
+            "pick_position": 0.4,
+            "pick_direction": 0.3,
+            "noise": 1.0
+          }
+        ]
+      ],
+      "body_changes": []
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "dc-half",
+  "description": "Constant 0.5.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "dc",
+      "amplitude": 0.5
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": -6.0206,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -6.0206,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 0
+  }
+}

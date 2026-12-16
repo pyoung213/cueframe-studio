@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "impulse",
+  "description": "One full-scale sample at frame 100.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "impulse",
+      "frame": 100,
+      "amplitude": 1.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": 0.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -46.8124,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 1
+  }
+}

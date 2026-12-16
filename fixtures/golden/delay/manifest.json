@@ -1,0 +1,55 @@
+{
+  "block": "delay",
+  "frames": 128,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "method": "lagrange",
+      "delay_samples": 0.0
+    },
+    {
+      "method": "lagrange",
+      "delay_samples": 0.25
+    },
+    {
+      "method": "lagrange",
+      "delay_samples": 2.75
+    },
+    {
+      "method": "lagrange",
+      "delay_samples": 3.05
+    },
+    {
+      "method": "lagrange",
+      "delay_samples": 5.75
+    },
+    {
+      "method": "lagrange",
+      "delay_samples": 6.0
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 0.0
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 0.25
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 2.75
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 3.05
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 5.75
+    },
+    {
+      "method": "allpass",
+      "delay_samples": 6.0
+    }
+  ]
+}

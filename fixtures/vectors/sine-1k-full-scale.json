@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "sine-1k-full-scale",
+  "description": "Full-scale 1 kHz sine.",
+  "sample_rate_hz": 48000,
+  "frames": 48000,
+  "components": [
+    {
+      "kind": "sine",
+      "frequency_hz": 1000,
+      "amplitude": 1.0,
+      "phase_radians": 0.0
+    }
+  ],
+  "expected": {
+    "peak_dbfs": {
+      "value": 0.0,
+      "tolerance_db": 0.01
+    },
+    "rms_dbfs": {
+      "value": -3.0103,
+      "tolerance_db": 0.01
+    },
+    "clipped_samples": 2000,
+    "band_energy": {
+      "fft_size": 4096,
+      "bands_dbfs": {
+        "mid": {
+          "value": 0.0,
+          "tolerance_db": 0.05
+        }
+      },
+      "others_below_dbfs": -50.0
+    },
+    "true_peak_dbtp": {
+      "value": 0.0067,
+      "tolerance_db": 0.01
+    }
+  }
+}

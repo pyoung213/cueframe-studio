@@ -1,0 +1,31 @@
+{
+  "block": "transient",
+  "frames": 9600,
+  "sample_rate_hz": 48000,
+  "cases": [
+    {
+      "attack": 1.0,
+      "sustain": 0.0,
+      "output_db": 0.0,
+      "mix": 1.0
+    },
+    {
+      "attack": -0.7,
+      "sustain": 0.4,
+      "output_db": -3.0,
+      "mix": 1.0
+    },
+    {
+      "attack": 0.0,
+      "sustain": 1.0,
+      "output_db": 0.0,
+      "mix": 0.6
+    },
+    {
+      "attack": 0.5,
+      "sustain": -1.0,
+      "output_db": 6.0,
+      "mix": 1.0
+    }
+  ]
+}
