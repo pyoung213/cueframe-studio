@@ -1,7 +1,7 @@
 # Engine packages installed with `pip install --no-deps -r requirements-nodeps.txt`
 # after requirements.txt. Each one pins something our stack cannot satisfy, so
 # its real runtime dependencies are listed by hand in requirements.txt instead.
-# The justfile, the Dockerfile and every release.yml build job read this file,
+# xtask/src/setup.rs, the Dockerfile and every release.yml build job read this file,
 # so an engine added here reaches every build. build_binary.py copies package
 # metadata for some of these, which fails the PyInstaller build if one is
 # missing.

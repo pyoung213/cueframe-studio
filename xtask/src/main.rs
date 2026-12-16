@@ -1,0 +1,119 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Instant;
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+
+mod check;
+mod setup;
+
+#[derive(Parser)]
+#[command(name = "cargo x", about = "Everything you run day to day")]
+struct Cli {
+    #[command(subcommand)]
+    task: Task,
+}
+
+#[derive(Subcommand)]
+enum Task {
+    #[command(about = "Create the voice engine's Python environment and build the cueframe tool")]
+    Setup,
+    #[command(
+        about = "Run the headless voice engine on http://localhost:17493, reloading on changes"
+    )]
+    Voice,
+    #[command(
+        about = "Rust format check, clippy, and the Cueframe crates' tests; --all adds the dsp parity suite"
+    )]
+    Check(check::CheckArgs),
+    #[command(about = "Every Rust test and the voice engine's Cueframe tests")]
+    Test,
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().task {
+        Task::Setup => setup::all(),
+        Task::Voice => {
+            setup::require_venv()?;
+            build_cli()?;
+            let mut uvicorn = Command::new(setup::venv_python());
+            uvicorn
+                .args([
+                    "-m",
+                    "uvicorn",
+                    "backend.main:app",
+                    "--reload",
+                    "--port",
+                    "17493",
+                ])
+                .current_dir(voicebox());
+            run(uvicorn)
+        }
+        Task::Check(args) => check::check(&args),
+        Task::Test => test(),
+    }
+}
+
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives in the workspace")
+        .to_path_buf()
+}
+
+pub fn voicebox() -> PathBuf {
+    root().join("voicebox")
+}
+
+pub fn command(program: &str, args: &[&str]) -> Command {
+    let mut command = Command::new(program);
+    command.args(args).current_dir(root());
+    command
+}
+
+pub fn run(mut command: Command) -> Result<()> {
+    let status = command
+        .status()
+        .with_context(|| format!("starting {command:?}"))?;
+    if !status.success() {
+        bail!("{command:?} failed with {status}");
+    }
+    Ok(())
+}
+
+pub fn phase(label: &str, step: impl FnOnce() -> Result<()>) -> Result<()> {
+    println!("==> {label}");
+    let started = Instant::now();
+    let result = step();
+    let verdict = if result.is_ok() { "done" } else { "failed" };
+    println!(
+        "    {label} {verdict} in {:.1}s",
+        started.elapsed().as_secs_f64()
+    );
+    result
+}
+
+/// The `cueframe` tool the voice engine calls for performance rules and rendering.
+pub fn build_cli() -> Result<()> {
+    run(command(
+        "cargo",
+        &["build", "--quiet", "--package", "cueframe-cli"],
+    ))
+}
+
+fn test() -> Result<()> {
+    phase("rust tests", || {
+        run(command("cargo", &["test", "--workspace", "--quiet"]))
+    })?;
+    setup::require_venv()?;
+    build_cli()?;
+    phase("voice engine tests", || {
+        let mut pytest = Command::new(setup::venv_python());
+        pytest
+            .args(["-m", "pytest", "-q", "--disable-warnings"])
+            .args(check::cueframe_python_tests()?)
+            .current_dir(voicebox());
+        run(pytest)
+    })
+}

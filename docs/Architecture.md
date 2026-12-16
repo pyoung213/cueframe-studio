@@ -1,13 +1,14 @@
 # Architecture
 
-One app on every platform: a Tauri 2 shell (from Voicebox) with a React interface, a Rust core
-for all project rules and audio, and, for now, Voicebox's Python model server as a hidden sidecar.
+One app on every platform: our own Rust UI (to build) over a Rust core for all project rules and
+audio, with Voicebox's Python server running headless as the voice engine.
 
 ```text
-React UI ──Tauri commands──▶ app shell (Rust) ──▶ cueframe-core   (projects, tracks, clips)
-MCP client ──stdio──────────▶      │          ──▶ cueframe-audio  (effect chains) ─▶ dsp
-                                   │          ──▶ storage / capture / export   (to build)
-                                   └──HTTP, localhost──▶ voice sidecar (Voicebox backend, Python)
+Rust UI (to build) ──▶ cueframe-core   (projects, tracks, clips)
+MCP client ─────────▶ cueframe-audio  (effect chains) ─▶ dsp
+        │           ──▶ storage / capture / export   (to build)
+        └──HTTP, localhost──▶ voice engine (Voicebox backend, Python, headless)
+                                   └──subprocess──▶ cueframe (performance rules, rendering)
 ```
 
 ## Crates
@@ -67,7 +68,8 @@ follows a prose instruction, from Voicebox's `GET /engines`) and returns the tak
 ### Narration in the voice server
 
 Until the shell calls the crates directly, the voice server runs `cueframe` as a subprocess
-(`backend/services/cueframe_cli.py`; `CUEFRAME_CLI` or the workspace's `target/` build):
+(`backend/services/cueframe_cli.py`; `CUEFRAME_CLI`, else the `cueframe` sidecar beside the frozen
+engine in the installed app, else the workspace's `target/` build):
 
 - `POST /narration/edit` → `performance-edit` (from text, style a range, insert or remove a cue).
 - `POST /narration/compile` → `performance-compile` with the engine's abilities; returns the
@@ -82,7 +84,8 @@ Until the shell calls the crates directly, the voice server runs `cueframe` as a
   replaces its previous tone version, so turning a knob never re-synthesizes or piles up files.
   Tone versions are marked with the effect type `cueframe_tone`.
 
-The Narration page (`app/src/components/NarrationTab`) keeps its draft in local storage. Selections
+The prototype Narration page in Voicebox's React app (`app/src/components/NarrationTab`), not used
+by the studio but kept as the reference for the Rust UI, keeps its draft in local storage. Selections
 snap to whole words; a caret after a word places a cue after its punctuation. The **Sound** knobs
 (drag up or down, arrow keys, double-click to reset) re-tone the page's last take 400 ms after the
 last move and play it; a move while that take is still generating applies once it finishes.

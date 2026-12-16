@@ -1,0 +1,16 @@
+# Commands
+
+Everything runs through `cargo x <task>` (the `xtask` crate; `.cargo/config.toml` defines the alias).
+Tools come from `.mise.toml`, installed by `scripts/bootstrap.sh`.
+
+| Command | What it does |
+|---|---|
+| `scripts/bootstrap.sh` | Installs mise (Homebrew, else mise.run), then Rust from `rust-toolchain.toml` and Python 3.12 and uv from `.mise.toml`, then runs `mise run install`, which is `cargo x setup`. Run it again after pulling a tool bump |
+| `cargo x setup` | Creates `voicebox/backend/venv` with uv on Python 3.12 (recreating it on the wrong version) and installs the voice engine's requirements: CUDA or ROCm PyTorch on Linux machines with those GPUs, MLX on Apple Silicon, Qwen3-TTS, and pytest. Then builds the `cueframe` tool the engine calls |
+| `cargo x voice` | Builds the `cueframe` tool and runs the voice engine headless on http://localhost:17493 with reload; API docs at http://localhost:17493/docs |
+| `cargo x check` | `cargo fmt --check`, clippy with warnings as errors, and the tests of `cueframe-core`, `cueframe-audio`, `cueframe-cli` and `xtask`. `--all` also runs the vendored `dsp` crate's parity suite, which is slow |
+| `cargo x test` | Every Rust test and the voice engine's Cueframe tests (`voicebox/backend/tests/test_cueframe_*`) |
+
+The project is a proof of concept: tests cover what must not break and the math (DSP, timing,
+performance edits), not every path. Voicebox runs headless; its React and Tauri UI are not built,
+run or checked.

@@ -106,7 +106,12 @@ pub struct Clip {
 }
 
 impl Clip {
-    pub fn new(asset_id: Uuid, start_us: Micros, source_in_us: Micros, duration_us: Micros) -> Self {
+    pub fn new(
+        asset_id: Uuid,
+        start_us: Micros,
+        source_in_us: Micros,
+        duration_us: Micros,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             asset_id,
@@ -135,7 +140,9 @@ impl Clip {
         if self.fade_in_us.saturating_add(self.fade_out_us) > self.duration_us {
             return invalid("Fades cannot be longer than the clip.");
         }
-        self.performance.as_ref().map_or(Ok(()), Performance::validate)
+        self.performance
+            .as_ref()
+            .map_or(Ok(()), Performance::validate)
     }
 }
 
@@ -194,7 +201,10 @@ impl Track {
         }
         let index = self.clips.partition_point(|c| c.start_us < clip.start_us);
         let hits_previous = index > 0 && self.clips[index - 1].end_us() > clip.start_us;
-        let hits_next = self.clips.get(index).is_some_and(|next| clip.end_us() > next.start_us);
+        let hits_next = self
+            .clips
+            .get(index)
+            .is_some_and(|next| clip.end_us() > next.start_us);
         if hits_previous || hits_next {
             return Err(EditError::Overlap { track: self.id });
         }
@@ -219,7 +229,11 @@ impl Track {
         for clip in &self.clips {
             clip.validate()?;
         }
-        if self.clips.windows(2).any(|pair| pair[0].end_us() > pair[1].start_us) {
+        if self
+            .clips
+            .windows(2)
+            .any(|pair| pair[0].end_us() > pair[1].start_us)
+        {
             return Err(EditError::Overlap { track: self.id });
         }
         Ok(())
@@ -254,11 +268,17 @@ impl Project {
     }
 
     pub fn track(&self, id: Uuid) -> Result<&Track, EditError> {
-        self.tracks.iter().find(|t| t.id == id).ok_or(EditError::TrackNotFound(id))
+        self.tracks
+            .iter()
+            .find(|t| t.id == id)
+            .ok_or(EditError::TrackNotFound(id))
     }
 
     fn track_mut(&mut self, id: Uuid) -> Result<&mut Track, EditError> {
-        self.tracks.iter_mut().find(|t| t.id == id).ok_or(EditError::TrackNotFound(id))
+        self.tracks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or(EditError::TrackNotFound(id))
     }
 
     pub fn add_track(&mut self, kind: TrackKind, name: &str) -> Result<Uuid, EditError> {
@@ -272,10 +292,18 @@ impl Project {
         Ok(id)
     }
 
-    pub fn insert_clip(&mut self, track: Uuid, media: Media, clip: Clip) -> Result<Uuid, EditError> {
+    pub fn insert_clip(
+        &mut self,
+        track: Uuid,
+        media: Media,
+        clip: Clip,
+    ) -> Result<Uuid, EditError> {
         let track = self.track_mut(track)?;
         if track.kind.media() != media {
-            return Err(EditError::WrongTrackKind { expected: media, found: track.kind });
+            return Err(EditError::WrongTrackKind {
+                expected: media,
+                found: track.kind,
+            });
         }
         let id = clip.id;
         track.place(clip)?;
@@ -289,7 +317,12 @@ impl Project {
     }
 
     /// Cuts a clip in two at a timeline position strictly inside it. Returns the new right half's id.
-    pub fn split_clip(&mut self, track: Uuid, clip: Uuid, at_us: Micros) -> Result<Uuid, EditError> {
+    pub fn split_clip(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        at_us: Micros,
+    ) -> Result<Uuid, EditError> {
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let left = &track.clips[index];
@@ -316,11 +349,18 @@ impl Project {
 
     /// Moves a clip's edges on the timeline, keeping its content anchored to the timeline:
     /// moving the start later skips into the source.
-    pub fn trim_clip(&mut self, track: Uuid, clip: Uuid, start_us: Micros, end_us: Micros) -> Result<(), EditError> {
+    pub fn trim_clip(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        start_us: Micros,
+        end_us: Micros,
+    ) -> Result<(), EditError> {
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let mut trimmed = track.clips[index].clone();
-        let Some(source_in) = (trimmed.source_in_us + start_us).checked_sub(trimmed.start_us) else {
+        let Some(source_in) = (trimmed.source_in_us + start_us).checked_sub(trimmed.start_us)
+        else {
             return invalid("A clip cannot start before its source does.");
         };
         if end_us <= start_us {
@@ -330,17 +370,30 @@ impl Project {
         trimmed.start_us = start_us;
         trimmed.duration_us = end_us - start_us;
         trimmed.fade_in_us = trimmed.fade_in_us.min(trimmed.duration_us);
-        trimmed.fade_out_us = trimmed.fade_out_us.min(trimmed.duration_us - trimmed.fade_in_us);
+        trimmed.fade_out_us = trimmed
+            .fade_out_us
+            .min(trimmed.duration_us - trimmed.fade_in_us);
         let original = track.clips.remove(index);
-        track.place(trimmed).inspect_err(|_| track.clips.insert(index, original))
+        track
+            .place(trimmed)
+            .inspect_err(|_| track.clips.insert(index, original))
     }
 
     /// Moves a clip to a new start, on the same track or another track of the same media.
-    pub fn move_clip(&mut self, from: Uuid, clip: Uuid, to: Uuid, start_us: Micros) -> Result<(), EditError> {
+    pub fn move_clip(
+        &mut self,
+        from: Uuid,
+        clip: Uuid,
+        to: Uuid,
+        start_us: Micros,
+    ) -> Result<(), EditError> {
         let media = self.track(from)?.kind.media();
         let to_kind = self.track(to)?.kind;
         if to_kind.media() != media {
-            return Err(EditError::WrongTrackKind { expected: media, found: to_kind });
+            return Err(EditError::WrongTrackKind {
+                expected: media,
+                found: to_kind,
+            });
         }
         let source = self.track_mut(from)?;
         let index = source.clip_index(clip)?;
@@ -381,11 +434,13 @@ impl Project {
         struct Header {
             schema_version: u32,
         }
-        let header: Header = serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
+        let header: Header =
+            serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
         if header.schema_version != SCHEMA_VERSION {
             return Err(EditError::UnsupportedSchema(header.schema_version));
         }
-        let project: Self = serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
+        let project: Self =
+            serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
         project.validate()?;
         Ok(project)
     }

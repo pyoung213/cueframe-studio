@@ -1,7 +1,8 @@
 """Calls the studio's Rust `cueframe` tool, which owns performance rules and narration rendering.
 
 The tool reads one JSON request on stdin and answers with one JSON object. Its location is
-``CUEFRAME_CLI``; in development it is the workspace build next to this repository.
+``CUEFRAME_CLI``; in the installed app it is the sidecar beside the frozen voice engine; in
+development it is the workspace build next to this repository.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -22,16 +24,18 @@ class CueframeError(Exception):
 
 def cli_path() -> Path:
     configured = os.environ.get("CUEFRAME_CLI", "").strip()
-    candidates = [Path(configured)] if configured else [
-        _REPO_ROOT / "target" / "release" / "cueframe",
-        _REPO_ROOT / "target" / "debug" / "cueframe",
-    ]
+    name = "cueframe.exe" if sys.platform == "win32" else "cueframe"
+    if configured:
+        candidates = [Path(configured)]
+    elif getattr(sys, "frozen", False):
+        candidates = [Path(sys.executable).parent / name]
+    else:
+        candidates = [_REPO_ROOT / "target" / "release" / name, _REPO_ROOT / "target" / "debug" / name]
     for candidate in candidates:
         if candidate.is_file() and os.access(candidate, os.X_OK):
             return candidate
     raise RuntimeError(
-        "The cueframe tool is missing. Build it with `cargo build -p cueframe-cli` "
-        "or set CUEFRAME_CLI to its path."
+        "The cueframe tool is missing. Build it with `cargo build -p cueframe-cli` or set CUEFRAME_CLI to its path."
     )
 
 

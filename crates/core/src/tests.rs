@@ -6,7 +6,11 @@ fn project_with_narration_clip() -> (Project, Uuid, Uuid) {
     let mut project = Project::new("Launch walkthrough");
     let narration = project.tracks[1].id;
     let clip = project
-        .insert_clip(narration, Media::Audio, Clip::new(Uuid::new_v4(), 2 * S, 0, 10 * S))
+        .insert_clip(
+            narration,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 2 * S, 0, 10 * S),
+        )
         .unwrap();
     (project, narration, clip)
 }
@@ -15,12 +19,20 @@ fn project_with_narration_clip() -> (Project, Uuid, Uuid) {
 fn overlapping_clips_are_refused_and_the_track_is_unchanged() {
     let (mut project, narration, _) = project_with_narration_clip();
     let before = project.clone();
-    let err = project.insert_clip(narration, Media::Audio, Clip::new(Uuid::new_v4(), 11 * S, 0, 2 * S));
+    let err = project.insert_clip(
+        narration,
+        Media::Audio,
+        Clip::new(Uuid::new_v4(), 11 * S, 0, 2 * S),
+    );
     assert_eq!(err, Err(EditError::Overlap { track: narration }));
     assert_eq!(project, before);
     // Touching edges are fine.
     project
-        .insert_clip(narration, Media::Audio, Clip::new(Uuid::new_v4(), 12 * S, 0, S))
+        .insert_clip(
+            narration,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 12 * S, 0, S),
+        )
         .unwrap();
 }
 
@@ -32,7 +44,10 @@ fn video_cannot_land_on_an_audio_track() {
         project.insert_clip(narration, Media::Video, Clip::new(Uuid::new_v4(), 0, 0, S)),
         Err(EditError::WrongTrackKind { .. })
     ));
-    assert!(matches!(project.move_clip(narration, clip, video, 0), Err(EditError::WrongTrackKind { .. })));
+    assert!(matches!(
+        project.move_clip(narration, clip, video, 0),
+        Err(EditError::WrongTrackKind { .. })
+    ));
 }
 
 #[test]
@@ -42,11 +57,29 @@ fn split_keeps_audio_continuous() {
     project.tracks[1].clips[0].fade_out_us = 2 * S;
     let right = project.split_clip(narration, clip, 5 * S).unwrap();
     let clips = &project.track(narration).unwrap().clips;
-    assert_eq!((clips[0].start_us, clips[0].duration_us, clips[0].fade_in_us, clips[0].fade_out_us), (2 * S, 3 * S, S, 0));
+    assert_eq!(
+        (
+            clips[0].start_us,
+            clips[0].duration_us,
+            clips[0].fade_in_us,
+            clips[0].fade_out_us
+        ),
+        (2 * S, 3 * S, S, 0)
+    );
     assert_eq!(clips[1].id, right);
-    assert_eq!((clips[1].start_us, clips[1].source_in_us, clips[1].duration_us), (5 * S, 3 * S, 7 * S));
+    assert_eq!(
+        (
+            clips[1].start_us,
+            clips[1].source_in_us,
+            clips[1].duration_us
+        ),
+        (5 * S, 3 * S, 7 * S)
+    );
     assert_eq!((clips[1].fade_in_us, clips[1].fade_out_us), (0, 2 * S));
-    assert!(project.split_clip(narration, clip, 2 * S).is_err(), "split at the edge");
+    assert!(
+        project.split_clip(narration, clip, 2 * S).is_err(),
+        "split at the edge"
+    );
 }
 
 #[test]
@@ -54,9 +87,15 @@ fn trimming_the_start_skips_into_the_source_but_not_before_it() {
     let (mut project, narration, clip) = project_with_narration_clip();
     project.trim_clip(narration, clip, 4 * S, 9 * S).unwrap();
     let trimmed = &project.track(narration).unwrap().clips[0];
-    assert_eq!((trimmed.start_us, trimmed.source_in_us, trimmed.duration_us), (4 * S, 2 * S, 5 * S));
+    assert_eq!(
+        (trimmed.start_us, trimmed.source_in_us, trimmed.duration_us),
+        (4 * S, 2 * S, 5 * S)
+    );
     let before = project.clone();
-    assert!(project.trim_clip(narration, clip, S, 9 * S).is_err(), "source starts at 2 s");
+    assert!(
+        project.trim_clip(narration, clip, S, 9 * S).is_err(),
+        "source starts at 2 s"
+    );
     assert_eq!(project, before);
 }
 
@@ -65,13 +104,21 @@ fn a_failed_move_leaves_the_clip_where_it_was() {
     let mut project = Project::new("Mix");
     let music = project.tracks[2].id;
     let recording = project.add_track(TrackKind::Recording, "My voice").unwrap();
-    let a = project.insert_clip(music, Media::Audio, Clip::new(Uuid::new_v4(), 0, 0, 5 * S)).unwrap();
-    project.insert_clip(recording, Media::Audio, Clip::new(Uuid::new_v4(), 0, 0, 5 * S)).unwrap();
+    let a = project
+        .insert_clip(music, Media::Audio, Clip::new(Uuid::new_v4(), 0, 0, 5 * S))
+        .unwrap();
+    project
+        .insert_clip(
+            recording,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 0, 0, 5 * S),
+        )
+        .unwrap();
     let before = project.clone();
     assert!(project.move_clip(music, a, recording, 2 * S).is_err());
     assert_eq!(project, before);
     project.move_clip(music, a, recording, 5 * S).unwrap();
-    assert!(project.track(music).unwrap().clips.is_empty());
+    assert_eq!(project.track(music).unwrap().clips, vec![]);
     assert_eq!(project.duration_us(), 10 * S);
 }
 
@@ -85,7 +132,10 @@ fn project_files_round_trip_and_newer_formats_are_refused() {
     newer["schema_version"] = (SCHEMA_VERSION + 1).into();
     newer["tracks"] = "a shape this build does not know".into();
     let newer = serde_json::to_vec(&newer).unwrap();
-    assert_eq!(Project::from_json(&newer), Err(EditError::UnsupportedSchema(SCHEMA_VERSION + 1)));
+    assert_eq!(
+        Project::from_json(&newer),
+        Err(EditError::UnsupportedSchema(SCHEMA_VERSION + 1))
+    );
 }
 
 #[test]

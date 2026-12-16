@@ -13,7 +13,7 @@ miniaudio>=1.59
 # which is installed --no-deps for the same kind of reason as mlx-audio below:
 # it declares numpy>=2.2.5 while requirements.txt caps numpy<2. The code only
 # uses numpy APIs that 1.26 has. Install it via
-# `pip install --no-deps parakeet-mlx==0.8.1` after this file (justfile and
+# `pip install --no-deps parakeet-mlx==0.8.1` after this file (xtask/src/setup.rs and
 # .github/workflows/release.yml).
 dacite>=1.9.2
 
@@ -25,7 +25,7 @@ dacite>=1.9.2
 #
 # Install it via `pip install --no-deps mlx-audio==0.4.1` after this file
 # (see .github/workflows/release.yml and the setup-python recipe in the
-# justfile). Most other mlx-audio runtime deps
+# xtask/src/setup.rs). Most other mlx-audio runtime deps
 # (huggingface_hub, librosa, mlx-lm, numba, numpy, protobuf, pyloudnorm,
 # sounddevice, tqdm) are already in requirements.txt or pulled in by
 # other engines.

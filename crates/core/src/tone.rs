@@ -18,14 +18,26 @@ pub struct Tone {
 
 impl Tone {
     /// What a new narration or recording track starts with.
-    pub const VOICE: Self = Self { warmth: 0.0, clarity: 0.3, air: 0.2, evenness: 0.5 };
+    pub const VOICE: Self = Self {
+        warmth: 0.0,
+        clarity: 0.3,
+        air: 0.2,
+        evenness: 0.5,
+    };
 
     pub fn validate(&self) -> Result<(), EditError> {
         let bipolar = |v: f32| v.is_finite() && (-1.0..=1.0).contains(&v);
-        if bipolar(self.warmth) && bipolar(self.clarity) && bipolar(self.air) && self.evenness.is_finite() && (0.0..=1.0).contains(&self.evenness) {
+        if bipolar(self.warmth)
+            && bipolar(self.clarity)
+            && bipolar(self.air)
+            && self.evenness.is_finite()
+            && (0.0..=1.0).contains(&self.evenness)
+        {
             Ok(())
         } else {
-            Err(EditError::Invalid("Warmth, clarity and air go from −1 to 1; evenness from 0 to 1.".into()))
+            Err(EditError::Invalid(
+                "Warmth, clarity and air go from −1 to 1; evenness from 0 to 1.".into(),
+            ))
         }
     }
 }

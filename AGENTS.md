@@ -19,7 +19,17 @@
 - This is a commercial product. Before adding a dependency, model or model weight, check its licence
   against docs/Licensing.md. No GPL/AGPL code linked into the shipped app, no non-commercial weights.
 
+## Workflow
+- New machine or missing tools? `scripts/bootstrap.sh`. Tool versions live in `.mise.toml`.
+- Run things through `cargo x` (see docs/commands.md); a new everyday command goes in
+  `xtask/src/main.rs` and docs/commands.md.
+- Work lands on `main` by direct push, one commit per piece of work. No pull requests unless asked.
+- Voicebox runs headless: use its Python backend (models, TTS, transcription) and port its good
+  patterns, but never build on its React/Tauri UI. The studio's UI is our own Rust UI.
+
 ## Verification
-- Run `cargo test --workspace` and `cargo clippy --workspace --all-targets` for Rust changes.
+- This is a proof of concept. `cargo x check` (format, clippy, our crates' tests) must pass before
+  you say a change is done; keep it fast.
+- Add a few tests for what must not break and for math (DSP, timing, edits); not one per path.
 - Test behavior and failure boundaries, not implementation details. Keep Cargo.lock committed.
 - When changing a stored format, bump its schema version, add migration tests, and never rewrite newer files.

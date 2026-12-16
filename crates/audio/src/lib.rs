@@ -17,16 +17,27 @@ pub type Frame = [f32; 2];
 #[derive(Clone, Debug, PartialEq)]
 pub enum ChainError {
     UnsupportedSchema(u32),
-    Invalid { slot: Option<usize>, message: String },
+    Invalid {
+        slot: Option<usize>,
+        message: String,
+    },
     Json(String),
 }
 
 impl fmt::Display for ChainError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnsupportedSchema(v) => write!(f, "Chain format {v} is newer than this build reads."),
-            Self::Invalid { slot: Some(slot), message } => write!(f, "Effect {}: {message}", slot + 1),
-            Self::Invalid { slot: None, message } => f.write_str(message),
+            Self::UnsupportedSchema(v) => {
+                write!(f, "Chain format {v} is newer than this build reads.")
+            }
+            Self::Invalid {
+                slot: Some(slot),
+                message,
+            } => write!(f, "Effect {}: {message}", slot + 1),
+            Self::Invalid {
+                slot: None,
+                message,
+            } => f.write_str(message),
             Self::Json(message) => write!(f, "The chain file is not valid: {message}"),
         }
     }
@@ -117,7 +128,8 @@ impl ChainSpec {
     /// The built-in cleanup for spoken narration: rumble cut, de-mud, presence, gentle
     /// compression and a −1 dBFS ceiling.
     pub fn voice_clean() -> Self {
-        Self::from_json(include_bytes!("../chains/voice-clean.json")).expect("built-in chain is valid")
+        Self::from_json(include_bytes!("../chains/voice-clean.json"))
+            .expect("built-in chain is valid")
     }
 
     pub fn from_json(bytes: &[u8]) -> Result<Self, ChainError> {
@@ -125,17 +137,24 @@ impl ChainSpec {
         struct Header {
             schema_version: u32,
         }
-        let header: Header = serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
+        let header: Header =
+            serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
         if header.schema_version != CHAIN_SCHEMA_VERSION {
             return Err(ChainError::UnsupportedSchema(header.schema_version));
         }
-        let spec: Self = serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
+        let spec: Self =
+            serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
         spec.validate()?;
         Ok(spec)
     }
 
     pub fn validate(&self) -> Result<(), ChainError> {
-        let fail = |slot, message: &str| Err(ChainError::Invalid { slot, message: message.to_owned() });
+        let fail = |slot, message: &str| {
+            Err(ChainError::Invalid {
+                slot,
+                message: message.to_owned(),
+            })
+        };
         if self.id.trim().is_empty() || self.name.trim().is_empty() {
             return fail(None, "A chain needs an id and a name.");
         }
@@ -159,7 +178,10 @@ impl Effect {
     fn validate(&self) -> Result<(), &'static str> {
         match *self {
             Self::Cleanup { .. } => Ok(()),
-            Self::Equalizer { ref bands, output_db } => {
+            Self::Equalizer {
+                ref bands,
+                output_db,
+            } => {
                 if bands.len() > equalizer::BANDS {
                     return Err("An equalizer holds up to 8 bands.");
                 }
@@ -174,18 +196,40 @@ impl Effect {
                 }
                 Ok(())
             }
-            Self::Compressor { threshold_db, ratio, knee_db, attack_ms, release_ms, makeup_db, .. } => {
+            Self::Compressor {
+                threshold_db,
+                ratio,
+                knee_db,
+                attack_ms,
+                release_ms,
+                makeup_db,
+                ..
+            } => {
                 let ok = within(threshold_db, -60.0, 0.0)
                     && within(ratio, 1.0, 20.0)
                     && within(knee_db, 0.0, 24.0)
                     && within(attack_ms, 0.1, 200.0)
                     && within(release_ms, 5.0, 2_000.0)
                     && within(makeup_db, 0.0, compressor::MAX_MAKEUP_DB);
-                if ok { Ok(()) } else { Err("Compressor settings are out of range.") }
+                if ok {
+                    Ok(())
+                } else {
+                    Err("Compressor settings are out of range.")
+                }
             }
-            Self::Limiter { ceiling_db, input_db, release_ms } => {
-                let ok = within(ceiling_db, -24.0, 0.0) && within(input_db, -24.0, 24.0) && within(release_ms, 1.0, 2_000.0);
-                if ok { Ok(()) } else { Err("Limiter settings are out of range.") }
+            Self::Limiter {
+                ceiling_db,
+                input_db,
+                release_ms,
+            } => {
+                let ok = within(ceiling_db, -24.0, 0.0)
+                    && within(input_db, -24.0, 24.0)
+                    && within(release_ms, 1.0, 2_000.0);
+                if ok {
+                    Ok(())
+                } else {
+                    Err("Limiter settings are out of range.")
+                }
             }
         }
     }
@@ -193,7 +237,11 @@ impl Effect {
 
 enum Stage {
     Cleanup(Box<utility::StereoCleanup>, utility::Cleanup),
-    Equalizer(Box<equalizer::Equalizer>, [equalizer::Band; equalizer::BANDS], f32),
+    Equalizer(
+        Box<equalizer::Equalizer>,
+        [equalizer::Band; equalizer::BANDS],
+        f32,
+    ),
     Compressor(Box<compressor::Compressor>, compressor::Controls),
     Limiter(Box<limiter::Limiter>, limiter::Controls),
 }
@@ -202,10 +250,19 @@ impl Stage {
     fn build(effect: &Effect, sample_rate_hz: f32) -> Option<Self> {
         Some(match *effect {
             Effect::Cleanup { dc_block } => {
-                let cleanup = utility::Cleanup { dc_block, ..utility::Cleanup::NEUTRAL };
-                Self::Cleanup(Box::new(utility::StereoCleanup::new(sample_rate_hz)?), cleanup)
+                let cleanup = utility::Cleanup {
+                    dc_block,
+                    ..utility::Cleanup::NEUTRAL
+                };
+                Self::Cleanup(
+                    Box::new(utility::StereoCleanup::new(sample_rate_hz)?),
+                    cleanup,
+                )
             }
-            Effect::Equalizer { ref bands, output_db } => {
+            Effect::Equalizer {
+                ref bands,
+                output_db,
+            } => {
                 let mut table = [equalizer::Band::OFF; equalizer::BANDS];
                 for (slot, band) in table.iter_mut().zip(bands) {
                     *slot = equalizer::Band {
@@ -225,9 +282,21 @@ impl Stage {
                     };
                 }
                 let gain = 10f32.powf(output_db / 20.0);
-                Self::Equalizer(Box::new(equalizer::Equalizer::new(&table, sample_rate_hz)?), table, gain)
+                Self::Equalizer(
+                    Box::new(equalizer::Equalizer::new(&table, sample_rate_hz)?),
+                    table,
+                    gain,
+                )
             }
-            Effect::Compressor { threshold_db, ratio, knee_db, attack_ms, release_ms, detection, makeup_db } => {
+            Effect::Compressor {
+                threshold_db,
+                ratio,
+                knee_db,
+                attack_ms,
+                release_ms,
+                detection,
+                makeup_db,
+            } => {
                 let controls = compressor::Controls {
                     threshold_db,
                     ratio,
@@ -241,11 +310,25 @@ impl Stage {
                     makeup_db,
                     ..compressor::Controls::NEUTRAL
                 };
-                Self::Compressor(Box::new(compressor::Compressor::new(controls, sample_rate_hz)?), controls)
+                Self::Compressor(
+                    Box::new(compressor::Compressor::new(controls, sample_rate_hz)?),
+                    controls,
+                )
             }
-            Effect::Limiter { ceiling_db, input_db, release_ms } => {
-                let controls = limiter::Controls { input_db, ceiling_db, release_ms };
-                Self::Limiter(Box::new(limiter::Limiter::new(controls, sample_rate_hz)?), controls)
+            Effect::Limiter {
+                ceiling_db,
+                input_db,
+                release_ms,
+            } => {
+                let controls = limiter::Controls {
+                    input_db,
+                    ceiling_db,
+                    release_ms,
+                };
+                Self::Limiter(
+                    Box::new(limiter::Limiter::new(controls, sample_rate_hz)?),
+                    controls,
+                )
             }
         })
     }
@@ -276,7 +359,10 @@ impl Chain {
     pub fn new(spec: &ChainSpec, sample_rate_hz: f32) -> Result<Self, ChainError> {
         spec.validate()?;
         if !within(sample_rate_hz, 8_000.0, 384_000.0) {
-            return Err(ChainError::Invalid { slot: None, message: "Sample rate must be 8–384 kHz.".into() });
+            return Err(ChainError::Invalid {
+                slot: None,
+                message: "Sample rate must be 8–384 kHz.".into(),
+            });
         }
         let stages = spec
             .slots
@@ -300,7 +386,10 @@ impl Chain {
     /// Processes frames in place, keeping state between calls. Safe on the audio thread.
     pub fn process(&mut self, frames: &mut [Frame]) {
         for frame in frames {
-            *frame = self.stages.iter_mut().fold(*frame, |signal, stage| stage.process(signal));
+            *frame = self
+                .stages
+                .iter_mut()
+                .fold(*frame, |signal, stage| stage.process(signal));
         }
     }
 

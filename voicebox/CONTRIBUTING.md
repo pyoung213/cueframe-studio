@@ -35,41 +35,9 @@ Thank you for your interest in contributing to Voicebox! This document provides 
 
 ### Development Setup
 
-Install [just](https://github.com/casey/just) (`brew install just`, `cargo install just`, or `winget install Casey.Just`), then:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/voicebox.git
-cd voicebox
-
-just setup   # creates venv, installs Python + JS deps
-just dev     # starts backend + desktop app
-```
-
-`just setup` handles everything automatically, including:
-- Creating a Python virtual environment pinned to 3.12 (recreating it if an existing venv is on the wrong version)
-- Installing Python dependencies (with CUDA PyTorch on Windows if an NVIDIA GPU is detected)
-- Installing MLX dependencies on Apple Silicon
-- Installing JavaScript dependencies
-
-`just dev` starts the backend and desktop app together. If a backend is already running (e.g. from `just dev-backend` in another terminal), it detects it and only starts the frontend.
-
-Other useful commands:
-
-```bash
-just dev-web       # backend + web app (no Tauri/Rust build)
-just dev-backend   # backend only
-just dev-frontend  # Tauri app only (backend must be running)
-just kill          # stop all dev processes
-just clean-all     # nuke everything and start fresh
-just --list        # see all available commands
-```
-
-> **Note:** In dev mode, the app connects to a manually-started Python server.
-> The bundled server binary is only used in production builds.
-
-#### Windows Notes
-
-The justfile works natively on Windows via PowerShell. No WSL or Git Bash required. On Windows with an NVIDIA GPU, `just setup` automatically installs CUDA-enabled PyTorch for GPU acceleration. Python 3.12 is located via the `py -3.12` launcher; install it with `winget install -e --id Python.Python.3.12` if it's missing.
+In Cueframe Studio only this folder's Python backend is used, headless. From the repository root,
+`scripts/bootstrap.sh` sets it up and `cargo x voice` runs it; see the repository's README and
+`docs/commands.md`. The React app, web app and Tauri shell here are not built or run.
 
 ### Model Downloads
 
@@ -81,38 +49,13 @@ First-time usage will be slower due to model downloads, but subsequent runs will
 
 ### Building
 
-**Build production app:**
-
-```bash
-just build        # Build CPU server binary + Tauri installer
-```
-
-On Windows, to build with CUDA support for local testing:
-
-```bash
-just build-local  # Build CPU + CUDA server binaries + Tauri installer
-```
-
-This builds the CPU sidecar (bundled with the app), the CUDA binary (placed in `%APPDATA%/sh.voicebox.app/backends/` for runtime GPU switching), and the installable Tauri app.
-
-Creates platform-specific installers (`.dmg`, `.msi`, `.AppImage`) in `tauri/src-tauri/target/release/bundle/`.
-
-**Individual build targets:**
-
-```bash
-just build-server       # CPU server binary only
-just build-server-cuda  # CUDA server binary only (Windows)
-just build-tauri        # Tauri desktop app only
-just build-web          # Web app only
-```
-
 **Building with local Qwen3-TTS development version:**
 
 If you're actively developing or modifying the Qwen3-TTS library, set the `QWEN_TTS_PATH` environment variable to point to your local clone:
 
 ```bash
 export QWEN_TTS_PATH=~/path/to/your/Qwen3-TTS
-just build-server
+backend/venv/bin/python backend/build_binary.py
 ```
 
 This makes PyInstaller use your local qwen-tts version instead of the pip-installed package.

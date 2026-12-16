@@ -9,5 +9,6 @@ nice-assert-no-alloc = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[lints]
-workspace = true
+# Vendored from audio-platform with its own style; only the default lints apply.
+[lints.clippy]
+all = "warn"

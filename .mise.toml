@@ -1,0 +1,14 @@
+min_version = "2026.7.4"
+
+[settings]
+lockfile = true
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+# The voice engine's dependencies set the ceiling; see requires-python in voicebox/backend/pyproject.toml.
+python = "3.12"
+uv = "latest"
+
+[tasks.install]
+description = "Create the voice engine's Python environment and build the cueframe tool"
+run = "cargo x setup"

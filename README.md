@@ -15,30 +15,31 @@ own repository and keeps working. Nothing here is released yet.
 | `crates/audio` | Effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated render; the hidden voice chain behind the tone knobs; length-preserving pitch shift |
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
 | `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, runs audio through the tone chain, so the voice server uses the Rust rules instead of copying them |
-| `voicebox/` | Voicebox 0.7.1, renamed Cueframe Studio (name, bundle id, visible text), inherited update checks off. Voice samples can be corrected by an LLM that keeps every spoken word; the LLM can come from the environment (Azure supported). A **Narration** page writes a script, then directs it: emotion and pitch on selected words, cues between them, a warning for anything the chosen engine can't perform, and one generated take. Four **Sound** knobs (warmth, clarity, air, evenness) re-tone the last take in place, without synthesizing again |
-| Not yet wired | The Rust crates reach the app only through the voice server calling `cueframe`; there are no Tauri commands yet. Narration is a page, not yet a timeline lane, and its tone is per page, not per track. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
+| `voicebox/` | Voicebox 0.7.1's Python backend, run headless as the voice engine (TTS, cloning, transcription). Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take with the four tone knobs. Voicebox's React and Tauri UI are not used; a Narration page and tone knobs prototyped there are a reference for the Rust UI |
+| Not yet wired | No studio UI yet: it will be our own Rust UI over the crates and the voice engine. Storage, capture, export and MCP are not started. See the [roadmap](docs/Roadmap.md) |
 
-## Develop
+## Run it
 
-Requires Rust 1.99 (pinned in `rust-toolchain.toml`).
-
-```sh
-cargo test --workspace
-cargo clippy --workspace --all-targets
+```bash
+scripts/bootstrap.sh
+cargo x voice
 ```
 
-### Voice engine
+`scripts/bootstrap.sh` installs mise, which installs Rust, Python 3.12 and uv from `.mise.toml`, then
+runs `cargo x setup`: the voice engine's Python environment and the `cueframe` tool. Run it again
+after pulling a tool bump. `cargo x voice` starts the voice engine headless on
+http://localhost:17493 (API docs at `/docs`). Voicebox's own React and Tauri UI is not used; the
+studio's UI will be our own Rust UI.
 
-The voice engine is Voicebox's Python server. One-time setup (Python 3.12, Bun):
+| Command | What it does |
+|---|---|
+| `cargo x voice` | The headless voice engine, reloading on changes |
+| `cargo x check` | Rust format check, clippy and the Cueframe crates' tests; run it before pushing |
+| `cargo x test` | Every Rust test plus the voice engine's Cueframe tests |
 
-```sh
-cd voicebox
-python3.12 -m venv backend/venv
-backend/venv/bin/python -m pip install -r backend/requirements.txt
-backend/venv/bin/python -m pip install --no-deps -r backend/requirements-nodeps.txt
-backend/venv/bin/python -m pip install -r backend/requirements-mlx.txt   # Apple Silicon
-bun install
-```
+Every command and flag is in [docs/commands.md](docs/commands.md).
+
+### Language model
 
 Transcript correction and other LLM steps use a local Qwen model unless an OpenAI-compatible
 endpoint is set in the environment, which wins over the app's saved settings. For an Azure
@@ -48,12 +49,10 @@ deployment:
 export AZURE_OPENAI_ENDPOINT=https://<resource>.services.ai.azure.com
 export AZURE_OPENAI_API_KEY=...            # never commit it
 export CUEFRAME_LLM_MODEL=gpt-5.4-mini     # the deployment name
-backend/venv/bin/python -m uvicorn backend.main:app --port 17493
+cargo x voice
 ```
 
 Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODEL` and
 `CUEFRAME_LLM_API_KEY`. Reasoning models are detected and sent `max_completion_tokens`.
-Run the backend tests with `backend/venv/bin/python -m pytest backend/tests` (install
-`pytest pytest-asyncio` first), and the app with `bun run dev` from `voicebox/`.
 
 See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md) and [roadmap](docs/Roadmap.md).

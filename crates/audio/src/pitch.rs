@@ -9,9 +9,14 @@ pub const MAX_SEMITONES: f32 = 12.0;
 
 /// Shifts mono audio by `semitones`, keeping its length.
 pub fn shift(samples: &[f32], sample_rate_hz: f32, semitones: f32) -> Result<Vec<f32>, ChainError> {
-    let ok = semitones.is_finite() && semitones.abs() <= MAX_SEMITONES && (8_000.0..=384_000.0).contains(&sample_rate_hz);
+    let ok = semitones.is_finite()
+        && semitones.abs() <= MAX_SEMITONES
+        && (8_000.0..=384_000.0).contains(&sample_rate_hz);
     if !ok {
-        return Err(ChainError::Invalid { slot: None, message: "Pitch shifts up to 12 semitones at 8–384 kHz.".into() });
+        return Err(ChainError::Invalid {
+            slot: None,
+            message: "Pitch shifts up to 12 semitones at 8–384 kHz.".into(),
+        });
     }
     if semitones == 0.0 || samples.is_empty() {
         return Ok(samples.to_vec());
@@ -60,9 +65,14 @@ fn wsola(input: &[f32], frame: usize, ratio: f64) -> Vec<f32> {
                 let high = (nominal + tolerance).min(last_start);
                 // Correlate every fourth sample: plenty to find the best alignment, four times faster.
                 let score = |candidate: usize| -> f32 {
-                    (0..frame).step_by(4).map(|n| input[natural + n] * input[candidate + n]).sum()
+                    (0..frame)
+                        .step_by(4)
+                        .map(|n| input[natural + n] * input[candidate + n])
+                        .sum()
                 };
-                (low..=high).max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap_or(nominal.min(last_start))
+                (low..=high)
+                    .max_by(|&a, &b| score(a).total_cmp(&score(b)))
+                    .unwrap_or(nominal.min(last_start))
             }
         };
         for n in 0..frame {

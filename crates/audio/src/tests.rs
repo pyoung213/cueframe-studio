@@ -38,8 +38,14 @@ fn clean_voice_keeps_hot_input_under_its_ceiling() {
     let output = chain.render(&input);
     assert_eq!(output.len(), input.len());
     let ceiling = 10f32.powf(-1.0 / 20.0);
-    let peak = output.iter().flatten().fold(0f32, |peak, s| peak.max(s.abs()));
-    assert!(peak <= ceiling + 1e-3, "peak {peak} above ceiling {ceiling}");
+    let peak = output
+        .iter()
+        .flatten()
+        .fold(0f32, |peak, s| peak.max(s.abs()));
+    assert!(
+        peak <= ceiling + 1e-3,
+        "peak {peak} above ceiling {ceiling}"
+    );
     assert!(output.iter().flatten().all(|s| s.is_finite()));
 }
 
@@ -59,10 +65,15 @@ fn rumble_is_cut_while_speech_band_passes() {
     let settle = RATE as usize / 2;
     let level = |hz| {
         let mut chain = Chain::new(&spec, RATE).unwrap();
-        rms(&chain.render(&sine(hz, RATE as usize, 0.25))[settle..]) / rms(&sine(hz, RATE as usize, 0.25))
+        rms(&chain.render(&sine(hz, RATE as usize, 0.25))[settle..])
+            / rms(&sine(hz, RATE as usize, 0.25))
     };
     assert!(level(30.0) < 0.2, "30 Hz rumble kept at {}", level(30.0));
-    assert!(level(1_000.0) > 0.8, "1 kHz speech reduced to {}", level(1_000.0));
+    assert!(
+        level(1_000.0) > 0.8,
+        "1 kHz speech reduced to {}",
+        level(1_000.0)
+    );
 }
 
 #[test]
@@ -71,7 +82,11 @@ fn render_removes_the_chain_latency() {
         schema_version: CHAIN_SCHEMA_VERSION,
         id: "limit".into(),
         name: "Limit".into(),
-        slots: vec![Effect::Limiter { ceiling_db: -1.0, input_db: 0.0, release_ms: 50.0 }],
+        slots: vec![Effect::Limiter {
+            ceiling_db: -1.0,
+            input_db: 0.0,
+            release_ms: 50.0,
+        }],
     };
     let mut chain = Chain::new(&spec, RATE).unwrap();
     let mut input = vec![[0.0; 2]; 2_000];
@@ -91,7 +106,10 @@ fn bad_chain_files_name_the_problem() {
     let mut spec: serde_json::Value = serde_json::to_value(ChainSpec::voice_clean()).unwrap();
     spec["slots"][2]["ratio"] = 0.5.into();
     let err = ChainSpec::from_json(&serde_json::to_vec(&spec).unwrap()).unwrap_err();
-    assert!(matches!(err, ChainError::Invalid { slot: Some(2), .. }), "{err}");
+    assert!(
+        matches!(err, ChainError::Invalid { slot: Some(2), .. }),
+        "{err}"
+    );
 
     spec["schema_version"] = 2.into();
     assert_eq!(
@@ -99,7 +117,9 @@ fn bad_chain_files_name_the_problem() {
         Err(ChainError::UnsupportedSchema(2))
     );
     assert!(matches!(
-        ChainSpec::from_json(br#"{"schema_version":1,"id":"x","name":"X","slots":[{"effect":"flanger"}]}"#),
+        ChainSpec::from_json(
+            br#"{"schema_version":1,"id":"x","name":"X","slots":[{"effect":"flanger"}]}"#
+        ),
         Err(ChainError::Json(_))
     ));
     assert!(Chain::new(&ChainSpec::voice_clean(), 0.0).is_err());
@@ -115,17 +135,38 @@ fn band_level(tone: cueframe_core::Tone, hz: f32) -> f32 {
 #[test]
 fn tone_knobs_move_the_parts_of_the_spectrum_they_name() {
     use cueframe_core::Tone;
-    let warm = Tone { warmth: 1.0, ..Tone::default() };
-    let thin = Tone { warmth: -1.0, ..Tone::default() };
+    let warm = Tone {
+        warmth: 1.0,
+        ..Tone::default()
+    };
+    let thin = Tone {
+        warmth: -1.0,
+        ..Tone::default()
+    };
     assert!(band_level(warm, 150.0) > 1.6 * band_level(thin, 150.0));
-    assert!((band_level(warm, 2_000.0) / band_level(thin, 2_000.0) - 1.0).abs() < 0.2, "warmth leaves the mids alone");
+    assert!(
+        (band_level(warm, 2_000.0) / band_level(thin, 2_000.0) - 1.0).abs() < 0.2,
+        "warmth leaves the mids alone"
+    );
 
-    let airy = Tone { air: 1.0, ..Tone::default() };
-    let dark = Tone { air: -1.0, ..Tone::default() };
+    let airy = Tone {
+        air: 1.0,
+        ..Tone::default()
+    };
+    let dark = Tone {
+        air: -1.0,
+        ..Tone::default()
+    };
     assert!(band_level(airy, 12_000.0) > 1.6 * band_level(dark, 12_000.0));
 
-    let clear = Tone { clarity: 1.0, ..Tone::default() };
-    let soft = Tone { clarity: -1.0, ..Tone::default() };
+    let clear = Tone {
+        clarity: 1.0,
+        ..Tone::default()
+    };
+    let soft = Tone {
+        clarity: -1.0,
+        ..Tone::default()
+    };
     assert!(band_level(clear, 3_500.0) > 1.6 * band_level(soft, 3_500.0));
 }
 
@@ -133,14 +174,27 @@ fn tone_knobs_move_the_parts_of_the_spectrum_they_name() {
 fn evenness_narrows_the_gap_between_loud_and_quiet_speech() {
     use cueframe_core::Tone;
     let spread = |evenness| {
-        let mut chain = Chain::new(&crate::tone::voice_chain(&Tone { evenness, ..Tone::default() }).unwrap(), RATE).unwrap();
+        let mut chain = Chain::new(
+            &crate::tone::voice_chain(&Tone {
+                evenness,
+                ..Tone::default()
+            })
+            .unwrap(),
+            RATE,
+        )
+        .unwrap();
         let second = RATE as usize;
         let mut input = sine(1_000.0, second, 0.5);
         input.extend(sine(1_000.0, second, 0.05));
         let output = chain.render(&input);
         rms(&output[second / 2..second]) / rms(&output[second + second / 2..])
     };
-    assert!(spread(1.0) < 0.6 * spread(0.0), "{} vs {}", spread(1.0), spread(0.0));
+    assert!(
+        spread(1.0) < 0.6 * spread(0.0),
+        "{} vs {}",
+        spread(1.0),
+        spread(0.0)
+    );
 }
 
 #[test]
@@ -148,11 +202,22 @@ fn every_tone_setting_builds_a_valid_chain_and_bad_ones_are_refused() {
     use cueframe_core::Tone;
     for w in [-1.0, 0.0, 1.0] {
         for e in [0.0, 1.0] {
-            let tone = Tone { warmth: w, clarity: -w, air: w, evenness: e };
+            let tone = Tone {
+                warmth: w,
+                clarity: -w,
+                air: w,
+                evenness: e,
+            };
             Chain::new(&crate::tone::voice_chain(&tone).unwrap(), RATE).unwrap();
         }
     }
-    assert!(crate::tone::voice_chain(&Tone { warmth: 2.0, ..Tone::default() }).is_err());
+    assert!(
+        crate::tone::voice_chain(&Tone {
+            warmth: 2.0,
+            ..Tone::default()
+        })
+        .is_err()
+    );
 }
 
 fn mono_sine(hz: f32, seconds: f32) -> Vec<f32> {
@@ -164,7 +229,9 @@ fn mono_sine(hz: f32, seconds: f32) -> Vec<f32> {
 fn frequency(samples: &[f32]) -> f64 {
     let mut estimator = dsp::pitch::PitchEstimator::new(4096).unwrap();
     let middle = samples.len() / 2 - 2048;
-    let period = estimator.period_frames(&samples[middle..middle + 4096], 20..=2_000).unwrap();
+    let period = estimator
+        .period_frames(&samples[middle..middle + 4096], 20..=2_000)
+        .unwrap();
     f64::from(RATE) / period
 }
 
@@ -176,7 +243,10 @@ fn pitch_shift_moves_the_note_and_keeps_the_length() {
         assert_eq!(output.len(), input.len());
         let expected = 220.0 * 2f64.powf(f64::from(semitones) / 12.0);
         let measured = frequency(&output);
-        assert!((measured / expected - 1.0).abs() < 0.01, "{semitones}: {measured} Hz, wanted {expected}");
+        assert!(
+            (measured / expected - 1.0).abs() < 0.01,
+            "{semitones}: {measured} Hz, wanted {expected}"
+        );
         assert!(output.iter().all(|s| s.is_finite() && s.abs() < 1.0));
     }
     assert_eq!(crate::pitch::shift(&input, RATE, 0.0).unwrap(), input);

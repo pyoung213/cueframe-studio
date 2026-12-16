@@ -3,10 +3,10 @@
 //! Each command reads one JSON object on stdin and writes one JSON object on stdout.
 //! Failures exit with status 1 and a JSON `{"error": "..."}` on stdout.
 
-use cueframe_core::performance::{Abilities, Cue, Style};
 use cueframe_core::Performance;
+use cueframe_core::performance::{Abilities, Cue, Style};
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::io::Read;
 use std::process::ExitCode;
 
@@ -17,9 +17,18 @@ mod tone;
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 enum Edit {
     FromText(String),
-    StyleRange { start: usize, end: usize, style: Style },
-    InsertCue { at: usize, cue: Cue },
-    RemoveCue { index: usize },
+    StyleRange {
+        start: usize,
+        end: usize,
+        style: Style,
+    },
+    InsertCue {
+        at: usize,
+        cue: Cue,
+    },
+    RemoveCue {
+        index: usize,
+    },
 }
 
 #[derive(Deserialize)]
@@ -56,7 +65,9 @@ fn run(command: &str, input: &str) -> Result<Value, String> {
                     performance = Performance::from_text(&text);
                     performance.validate()
                 }
-                Edit::StyleRange { start, end, style } => performance.style_range(start, end, style),
+                Edit::StyleRange { start, end, style } => {
+                    performance.style_range(start, end, style)
+                }
                 Edit::InsertCue { at, cue } => performance.insert_cue(at, cue),
                 Edit::RemoveCue { index } => performance.remove_cue(index),
             }
@@ -65,7 +76,10 @@ fn run(command: &str, input: &str) -> Result<Value, String> {
         }
         "performance-compile" => {
             let request: CompileRequest = serde_json::from_str(input).map_err(parse_error)?;
-            let compiled = request.performance.compile(&request.abilities).map_err(|e| e.to_string())?;
+            let compiled = request
+                .performance
+                .compile(&request.abilities)
+                .map_err(|e| e.to_string())?;
             Ok(serde_json::to_value(compiled).map_err(|e| e.to_string())?)
         }
         "narration-render" => render::run(serde_json::from_str(input).map_err(parse_error)?),

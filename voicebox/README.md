@@ -449,26 +449,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for detailed setup and contribution guide
 
 ### Quick Start
 
-```bash
-git clone https://github.com/jamiepine/voicebox.git
-cd voicebox
-
-just setup   # creates Python venv, installs all deps
-just dev     # starts backend + desktop app
-```
-
-Install [just](https://github.com/casey/just): `brew install just` or `cargo install just`. Run `just --list` to see all commands.
-
-**Prerequisites:** [Bun](https://bun.sh), [Rust](https://rustup.rs), [Python 3.12](https://python.org), [Tauri Prerequisites](https://v2.tauri.app/start/prerequisites/), and [Xcode](https://developer.apple.com/xcode/) on macOS.
-
-The repo ships a pre-wired `.mcp.json` at the root — running Claude Code inside this checkout picks up the Voicebox MCP tools automatically once the dev app is running.
-
-### Building Locally
-
-```bash
-just build          # Build CPU server binary + Tauri app
-just build-local    # (Windows) Build CPU + CUDA server binaries + Tauri app
-```
+In Cueframe Studio only this folder's Python backend is used, headless. From the repository root,
+`scripts/bootstrap.sh` sets it up and `cargo x voice` runs it; see the repository's README and
+`docs/commands.md`. The React app, web app and Tauri shell here are not built or run.
 
 ### Adding New Voice Models
 

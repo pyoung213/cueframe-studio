@@ -155,7 +155,12 @@ fn invalid<T>(message: &str) -> Result<T, EditError> {
 
 impl Performance {
     pub fn from_text(text: &str) -> Self {
-        let mut performance = Self { parts: vec![Part::Text { text: text.to_owned(), style: Style::default() }] };
+        let mut performance = Self {
+            parts: vec![Part::Text {
+                text: text.to_owned(),
+                style: Style::default(),
+            }],
+        };
         performance.normalize();
         performance
     }
@@ -185,10 +190,15 @@ impl Performance {
         }
         for part in &self.parts {
             match part {
-                Part::Text { style, .. } if !(style.pitch_semitones.is_finite() && PITCH_RANGE.contains(&style.pitch_semitones)) => {
+                Part::Text { style, .. }
+                    if !(style.pitch_semitones.is_finite()
+                        && PITCH_RANGE.contains(&style.pitch_semitones)) =>
+                {
                     return invalid("Pitch goes from −6 to +6 semitones.");
                 }
-                Part::Cue { cue: Cue::Pause { ms } } if !PAUSE_MS.contains(ms) => {
+                Part::Cue {
+                    cue: Cue::Pause { ms },
+                } if !PAUSE_MS.contains(ms) => {
                     return invalid("A pause lasts 50 ms to 5 s.");
                 }
                 _ => {}
@@ -208,17 +218,25 @@ impl Performance {
             if let Part::Text { text, style } = &self.parts[index] {
                 let len = text.chars().count();
                 if at < seen + len {
-                    let byte = text.char_indices().nth(at - seen).map_or(text.len(), |(b, _)| b);
+                    let byte = text
+                        .char_indices()
+                        .nth(at - seen)
+                        .map_or(text.len(), |(b, _)| b);
                     let (left, right) = (text[..byte].to_owned(), text[byte..].to_owned());
                     let style = *style;
                     self.parts[index] = Part::Text { text: left, style };
-                    self.parts.insert(index + 1, Part::Text { text: right, style });
+                    self.parts
+                        .insert(index + 1, Part::Text { text: right, style });
                     return Ok(index + 1);
                 }
                 seen += len;
             }
         }
-        if seen == at { Ok(self.parts.len()) } else { invalid("That position is past the end of the line.") }
+        if seen == at {
+            Ok(self.parts.len())
+        } else {
+            invalid("That position is past the end of the line.")
+        }
     }
 
     /// Gives the words from `start` to `end` (character offsets) one style.
@@ -270,7 +288,13 @@ impl Performance {
         for part in self.parts.drain(..) {
             match (parts.last_mut(), part) {
                 (_, Part::Text { text, .. }) if text.is_empty() => {}
-                (Some(Part::Text { text: previous, style: a }), Part::Text { text, style: b }) if *a == b => previous.push_str(&text),
+                (
+                    Some(Part::Text {
+                        text: previous,
+                        style: a,
+                    }),
+                    Part::Text { text, style: b },
+                ) if *a == b => previous.push_str(&text),
                 (_, part) => parts.push(part),
             }
         }
@@ -293,29 +317,44 @@ impl Performance {
                 } else if style.emotion != Emotion::Neutral {
                     note(out, &format!("{:?}", style.emotion).to_lowercase());
                 }
-                out.takes.push(Take::Speak { text, instruct, pitch_semitones: style.pitch_semitones });
+                out.takes.push(Take::Speak {
+                    text,
+                    instruct,
+                    pitch_semitones: style.pitch_semitones,
+                });
             }
         };
         for part in &self.parts {
             match *part {
                 Part::Text { ref text, style } => {
-                    if buffer.as_ref().is_some_and(|(_, current)| *current != style) {
+                    if buffer
+                        .as_ref()
+                        .is_some_and(|(_, current)| *current != style)
+                    {
                         flush(&mut buffer, &mut out);
                     }
-                    buffer.get_or_insert_with(|| (String::new(), style)).0.push_str(text);
+                    buffer
+                        .get_or_insert_with(|| (String::new(), style))
+                        .0
+                        .push_str(text);
                 }
-                Part::Cue { cue: Cue::Pause { ms } } => {
+                Part::Cue {
+                    cue: Cue::Pause { ms },
+                } => {
                     flush(&mut buffer, &mut out);
                     out.takes.push(Take::Silence { ms });
                 }
                 Part::Cue { cue } => {
                     let tag = cue.tag().expect("only pauses lack a tag");
                     if abilities.performs(tag) {
-                        let (text, _) = buffer.get_or_insert_with(|| (String::new(), Style::default()));
+                        let (text, _) =
+                            buffer.get_or_insert_with(|| (String::new(), Style::default()));
                         if !text.is_empty() && !text.ends_with(' ') {
                             text.push(' ');
                         }
-                        text.push_str(&format!("[{tag}] "));
+                        text.push('[');
+                        text.push_str(tag);
+                        text.push_str("] ");
                     } else if cue == Cue::Breath {
                         flush(&mut buffer, &mut out);
                         out.takes.push(Take::Silence { ms: BREATH_GAP_MS });
