@@ -24,6 +24,7 @@ import type {
   NarrationVoice,
   Performance,
   PerformanceEdit,
+  Tone,
   ReadinessResponse,
   PresetVoice,
   PersonalityTextResponse,
@@ -526,8 +527,17 @@ class ApiClient {
     return this.request('/narration/compile', { method: 'POST', body: JSON.stringify({ ...voice, performance }) });
   }
 
-  async generateNarration(voice: NarrationVoice, performance: Performance): Promise<GenerationResponse> {
-    return this.request('/narration/generate', { method: 'POST', body: JSON.stringify({ ...voice, performance }) });
+  async generateNarration(voice: NarrationVoice, performance: Performance, tone: Tone | null): Promise<GenerationResponse> {
+    return this.request('/narration/generate', { method: 'POST', body: JSON.stringify({ ...voice, performance, tone }) });
+  }
+
+  async getDefaultTone(): Promise<{ tone: Tone }> {
+    return this.request('/narration/tone');
+  }
+
+  /** Re-renders a finished narration's clean take with new tone; returns the new default version. */
+  async setNarrationTone(generationId: string, tone: Tone): Promise<GenerationVersionResponse> {
+    return this.request(`/narration/${generationId}/tone`, { method: 'PUT', body: JSON.stringify({ tone }) });
   }
 
   // Captures

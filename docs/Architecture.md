@@ -74,9 +74,18 @@ Until the shell calls the crates directly, the voice server runs `cueframe` as a
   takes and what that engine can't perform.
 - `POST /narration/generate` queues a normal generation (source `narration`): each take is
   synthesized, then `narration-render` pitch-shifts takes, inserts gaps and writes one WAV.
+  That clean render is kept as the generation's `original` version; with a `tone`, `tone-render`
+  runs it through the voice chain into a `tone` version that becomes the default.
+- `GET /narration/tone` → `tone`: the voice default (`Tone::VOICE`). The same command checks a
+  tone before any synthesis starts.
+- `PUT /narration/{id}/tone` re-renders a finished narration's clean take with new knobs and
+  replaces its previous tone version, so turning a knob never re-synthesizes or piles up files.
+  Tone versions are marked with the effect type `cueframe_tone`.
 
 The Narration page (`app/src/components/NarrationTab`) keeps its draft in local storage. Selections
-snap to whole words; a caret after a word places a cue after its punctuation.
+snap to whole words; a caret after a word places a cue after its punctuation. The **Sound** knobs
+(drag up or down, arrow keys, double-click to reset) re-tone the page's last take 400 ms after the
+last move and play it; a move while that take is still generating applies once it finishes.
 
 ## Voice
 

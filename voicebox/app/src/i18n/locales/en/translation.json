@@ -2174,6 +2174,34 @@
       "cough": "Cough",
       "gasp": "Gasp",
       "clear_throat": "Clear throat"
+    },
+    "tone": {
+      "title": "Sound",
+      "reset": "Reset",
+      "next": "Shapes your next take.",
+      "live": "Moving a knob re-tones your last take and plays it.",
+      "applying": "Re-toning your last take…",
+      "waiting": "Your take is still generating. New settings apply when it's done.",
+      "warmth": {
+        "label": "Warmth",
+        "low": "Thin",
+        "high": "Warm"
+      },
+      "clarity": {
+        "label": "Clarity",
+        "low": "Soft",
+        "high": "Clear"
+      },
+      "air": {
+        "label": "Air",
+        "low": "Dark",
+        "high": "Airy"
+      },
+      "evenness": {
+        "label": "Evenness",
+        "low": "Natural",
+        "high": "Even"
+      }
     }
   }
 }

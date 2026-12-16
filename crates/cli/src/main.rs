@@ -11,6 +11,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 mod render;
+mod tone;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -34,6 +35,14 @@ struct EditRequest {
 struct CompileRequest {
     performance: Performance,
     abilities: Abilities,
+}
+
+/// Checks a tone, or gives the voice default when there is none.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToneRequest {
+    #[serde(default)]
+    tone: Option<cueframe_core::Tone>,
 }
 
 fn run(command: &str, input: &str) -> Result<Value, String> {
@@ -60,8 +69,22 @@ fn run(command: &str, input: &str) -> Result<Value, String> {
             Ok(serde_json::to_value(compiled).map_err(|e| e.to_string())?)
         }
         "narration-render" => render::run(serde_json::from_str(input).map_err(parse_error)?),
+        "tone" => {
+            let request: ToneRequest = serde_json::from_str(input).map_err(parse_error)?;
+            let tone = request.tone.unwrap_or(cueframe_core::Tone::VOICE);
+            tone.validate().map_err(|e| e.to_string())?;
+            // f32 → JSON widens to f64 noise (0.2 → 0.2000000029…); print the f32's own digits.
+            let clean = |v: f32| v.to_string().parse::<f64>().unwrap_or(f64::from(v));
+            Ok(json!({ "tone": {
+                "warmth": clean(tone.warmth),
+                "clarity": clean(tone.clarity),
+                "air": clean(tone.air),
+                "evenness": clean(tone.evenness),
+            } }))
+        }
+        "tone-render" => tone::run(serde_json::from_str(input).map_err(parse_error)?),
         other => Err(format!(
-            "Unknown command {other:?}. Use performance-edit, performance-compile or narration-render."
+            "Unknown command {other:?}. Use performance-edit, performance-compile, narration-render, tone or tone-render."
         )),
     }
 }

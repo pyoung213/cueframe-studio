@@ -83,3 +83,35 @@ fn render_refuses_mixed_rates_missing_files_and_no_speech() {
     assert!(call("narration-render", json!({"pieces": [{"silence_ms": 100}], "out": out})).unwrap_err().contains("at least one spoken take"));
     assert!(!out.exists(), "nothing is written on failure");
 }
+
+#[test]
+fn tone_render_keeps_length_and_follows_the_knobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("voice.wav");
+    let spec = hound::WavSpec { channels: 1, sample_rate: 24_000, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
+    let mut writer = hound::WavWriter::create(&input, spec).unwrap();
+    for i in 0..24_000 {
+        writer.write_sample((std::f32::consts::TAU * 120.0 * i as f32 / 24_000.0).sin() * 0.1).unwrap();
+    }
+    writer.finalize().unwrap();
+
+    let rms = |warmth: f32| {
+        let out = dir.path().join(format!("toned-{warmth}.wav"));
+        let tone = json!({"warmth": warmth, "clarity": 0.0, "air": 0.0, "evenness": 0.0});
+        let result = call("tone-render", json!({"input": input, "out": out, "tone": tone})).unwrap();
+        assert_eq!(result["sample_rate"], 24_000);
+        let samples: Vec<f32> = hound::WavReader::open(&out).unwrap().samples::<f32>().map(Result::unwrap).collect();
+        assert_eq!(samples.len(), 24_000, "tone never changes length");
+        (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
+    };
+    assert!(rms(1.0) > 1.6 * rms(-1.0), "warmth lifts the low body");
+    let voice = call("tone", json!({})).unwrap()["tone"].clone();
+    assert_eq!(voice, json!({"warmth": 0.0, "clarity": 0.3, "air": 0.2, "evenness": 0.5}));
+    assert!(call("tone", json!({"tone": {"evenness": -1.0}})).unwrap_err().contains("evenness"));
+    assert!(call("tone-render", json!({"input": input, "out": dir.path().join("v.wav"), "tone": voice})).is_ok());
+
+    let too_warm = json!({"input": input, "out": dir.path().join("x.wav"), "tone": {"warmth": 2.0}});
+    assert!(call("tone-render", too_warm).unwrap_err().contains("Warmth"));
+    let missing = json!({"input": dir.path().join("none.wav"), "out": dir.path().join("x.wav"), "tone": {}});
+    assert!(call("tone-render", missing).unwrap_err().contains("Could not read"));
+}

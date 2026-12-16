@@ -56,7 +56,9 @@ def test_compile_uses_prose_for_qwen_and_reports_tags_it_lacks():
     assert narration.compile_performance(_performance(), "chatterbox_turbo", None)["unsupported"] == ["sad"]
 
 
-def test_run_narration_synthesizes_each_take_and_saves_one_joined_generation(tmp_path, monkeypatch):
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    """A fresh database and data folder, with synthesis faked as one second of tone per take."""
     from backend import backends
     from backend.utils import chunked_tts
 
@@ -89,6 +91,11 @@ def test_run_narration_synthesizes_each_take_and_saves_one_joined_generation(tmp
     monkeypatch.setattr(narration.profiles, "create_voice_prompt_for_profile", nothing)
     monkeypatch.setattr(chunked_tts, "generate_chunked_for_engine", fake_generate)
 
+    return SimpleNamespace(session=session_local, calls=calls)
+
+
+def test_run_narration_synthesizes_each_take_and_saves_one_joined_generation(studio):
+    session_local, calls = studio.session, studio.calls
     takes = narration.compile_performance(_performance(), "qwen_custom_voice", "1.7B")["takes"]
     asyncio.run(
         narration.run_narration(
@@ -105,4 +112,37 @@ def test_run_narration_synthesizes_each_take_and_saves_one_joined_generation(tmp
     audio, rate = sf.read(config.resolve_storage_path(row.audio_path) if hasattr(config, "resolve_storage_path") else row.audio_path)
     assert rate == 24_000 and len(audio) == 60_000
     assert np.all(audio[24_000:36_000] == 0), "the pause is silent"
+    db.close()
+
+
+def test_tone_renders_from_the_clean_take_and_replaces_itself(studio):
+    from backend.services import versions
+
+    takes = narration.compile_performance(_performance(), "qwen_custom_voice", "1.7B")["takes"]
+    warm = {"warmth": 0.8, "clarity": 0.0, "air": 0.0, "evenness": 0.5}
+    asyncio.run(
+        narration.run_narration(
+            generation_id="g", profile_id="p", takes=takes, language="en",
+            engine="qwen_custom_voice", model_size="1.7B", seed=None, tone=warm,
+        )
+    )
+    db = studio.session()
+    row = db.query(DBGeneration).filter_by(id="g").one()
+    assert row.status == "completed", row.error
+    first = versions.get_default_version("g", db)
+    assert narration.tone_of(first) == warm and row.audio_path == first.audio_path
+    clean, _ = sf.read(config.resolve_storage_path(versions.list_versions("g", db)[0].audio_path))
+    toned, _ = sf.read(config.resolve_storage_path(first.audio_path))
+    assert len(toned) == len(clean) and not np.allclose(toned, clean)
+
+    bright = {"warmth": -0.5, "clarity": 1.0, "air": 1.0, "evenness": 0.0}
+    second = narration.apply_tone("g", bright, db)
+    kept = versions.list_versions("g", db)
+    assert [narration.tone_of(v) for v in kept] == [None, bright], "one clean take, one tone version"
+    assert second.source_version_id == kept[0].id and second.is_default
+    assert not config.resolve_storage_path(first.audio_path).exists(), "the replaced render is deleted"
+
+    with pytest.raises(cueframe_cli.CueframeError, match="Warmth"):
+        narration.apply_tone("g", {"warmth": 3}, db)
+    assert len(versions.list_versions("g", db)) == 2
     db.close()

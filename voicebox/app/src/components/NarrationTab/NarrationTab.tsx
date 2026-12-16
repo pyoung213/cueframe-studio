@@ -23,6 +23,7 @@ import {
   type Performance,
   type PerformanceEdit,
   type PerformanceStyle,
+  type Tone,
 } from '@/lib/api/types';
 import { BOTTOM_SAFE_AREA_PADDING } from '@/lib/constants/ui';
 import { useEngineCapabilities } from '@/lib/hooks/useEngineCapabilities';
@@ -30,6 +31,7 @@ import { useProfiles } from '@/lib/hooks/useProfiles';
 import { cn } from '@/lib/utils/cn';
 import { useGenerationStore } from '@/stores/generationStore';
 import { usePlayerStore } from '@/stores/playerStore';
+import { ToneKnobs } from './ToneKnobs';
 
 const DRAFT_KEY = 'cueframe.narration.draft';
 const PROFILE_DEFAULT = '__profile_default__';
@@ -55,6 +57,10 @@ interface Draft {
   performance: Performance | null;
   profileId: string;
   engine: string;
+  /** Unset until a knob moves: the voice default applies. */
+  tone?: Tone;
+  /** The narration this page generated last; the knobs re-tone it. */
+  lastGenerationId?: string;
 }
 
 function loadDraft(): Draft {
@@ -126,8 +132,12 @@ export function NarrationTab() {
   const engines = useEngineCapabilities();
   const addPendingGeneration = useGenerationStore((s) => s.addPendingGeneration);
   const isPlayerVisible = usePlayerStore((s) => !!s.audioUrl);
+  const setAudioWithAutoPlay = usePlayerStore((s) => s.setAudioWithAutoPlay);
 
   const [draft, setDraft] = useState<Draft>(loadDraft);
+  const lastIsGenerating = useGenerationStore(
+    (s) => !!draft.lastGenerationId && s.pendingGenerationIds.has(draft.lastGenerationId),
+  );
   const [mode, setMode] = useState<'write' | 'direct'>(draft.performance ? 'direct' : 'write');
   const [text, setText] = useState(() => plainText(draft.performance));
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -174,10 +184,64 @@ export function NarrationTab() {
     retry: false,
   });
 
+  const defaultTone = useQuery({
+    queryKey: ['narrationDefaultTone'],
+    queryFn: () => apiClient.getDefaultTone(),
+    staleTime: Number.POSITIVE_INFINITY,
+    select: (data) => data.tone,
+  });
+  const tone = draft.tone ?? defaultTone.data ?? null;
+  const retoneTimer = useRef<number | undefined>(undefined);
+  /** A knob moved while the last take was still generating with the earlier tone. */
+  const retoneLater = useRef(false);
+
+  const retone = useMutation({
+    mutationFn: ({ id, tone }: { id: string; tone: Tone }) => apiClient.setNarrationTone(id, tone),
+    onSuccess: (version) => {
+      queryClient.invalidateQueries({ queryKey: ['history'] });
+      setAudioWithAutoPlay(
+        apiClient.getVersionAudioUrl(version.id),
+        version.generation_id,
+        profile?.id ?? null,
+        t('narration.title'),
+      );
+    },
+  });
+
+  function changeTone(next: Tone) {
+    setDraft((d) => ({ ...d, tone: next }));
+    window.clearTimeout(retoneTimer.current);
+    const id = draft.lastGenerationId;
+    if (!id) return;
+    if (lastIsGenerating) {
+      retoneLater.current = true;
+      return;
+    }
+    retoneTimer.current = window.setTimeout(() => retone.mutate({ id, tone: next }), 400);
+  }
+
+  useEffect(() => () => window.clearTimeout(retoneTimer.current), []);
+
+  // Once the last take finishes, catch it up with knobs moved while it was generating.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs only when generation finishes.
+  useEffect(() => {
+    if (lastIsGenerating || !retoneLater.current || !draft.lastGenerationId || !draft.tone) return;
+    retoneLater.current = false;
+    retone.mutate({ id: draft.lastGenerationId, tone: draft.tone });
+  }, [lastIsGenerating]);
+
+  let toneStatus = t('narration.tone.next');
+  if (retone.isPending) toneStatus = t('narration.tone.applying');
+  else if (lastIsGenerating) toneStatus = t('narration.tone.waiting');
+  else if (retone.isError) toneStatus = (retone.error as Error).message;
+  else if (draft.lastGenerationId) toneStatus = t('narration.tone.live');
+
   const generate = useMutation({
-    mutationFn: () => apiClient.generateNarration(voice!, draft.performance!),
+    mutationFn: () => apiClient.generateNarration(voice!, draft.performance!, tone),
     onSuccess: (generation) => {
       addPendingGeneration(generation.id);
+      retoneLater.current = false;
+      setDraft((d) => ({ ...d, lastGenerationId: generation.id }));
       queryClient.invalidateQueries({ queryKey: ['history'] });
       toast({
         title: t('narration.generating'),
@@ -474,6 +538,16 @@ export function NarrationTab() {
               </p>
             )}
           </section>
+        )}
+
+        {tone && defaultTone.data && (
+          <ToneKnobs
+            tone={tone}
+            defaultTone={defaultTone.data}
+            onChange={changeTone}
+            status={toneStatus}
+            busy={retone.isPending}
+          />
         )}
       </div>
     </div>

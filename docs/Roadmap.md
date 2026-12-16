@@ -9,8 +9,9 @@ Future work. Nothing here is implemented until it moves into the README's status
 1a. **Performance editor.** Done as a Narration page (select words for emotion or pitch, cue
    menu, unsupported warnings, one rendered take). Still to do: the same editor inside the
    narration lane, per-clip generation, and listening to a single take before rendering all.
-1b. **Tone knobs.** Four knobs per track in the inspector, replacing Voicebox's visible effects
-   chain for timeline audio; Pedalboard leaves the render path.
+1b. **Tone knobs.** Done for narration on the Narration page. Still to do: the same knobs per
+   track in the inspector, replacing Voicebox's visible effects chain for timeline audio, so
+   Pedalboard leaves the render path.
 2. **Storage.** Atomic, revision-checked project files with request ids, as in Cueframe; immutable
    media library; durable jobs.
 3. **Multitrack audio.** Decode imported music and recordings (symphonia), mix tracks with clip

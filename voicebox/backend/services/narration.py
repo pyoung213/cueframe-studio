@@ -32,6 +32,59 @@ def performance_abilities(engine: str, model_size: Optional[str]) -> dict[str, A
     return {"tags": list(ENGINE_PARALINGUISTIC_TAGS.get(engine, ())), "instruct": instruct}
 
 
+TONE_EFFECT = "cueframe_tone"
+"""Effect type marking a generation version rendered through the hidden tone chain."""
+
+
+def tone_of(version) -> Optional[dict]:
+    """The tone knobs a version was rendered with, if it is a tone version."""
+    chain = version.effects_chain or []
+    first = chain[0] if len(chain) == 1 else None
+    if first is None:
+        return None
+    effect = first if isinstance(first, dict) else first.model_dump()
+    return effect.get("params") if effect.get("type") == TONE_EFFECT else None
+
+
+def apply_tone(generation_id: str, tone: dict, db):
+    """Render the generation's clean take through the tone chain as its new default version.
+
+    Earlier tone versions are replaced, so moving a knob never piles up versions.
+    """
+    import uuid
+
+    from .. import config
+    from . import versions as versions_mod
+
+    existing = versions_mod.list_versions(generation_id, db)
+    clean = next((v for v in existing if not v.effects_chain), None)
+    if clean is None:
+        raise ValueError("This generation has no clean take to tone.")
+    source = config.resolve_storage_path(clean.audio_path)
+    if source is None or not source.is_file():
+        raise ValueError("The clean take's audio file is missing.")
+
+    out = config.get_generations_dir() / f"{generation_id}_tone_{uuid.uuid4().hex[:8]}.wav"
+    cueframe_cli.call("tone-render", {"input": str(source), "out": str(out), "tone": tone})
+    try:
+        version = versions_mod.create_version(
+            generation_id=generation_id,
+            label="tone",
+            audio_path=config.to_storage_path(out),
+            db=db,
+            effects_chain=[{"type": TONE_EFFECT, "enabled": True, "params": tone}],
+            is_default=True,
+            source_version_id=clean.id,
+        )
+    except Exception:
+        out.unlink(missing_ok=True)
+        raise
+    for old in existing:
+        if tone_of(old) is not None:
+            versions_mod.delete_version(old.id, db)
+    return version
+
+
 def compile_performance(performance: dict, engine: str, model_size: Optional[str]) -> dict[str, Any]:
     return cueframe_cli.call(
         "performance-compile",
@@ -48,8 +101,13 @@ async def run_narration(
     engine: str,
     model_size: Optional[str],
     seed: Optional[int],
+    tone: Optional[dict] = None,
 ) -> None:
-    """Synthesize each take, render them with pitch and gaps, and persist one generation."""
+    """Synthesize each take, render them with pitch and gaps, and persist one generation.
+
+    The clean render is kept as the original version; with a tone, the toned render becomes
+    the default, so the knobs can change later without synthesizing again.
+    """
     from ..backends import engine_needs_trim, engine_retries_runaway, get_tts_backend_for_engine, load_engine_model
     from ..utils.audio import has_tts_runaway, load_audio, normalize_audio, save_audio, trim_tts_output
     from ..utils.chunked_tts import generate_chunked_for_engine
@@ -101,6 +159,8 @@ async def run_narration(
             save_audio=save_audio,
             db=bg_db,
         )
+        if tone is not None:
+            final_path = apply_tone(generation_id, tone, bg_db).audio_path
         _record_generation_time(generation_id, time.monotonic() - started, bg_db, sample_rate=sample_rate)
         await history.update_generation_status(
             generation_id=generation_id,

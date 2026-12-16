@@ -1158,3 +1158,11 @@ export interface NarrationCompileResponse {
   takes: ({ kind: 'speak'; text: string; instruct?: string; pitch_semitones: number } | { kind: 'silence'; ms: number })[];
   unsupported: string[];
 }
+
+/** A voice track's tone knobs: warmth, clarity and air from −1 to 1, evenness from 0 to 1. */
+export interface Tone {
+  warmth: number;
+  clarity: number;
+  air: number;
+  evenness: number;
+}

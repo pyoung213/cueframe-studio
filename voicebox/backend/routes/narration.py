@@ -40,6 +40,11 @@ class NarrationCompileRequest(NarrationVoice):
 class NarrationGenerateRequest(NarrationVoice):
     performance: dict[str, Any]
     seed: Optional[int] = Field(None, ge=0)
+    tone: Optional[dict[str, Any]] = None
+
+
+class ToneRequest(BaseModel):
+    tone: dict[str, Any]
 
 
 def _tool(fn, *args):
@@ -109,6 +114,7 @@ async def generate_narration(body: NarrationGenerateRequest, db: Session = Depen
     compiled = _tool(narration.compile_performance, body.performance, engine, model_size)
     if not any(take["kind"] == "speak" for take in compiled["takes"]):
         raise HTTPException(status_code=400, detail="Nothing to say: add some words.")
+    tone = _checked_tone(body.tone) if body.tone is not None else None
     require_speech_model_downloaded(engine, model_size)
 
     generation_id = str(uuid.uuid4())
@@ -137,6 +143,37 @@ async def generate_narration(body: NarrationGenerateRequest, db: Session = Depen
             engine=engine,
             model_size=model_size,
             seed=body.seed,
+            tone=tone,
         ),
     )
     return generation
+
+
+def _checked_tone(tone: Optional[dict[str, Any]]) -> dict[str, Any]:
+    from ..services import cueframe_cli
+
+    return _tool(cueframe_cli.call, "tone", {"tone": tone} if tone is not None else {})["tone"]
+
+
+@router.get("/narration/tone")
+async def default_tone():
+    """The tone a new voice track starts with."""
+    return {"tone": _checked_tone(None)}
+
+
+@router.put("/narration/{generation_id}/tone", response_model=models.GenerationVersionResponse)
+async def set_generation_tone(generation_id: str, body: ToneRequest, db: Session = Depends(get_db)):
+    """Re-render a finished generation's clean take with new tone knobs, without synthesizing again."""
+    generation = await history.get_generation(generation_id, db)
+    if not generation:
+        raise HTTPException(status_code=404, detail="Generation not found")
+    if (generation.status or "completed") != "completed":
+        raise HTTPException(status_code=409, detail="Wait for this generation to finish first.")
+    tone = _checked_tone(body.tone)
+    try:
+        # The chain renders far faster than real time; keep the session on this thread.
+        return narration.apply_tone(generation_id, tone, db)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    except CueframeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from None

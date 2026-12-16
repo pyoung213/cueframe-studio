@@ -28,7 +28,7 @@ pub struct Request {
     out: PathBuf,
 }
 
-fn read_mono(path: &PathBuf) -> Result<(Vec<f32>, u32), String> {
+pub fn read_mono(path: &PathBuf) -> Result<(Vec<f32>, u32), String> {
     let mut reader = hound::WavReader::open(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let spec = reader.spec();
     let channels = usize::from(spec.channels.max(1));
@@ -87,11 +87,16 @@ pub fn run(request: Request) -> Result<Value, String> {
             }
         }
     }
+    write_mono(&request.out, &output, sample_rate)?;
+    Ok(json!({ "duration_s": output.len() as f64 / f64::from(sample_rate), "sample_rate": sample_rate }))
+}
+
+/// Writes float32 mono, the format every command here produces.
+pub fn write_mono(path: &PathBuf, samples: &[f32], sample_rate: u32) -> Result<(), String> {
     let spec = hound::WavSpec { channels: 1, sample_rate, bits_per_sample: 32, sample_format: hound::SampleFormat::Float };
-    let mut writer = hound::WavWriter::create(&request.out, spec).map_err(|e| format!("Could not write {}: {e}", request.out.display()))?;
-    for sample in &output {
+    let mut writer = hound::WavWriter::create(path, spec).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
+    for sample in samples {
         writer.write_sample(*sample).map_err(|e| e.to_string())?;
     }
-    writer.finalize().map_err(|e| e.to_string())?;
-    Ok(json!({ "duration_s": output.len() as f64 / f64::from(sample_rate), "sample_rate": sample_rate }))
+    writer.finalize().map_err(|e| e.to_string())
 }
