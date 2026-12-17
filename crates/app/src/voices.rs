@@ -48,6 +48,12 @@ impl Voices {
         }
     }
 
+    pub fn stop_loop(&mut self) {
+        if let Some(flow) = &mut self.flow {
+            flow.stop_loop();
+        }
+    }
+
     pub fn load() -> Task<Message> {
         Task::batch([
             Task::perform(engine::profiles(), Message::Profiles),

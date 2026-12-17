@@ -40,7 +40,11 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   with its performance, or replaces the clip it was opened from.
 - **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice
   (`new_voice.rs`), one screen per step: **Record** from the default microphone (`record.rs`:
-  mono, 5–30 s, refused if silent, saved as a temporary WAV) or choose a file; **Check the
+  mono, up to 30 s) or choose a file. **Select** keeps the original mono frames at their source
+  rate in memory. Drag either edge to trim, loop the range, reset or record again. Only a 5–30 s
+  selection without silence-only or clipped audio can advance. The flow writes those frames to
+  one temporary WAV shared by replay, transcription and cloning and removes it on replacement
+  or exit. **Check the
   words** the engine transcribed, optionally fixed by AI, and name it; **Try it out**: the voice
   is created and says five fixed lines (plain, excited, calm, two semitones lower and higher)
   through narration generation. Keep finishes; Discard deletes the voice and returns to the

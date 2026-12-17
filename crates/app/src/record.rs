@@ -32,6 +32,7 @@ pub struct Recorder {
 }
 
 /// A finished recording.
+#[derive(Debug)]
 pub struct Recording {
     pub samples: Vec<f32>,
     pub rate: u32,
@@ -168,23 +169,32 @@ fn peak(samples: &[f32]) -> f32 {
 }
 
 impl Recording {
-    pub fn duration(&self) -> Duration {
-        duration(self.samples.len(), self.rate)
+    pub fn selected(&self, range: std::ops::Range<usize>) -> Self {
+        Self {
+            samples: self.samples[range].to_vec(),
+            rate: self.rate,
+        }
     }
 
     /// Why this take can't make a voice, if it can't.
     pub fn problem(&self) -> Option<String> {
-        if peak(&self.samples) < SILENT {
-            Some(
-                "Cueframe heard only silence. Check that the microphone is on and that it is allowed in System Settings › Privacy & Security › Microphone."
-                    .into(),
-            )
-        } else if self.duration() < SHORTEST {
-            Some(format!(
-                "That was {:.0} seconds. Record at least {} seconds of speech.",
-                self.duration().as_secs_f32(),
-                SHORTEST.as_secs()
-            ))
+        self.range_problem(0..self.samples.len())
+    }
+
+    pub fn range_problem(&self, range: std::ops::Range<usize>) -> Option<String> {
+        let samples = &self.samples[range];
+        let length = duration(samples.len(), self.rate);
+        if length < SHORTEST {
+            Some("Select at least 5 seconds of speech.".into())
+        } else if length > LIMIT {
+            Some("Select at most 30 seconds of speech.".into())
+        } else if peak(samples) < SILENT {
+            Some("Only silence detected. Check the input or select another passage.".into())
+        } else if samples
+            .iter()
+            .any(|value| !value.is_finite() || value.abs() >= 0.99997)
+        {
+            Some("Selection clips. Trim the loud peaks or record at a lower level.".into())
         } else {
             None
         }

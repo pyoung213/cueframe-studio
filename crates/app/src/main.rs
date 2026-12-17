@@ -9,6 +9,7 @@ mod mixer;
 mod narration;
 mod new_voice;
 mod record;
+mod sample_trim;
 mod script;
 mod store;
 mod style;
@@ -249,6 +250,7 @@ impl Studio {
                 return Task::batch(tasks);
             }
             Message::Page(page) => {
+                self.voices.stop_loop();
                 if page == Page::Projects {
                     self.projects = store::list();
                 }

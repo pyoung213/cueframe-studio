@@ -3,6 +3,7 @@
 
 use crate::engine::{self, GenerateError, MissingModel, Profile};
 use crate::record::{self, Recorder};
+use crate::sample_trim::{Edge, Trim};
 use crate::style;
 use cueframe_core::Performance;
 use cueframe_core::performance::{Emotion, Part, Style};
@@ -71,6 +72,8 @@ enum Step {
         recorder: Option<Recorder>,
         problem: Option<String>,
     },
+    Trim,
+    Loading,
     Check,
     Listen {
         voice: Profile,
@@ -98,8 +101,8 @@ enum Busy {
 pub struct Flow {
     step: Step,
     sample: Option<PathBuf>,
-    /// The sample is a recording made here, in a temporary file Cueframe removes.
-    recorded: bool,
+    trim: Option<Trim>,
+    source_name: String,
     transcript: text_editor::Content,
     name: String,
     busy: Busy,
@@ -113,7 +116,12 @@ pub enum Message {
     Tick,
     Choose,
     Chosen(Option<PathBuf>),
+    Loaded(Result<Arc<record::Recording>, String>),
+    Trim(Option<(Edge, usize)>),
+    Loop,
+    Confirm,
     Back,
+    Adjust,
     ListenSample,
     Transcribed(Result<String, String>),
     Transcript(text_editor::Action),
@@ -149,7 +157,8 @@ impl Flow {
                 problem: None,
             },
             sample: None,
-            recorded: false,
+            trim: None,
+            source_name: "Your recording".into(),
             transcript: text_editor::Content::new(),
             name: String::new(),
             busy: Busy::Idle,
@@ -159,7 +168,7 @@ impl Flow {
 
     pub fn from_file(path: PathBuf) -> (Self, Task<Message>) {
         let mut flow = Self::record();
-        let task = flow.use_sample(path, false);
+        let task = flow.load_file(path);
         (flow, task)
     }
 
@@ -179,16 +188,54 @@ impl Flow {
         iced::time::every(every).map(|_| Message::Tick)
     }
 
-    fn use_sample(&mut self, path: PathBuf, recorded: bool) -> Task<Message> {
-        self.remove_recording();
-        if self.name.is_empty() && !recorded {
-            path.file_stem()
-                .and_then(|s| s.to_str())
+    fn load_file(&mut self, path: PathBuf) -> Task<Message> {
+        self.step = Step::Loading;
+        self.notice = None;
+        self.source_name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        if self.name.is_empty() {
+            self.name = path
+                .file_stem()
                 .unwrap_or_default()
-                .clone_into(&mut self.name);
+                .to_string_lossy()
+                .into_owned();
         }
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || crate::media::voice_sample(&path).map(Arc::new))
+                    .await
+                    .map_err(|error| error.to_string())?
+            },
+            Message::Loaded,
+        )
+    }
+
+    pub fn stop_loop(&mut self) {
+        if let Some(trim) = &mut self.trim {
+            trim.playback = None;
+        }
+    }
+
+    fn use_sample(&mut self) -> Task<Message> {
+        self.stop_loop();
+        let Some(trim) = &self.trim else {
+            return Task::none();
+        };
+        if trim.problem.is_some() {
+            return Task::none();
+        }
+        let path =
+            std::env::temp_dir().join(format!("cueframe-sample-{}.wav", uuid::Uuid::new_v4()));
+        if let Err(error) = trim.selected().write_wav(&path) {
+            let _ = std::fs::remove_file(path);
+            self.notice = Some(error);
+            return Task::none();
+        }
+        self.remove_recording();
         self.sample = Some(path.clone());
-        self.recorded = recorded;
         self.step = Step::Check;
         self.transcript = text_editor::Content::new();
         self.busy = Busy::Transcribing;
@@ -197,12 +244,9 @@ impl Flow {
     }
 
     fn remove_recording(&mut self) {
-        if self.recorded
-            && let Some(path) = self.sample.take()
-        {
+        if let Some(path) = self.sample.take() {
             let _ = std::fs::remove_file(path);
         }
-        self.recorded = false;
     }
 
     fn transcript_text(&self) -> String {
@@ -247,10 +291,45 @@ impl Flow {
                 _ => Task::none(),
             },
             Message::Choose => pick_file().map(Message::Chosen),
-            Message::Chosen(Some(path)) => self.use_sample(path, false),
+            Message::Chosen(Some(path)) => self.load_file(path),
+            Message::Loaded(result) => {
+                match result {
+                    Ok(source) => {
+                        self.trim = Some(Trim::new(source));
+                        self.step = Step::Trim;
+                    }
+                    Err(error) => {
+                        self.step = Step::Record {
+                            recorder: None,
+                            problem: Some(error),
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::Trim(edit) => {
+                if let Some(trim) = &mut self.trim {
+                    trim.change(edit);
+                    self.notice = None;
+                }
+                Task::none()
+            }
+            Message::Loop => {
+                if let Some(trim) = &mut self.trim {
+                    self.notice = trim.toggle_loop().err();
+                }
+                Task::none()
+            }
+            Message::Confirm => self.use_sample(),
+            Message::Adjust => {
+                self.step = Step::Trim;
+                self.notice = None;
+                Task::none()
+            }
             Message::Back => {
                 self.remove_recording();
-                self.sample = None;
+                self.trim = None;
+                self.notice = None;
                 self.busy = Busy::Idle;
                 self.step = Step::Record {
                     recorder: None,
@@ -462,17 +541,14 @@ impl Flow {
                 return Task::none();
             }
         };
-        if let Some(why) = take.problem() {
-            *problem = Some(why);
+        if take.samples.is_empty() {
+            *problem = Some("No sound captured. Try recording again.".into());
             return Task::none();
         }
-        let path =
-            std::env::temp_dir().join(format!("cueframe-recording-{}.wav", uuid::Uuid::new_v4()));
-        if let Err(error) = take.write_wav(&path) {
-            *problem = Some(error);
-            return Task::none();
-        }
-        self.use_sample(path, true)
+        self.source_name = "Your recording".into();
+        self.trim = Some(Trim::new(Arc::new(take)));
+        self.step = Step::Trim;
+        Task::none()
     }
 
     /// Asks for every line that has no take yet.
@@ -508,14 +584,16 @@ impl Flow {
             Step::Record { recorder, problem } => {
                 (0, Self::record_view(recorder.as_ref(), problem.as_ref()))
             }
-            Step::Check => (1, self.check_view(ready)),
+            Step::Loading => (0, style::label("Reading audio…")),
+            Step::Trim => (1, self.trim_view(ready)),
+            Step::Check => (2, self.check_view(ready)),
             Step::Listen {
                 voice,
                 lines,
                 model,
-            } => (2, self.listen_view(voice, lines, model.as_ref())),
+            } => (3, self.listen_view(voice, lines, model.as_ref())),
         };
-        let steps = ["Record", "Check the words", "Try it out"]
+        let steps = ["Record", "Select", "Check the words", "Try it out"]
             .iter()
             .enumerate()
             .fold(row![].spacing(18), |r, (i, name)| {
@@ -613,6 +691,56 @@ impl Flow {
         body.into()
     }
 
+    fn trim_view(&self, ready: bool) -> Element<'_, Message> {
+        let Some(trim) = &self.trim else {
+            return style::label("No audio loaded");
+        };
+        let range = &trim.range;
+        let looping = trim.playback.is_some();
+        column![
+            style::heading("Select one clear voice"),
+            style::label(format!(
+                "{}   ·   Drag either edge to select 5–30 seconds.",
+                self.source_name
+            )),
+            iced::widget::canvas(trim).width(Length::Fill).height(156),
+            row![
+                text(format!(
+                    "{:.2} – {:.2} s",
+                    trim.seconds(range.start),
+                    trim.seconds(range.end)
+                )),
+                Space::new().width(Length::Fill),
+                text(format!("{:.2} s selected", trim.seconds(range.len()))).color(style::ACCENT)
+            ],
+            text(trim.problem.as_deref().unwrap_or_default())
+                .size(14)
+                .color(style::WARNING),
+            row![
+                button(if looping {
+                    "Stop loop"
+                } else {
+                    "Loop selection"
+                })
+                .style(style::ghost)
+                .on_press(Message::Loop),
+                button("Reset")
+                    .style(style::ghost)
+                    .on_press(Message::Trim(None)),
+                button("Record again")
+                    .style(style::ghost)
+                    .on_press(Message::Back),
+                Space::new().width(Length::Fill),
+                button("Use selection")
+                    .style(style::primary)
+                    .on_press_maybe((ready && trim.problem.is_none()).then_some(Message::Confirm))
+            ]
+            .spacing(8)
+        ]
+        .spacing(12)
+        .into()
+    }
+
     fn check_view(&self, ready: bool) -> Element<'_, Message> {
         let idle = self.busy == Busy::Idle && ready;
         let status = match self.busy {
@@ -623,33 +751,16 @@ impl Flow {
                 "Listen, then make the words match the recording exactly, every um and uh included."
             }
         };
-        let file = self
-            .sample
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or_default();
-        let source = if self.recorded {
-            "Your recording".to_owned()
-        } else {
-            file.to_owned()
-        };
+        let source = &self.source_name;
         column![
             row![
                 text(source).size(14).font(style::BOLD).width(Length::Fill),
                 button(text("Listen").size(12))
                     .style(style::ghost)
                     .on_press(Message::ListenSample),
-                button(
-                    text(if self.recorded {
-                        "Record again"
-                    } else {
-                        "Use another"
-                    })
-                    .size(12)
-                )
-                .style(style::ghost)
-                .on_press_maybe(idle.then_some(Message::Back)),
+                button(text("Adjust selection").size(12))
+                    .style(style::ghost)
+                    .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Adjust)),
             ]
             .spacing(8)
             .align_y(Alignment::Center),

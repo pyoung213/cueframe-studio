@@ -42,11 +42,33 @@ impl Pcm {
     }
 }
 
-pub fn decode(path: &Path) -> Result<Pcm, String> {
+fn decoder(path: &Path) -> Result<rodio::Decoder<std::io::BufReader<std::fs::File>>, String> {
     let file =
         std::fs::File::open(path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
-    let decoder = rodio::Decoder::try_from(file)
-        .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    rodio::Decoder::try_from(file).map_err(|e| format!("Could not read {}: {e}", path.display()))
+}
+
+pub fn voice_sample(path: &Path) -> Result<crate::record::Recording, String> {
+    let decoder = decoder(path)?;
+    let rate = decoder.sample_rate().get();
+    let channels = usize::from(decoder.channels().get());
+    let mut samples = Vec::new();
+    let mut sum = 0.0;
+    for (index, sample) in decoder.enumerate() {
+        sum += sample;
+        if (index + 1) % channels == 0 {
+            samples.push(sum / channels as f32);
+            sum = 0.0;
+        }
+    }
+    if samples.is_empty() {
+        return Err("The file contains no audio frames.".into());
+    }
+    Ok(crate::record::Recording { samples, rate })
+}
+
+pub fn decode(path: &Path) -> Result<Pcm, String> {
+    let decoder = decoder(path)?;
     let channels = usize::from(decoder.channels().get());
     let rate = decoder.sample_rate().get();
     let samples: Vec<f32> = decoder.collect();
