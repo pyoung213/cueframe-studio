@@ -75,6 +75,9 @@ it on quit.
 Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same
 type with a snake-case `command` tag, track and clip UUIDs, and microsecond positions.
 Split returns the right clip ID in `created`. Move, trim and delete return an empty list.
+ClipGain, Fades, TrackGain, Mute and Tone validate adjustments in core. A slider gesture
+holds one pre-drag snapshot until release. ReplaceClip checks the library asset, source range,
+lane type and neighbors before committing the replacement at the original position.
 AddTrack returns the new track ID. RenameTrack and ReorderTrack address a stable track ID,
 with a zero-based destination index for reorder. Choose **+ Track** to add a lane or click its
 name to open the track inspector without changing the playhead or selected clip. Lane labels

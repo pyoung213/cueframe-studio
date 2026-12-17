@@ -411,3 +411,89 @@ fn alternating_speakers_reuse_lanes_and_replacement_keeps_the_original_slot() {
     let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(migrated, project);
 }
+
+#[test]
+fn mix_commands_and_incompatible_replacements_are_atomic() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let image = Uuid::new_v4();
+    project
+        .add_asset(Asset {
+            id: image,
+            name: "Still".into(),
+            kind: AssetKind::Image,
+            file: "still.png".into(),
+            duration_us: None,
+        })
+        .unwrap();
+    project
+        .apply(Command::ClipGain {
+            track,
+            clip,
+            gain_db: -4.0,
+        })
+        .unwrap();
+    project.apply(Command::Mute { track, muted: true }).unwrap();
+    project
+        .apply(Command::Fades {
+            track,
+            clip,
+            fade_in_us: S,
+            fade_out_us: 2 * S,
+        })
+        .unwrap();
+    let before = project.clone();
+    for edit in [
+        Command::ClipGain {
+            track,
+            clip,
+            gain_db: f32::NAN,
+        },
+        Command::TrackGain {
+            track,
+            gain_db: 25.0,
+        },
+        Command::Tone {
+            track,
+            tone: Tone {
+                evenness: -0.1,
+                ..Tone::VOICE
+            },
+        },
+        Command::Fades {
+            track,
+            clip,
+            fade_in_us: 9 * S,
+            fade_out_us: 2 * S,
+        },
+        Command::ReplaceClip {
+            track,
+            clip,
+            replacement: Box::new(Clip::new(image, 0, 0, S)),
+        },
+    ] {
+        assert!(project.apply(edit).is_err());
+        assert_eq!(project, before);
+    }
+    let audio = Uuid::new_v4();
+    project
+        .add_asset(Asset {
+            id: audio,
+            name: "Replacement".into(),
+            kind: AssetKind::Audio,
+            file: "new.wav".into(),
+            duration_us: Some(S),
+        })
+        .unwrap();
+    project
+        .apply(Command::ReplaceClip {
+            track,
+            clip,
+            replacement: Box::new(Clip::new(audio, 0, 0, S)),
+        })
+        .unwrap();
+    let updated = &project.track(track).unwrap().clips[0];
+    assert_eq!(
+        (updated.id, updated.start_us, updated.asset_id),
+        (clip, 2 * S, audio)
+    );
+}

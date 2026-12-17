@@ -1,10 +1,41 @@
-use crate::{EditError, Micros, Performance, Project, Speaker, TrackKind, invalid};
+use crate::{
+    Clip, EditError, GAIN_DB_RANGE, Media, Micros, Performance, Project, Speaker, Tone, TrackKind,
+    invalid,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    ClipGain {
+        track: Uuid,
+        clip: Uuid,
+        gain_db: f32,
+    },
+    Fades {
+        track: Uuid,
+        clip: Uuid,
+        fade_in_us: Micros,
+        fade_out_us: Micros,
+    },
+    TrackGain {
+        track: Uuid,
+        gain_db: f32,
+    },
+    Mute {
+        track: Uuid,
+        muted: bool,
+    },
+    Tone {
+        track: Uuid,
+        tone: Tone,
+    },
+    ReplaceClip {
+        track: Uuid,
+        clip: Uuid,
+        replacement: Box<Clip>,
+    },
     AddTrack {
         kind: TrackKind,
         name: String,
@@ -53,9 +84,94 @@ pub struct CommandResult {
 }
 
 impl Project {
+    fn audio_clip_mut(&mut self, track: Uuid, clip: Uuid) -> Result<&mut Clip, EditError> {
+        let lane = self.track_mut(track)?;
+        if lane.kind.media() != Media::Audio {
+            return invalid("Choose an audio clip.");
+        }
+        let index = lane.clip_index(clip)?;
+        Ok(&mut lane.clips[index])
+    }
+
+    fn replace_clip(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        mut replacement: Clip,
+    ) -> Result<(), EditError> {
+        let asset = self
+            .asset(replacement.asset_id)
+            .ok_or_else(|| EditError::Invalid("Replacement media is missing.".into()))?;
+        let lane = self.track(track)?;
+        if asset.kind.media() != lane.kind.media() {
+            return Err(EditError::WrongTrackKind {
+                expected: asset.kind.media(),
+                found: lane.kind,
+            });
+        }
+        let end = replacement
+            .source_in_us
+            .checked_add(replacement.duration_us)
+            .ok_or_else(|| EditError::Invalid("The replacement source range overflows.".into()))?;
+        if asset.duration_us.is_some_and(|length| end > length) {
+            return invalid("The replacement extends beyond its source.");
+        }
+        let original = &lane.clips[lane.clip_index(clip)?];
+        if original.performance.is_some() {
+            self.place_narration(replacement, Some((track, clip)))?;
+        } else {
+            replacement.id = original.id;
+            replacement.start_us = original.start_us;
+            replacement.speaker_id = original.speaker_id;
+            let lane = self.track_mut(track)?;
+            let index = lane.clip_index(clip)?;
+            let saved = lane.clips.remove(index);
+            lane.place(replacement)
+                .inspect_err(|_| lane.clips.insert(index, saved))?;
+        }
+        Ok(())
+    }
+
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         let mut result = CommandResult::default();
         match command {
+            Command::ClipGain {
+                track,
+                clip,
+                gain_db,
+            } => {
+                check_gain(gain_db)?;
+                self.audio_clip_mut(track, clip)?.gain_db = gain_db;
+            }
+            Command::Fades {
+                track,
+                clip,
+                fade_in_us,
+                fade_out_us,
+            } => {
+                let target = self.audio_clip_mut(track, clip)?;
+                target.check_fades(fade_in_us, fade_out_us)?;
+                target.fade_in_us = fade_in_us;
+                target.fade_out_us = fade_out_us;
+            }
+            Command::TrackGain { track, gain_db } => {
+                check_gain(gain_db)?;
+                self.track_mut(track)?.gain_db = gain_db;
+            }
+            Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
+            Command::Tone { track, tone } => {
+                tone.validate()?;
+                let lane = self.track_mut(track)?;
+                if !matches!(lane.kind, TrackKind::Narration | TrackKind::Recording) {
+                    return invalid("Tone is only available on voice tracks.");
+                }
+                lane.tone = tone;
+            }
+            Command::ReplaceClip {
+                track,
+                clip,
+                replacement,
+            } => self.replace_clip(track, clip, *replacement)?,
             Command::AddTrack { kind, name } => {
                 result.created.push(self.add_track(kind, &name)?);
             }
@@ -114,4 +230,11 @@ impl Project {
         }
         Ok(result)
     }
+}
+
+pub(crate) fn check_gain(gain_db: f32) -> Result<(), EditError> {
+    if !GAIN_DB_RANGE.contains(&gain_db) {
+        return invalid("Gain must be between −60 and +24 dB.");
+    }
+    Ok(())
 }

@@ -381,15 +381,12 @@ impl Studio {
                 }
             }
             Message::Mute(track) => {
-                self.edit(|p| {
-                    let found = p
-                        .tracks
-                        .iter_mut()
-                        .find(|t| t.id == track)
-                        .ok_or(EditError::TrackNotFound(track))?;
-                    found.muted = !found.muted;
-                    Ok(())
-                });
+                if let Ok(lane) = self.project.track(track) {
+                    self.command(Command::Mute {
+                        track,
+                        muted: !lane.muted,
+                    });
+                }
             }
             Message::EditNarration => {
                 let opened = self.selected.and_then(|target| {
@@ -572,16 +569,6 @@ impl Studio {
         Some((track, track.clips.iter().find(|c| c.id == at.clip)?))
     }
 
-    fn clip_mut(&mut self, at: ClipRef) -> Option<&mut Clip> {
-        self.project
-            .tracks
-            .iter_mut()
-            .find(|t| t.id == at.track)?
-            .clips
-            .iter_mut()
-            .find(|c| c.id == at.clip)
-    }
-
     /// Applies a change as one undo step, or explains why it was refused.
     fn edit<T>(&mut self, change: impl FnOnce(&mut Project) -> Result<T, EditError>) -> Option<T> {
         let before = self.project.clone();
@@ -625,44 +612,60 @@ impl Studio {
         if self.before.is_none() {
             self.before = Some(self.project.clone());
         }
-        match adjust {
-            Adjust::ClipGain(db) => {
-                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
-                    clip.gain_db = db;
+        let command = match adjust {
+            Adjust::ClipGain(gain_db) => {
+                let Some(ClipRef { track, clip }) = self.selected else {
+                    return;
+                };
+                Command::ClipGain {
+                    track,
+                    clip,
+                    gain_db,
                 }
             }
-            Adjust::FadeIn(seconds) => {
-                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
-                    clip.fade_in_us =
-                        ((seconds * 1e6) as Micros).min(clip.duration_us - clip.fade_out_us);
+            Adjust::FadeIn(seconds) | Adjust::FadeOut(seconds) => {
+                let Some(at) = self.selected else {
+                    return;
+                };
+                let Some((_, clip)) = self.clip(at) else {
+                    return;
+                };
+                let duration = (seconds * 1e6).round() as Micros;
+                let (fade_in_us, fade_out_us) = if matches!(adjust, Adjust::FadeIn(_)) {
+                    (duration, clip.fade_out_us)
+                } else {
+                    (clip.fade_in_us, duration)
+                };
+                Command::Fades {
+                    track: at.track,
+                    clip: at.clip,
+                    fade_in_us,
+                    fade_out_us,
                 }
             }
-            Adjust::FadeOut(seconds) => {
-                if let Some(clip) = self.selected.and_then(|s| self.clip_mut(s)) {
-                    clip.fade_out_us =
-                        ((seconds * 1e6) as Micros).min(clip.duration_us - clip.fade_in_us);
+            Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
+            Adjust::Tone(track, knob, value) => {
+                let Ok(lane) = self.project.track(track) else {
+                    return;
+                };
+                let mut tone = lane.tone;
+                match knob {
+                    Knob::Warmth => tone.warmth = value,
+                    Knob::Clarity => tone.clarity = value,
+                    Knob::Air => tone.air = value,
+                    Knob::Evenness => tone.evenness = value,
                 }
-            }
-            Adjust::TrackGain(id, db) => {
-                if let Some(track) = self.project.tracks.iter_mut().find(|t| t.id == id) {
-                    track.gain_db = db;
-                }
-            }
-            Adjust::Tone(id, knob, value) => {
-                if let Some(track) = self.project.tracks.iter_mut().find(|t| t.id == id) {
-                    match knob {
-                        Knob::Warmth => track.tone.warmth = value,
-                        Knob::Clarity => track.tone.clarity = value,
-                        Knob::Air => track.tone.air = value,
-                        Knob::Evenness => track.tone.evenness = value,
-                    }
-                }
+                Command::Tone { track, tone }
             }
             Adjust::Title(title) => {
                 if !title.trim().is_empty() {
                     self.project.title = title.chars().take(200).collect();
                 }
+                return;
             }
+        };
+        if let Err(error) = self.project.apply(command) {
+            self.notice = Some(error.to_string());
         }
     }
 
@@ -805,7 +808,16 @@ impl Studio {
                     project.set_speaker(role)?;
                 }
             }
-            project.place_narration(take, target)
+            if let Some((track, clip)) = target {
+                project.apply(Command::ReplaceClip {
+                    track,
+                    clip,
+                    replacement: Box::new(take),
+                })?;
+                Ok((track, clip))
+            } else {
+                project.place_narration(take, None)
+            }
         });
         if let Some((track, clip)) = placed {
             self.audio.insert(id, Arc::new(pcm));

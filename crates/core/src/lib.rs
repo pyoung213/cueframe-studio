@@ -186,6 +186,13 @@ impl Clip {
         }
     }
 
+    fn check_fades(&self, fade_in: Micros, fade_out: Micros) -> Result<(), EditError> {
+        if fade_in.saturating_add(fade_out) > self.duration_us {
+            return invalid("Fades cannot be longer than the clip.");
+        }
+        Ok(())
+    }
+
     pub fn end_us(&self) -> Micros {
         self.start_us + self.duration_us
     }
@@ -198,12 +205,8 @@ impl Clip {
         if self.source_in_us.checked_add(self.duration_us).is_none() {
             return invalid("The clip extends beyond the supported source range.");
         }
-        if !GAIN_DB_RANGE.contains(&self.gain_db) {
-            return invalid("Clip gain must be between −60 and +24 dB.");
-        }
-        if self.fade_in_us.saturating_add(self.fade_out_us) > self.duration_us {
-            return invalid("Fades cannot be longer than the clip.");
-        }
+        command::check_gain(self.gain_db)?;
+        self.check_fades(self.fade_in_us, self.fade_out_us)?;
         self.performance
             .as_ref()
             .map_or(Ok(()), Performance::validate)
@@ -291,9 +294,7 @@ impl Track {
         if self.name.trim().is_empty() || self.name.chars().count() > 100 {
             return invalid("A track needs a name of up to 100 characters.");
         }
-        if !GAIN_DB_RANGE.contains(&self.gain_db) {
-            return invalid("Track gain must be between −60 and +24 dB.");
-        }
+        command::check_gain(self.gain_db)?;
         self.tone.validate()?;
         if self.kind != TrackKind::Narration && self.clips.iter().any(|c| c.performance.is_some()) {
             return invalid("Only narration clips have a performance.");
