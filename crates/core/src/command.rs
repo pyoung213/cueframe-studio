@@ -1,10 +1,22 @@
-use crate::{EditError, Micros, Performance, Project, Speaker};
+use crate::{EditError, Micros, Performance, Project, Speaker, TrackKind, invalid};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    AddTrack {
+        kind: TrackKind,
+        name: String,
+    },
+    RenameTrack {
+        track: Uuid,
+        name: String,
+    },
+    ReorderTrack {
+        track: Uuid,
+        index: usize,
+    },
     SetSpeaker {
         speaker: Speaker,
     },
@@ -44,6 +56,29 @@ impl Project {
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         let mut result = CommandResult::default();
         match command {
+            Command::AddTrack { kind, name } => {
+                result.created.push(self.add_track(kind, &name)?);
+            }
+            Command::RenameTrack { track, name } => {
+                let target = self.track_mut(track)?;
+                let original = std::mem::replace(&mut target.name, name);
+                if let Err(error) = target.validate() {
+                    target.name = original;
+                    return Err(error);
+                }
+            }
+            Command::ReorderTrack { track, index } => {
+                if index >= self.tracks.len() {
+                    return invalid("Choose a position in the track list.");
+                }
+                let from = self
+                    .tracks
+                    .iter()
+                    .position(|lane| lane.id == track)
+                    .ok_or(EditError::TrackNotFound(track))?;
+                let lane = self.tracks.remove(from);
+                self.tracks.insert(index, lane);
+            }
             Command::SetSpeaker { speaker } => {
                 let id = speaker.id;
                 let creating = !self.cast.iter().any(|role| role.id == id);

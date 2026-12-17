@@ -111,6 +111,8 @@ struct Studio {
     narration: narration::Narration,
     voices: voices::Voices,
     selected: Option<ClipRef>,
+    track_editor: Option<(Uuid, String)>,
+    adding_track: bool,
     playhead: Micros,
     px_per_s: f32,
     playing: Option<Playing>,
@@ -143,6 +145,9 @@ enum Message {
     Adjust(Adjust),
     AdjustDone,
     Mute(Uuid),
+    TrackEditor(Option<(Uuid, String)>),
+    NewTrack,
+    TrackCommand(Command),
     EditNarration,
     Export,
     ExportTo(Option<PathBuf>),
@@ -182,6 +187,8 @@ impl Studio {
             narration: narration::Narration::new(),
             voices: voices::Voices::new(),
             selected: None,
+            track_editor: None,
+            adding_track: false,
             playhead: 0,
             px_per_s: 40.0,
             playing: None,
@@ -352,6 +359,27 @@ impl Studio {
                     self.commit(before);
                 }
             }
+            Message::TrackEditor(editor) => {
+                self.adding_track = false;
+                self.track_editor = editor;
+            }
+            Message::NewTrack => {
+                self.track_editor = None;
+                self.adding_track = true;
+            }
+            Message::TrackCommand(command) => {
+                let reorder = matches!(command, Command::ReorderTrack { .. });
+                if let Some(result) = self.command(command)
+                    && !reorder
+                {
+                    self.adding_track = false;
+                    self.track_editor = result
+                        .created
+                        .first()
+                        .and_then(|id| self.project.track(*id).ok())
+                        .map(|track| (track.id, track.name.clone()));
+                }
+            }
             Message::Mute(track) => {
                 self.edit(|p| {
                     let found = p
@@ -498,6 +526,8 @@ impl Studio {
         self.stop();
         self.dir = dir;
         self.project = project;
+        self.track_editor = None;
+        self.adding_track = false;
         self.history.clear();
         self.future.clear();
         self.before = None;
@@ -580,6 +610,8 @@ impl Studio {
     }
 
     fn after_history(&mut self) {
+        self.track_editor = None;
+        self.adding_track = false;
         if self.selected.is_some_and(|s| self.clip(s).is_none()) {
             self.selected = None;
         }
@@ -637,6 +669,8 @@ impl Studio {
     }
 
     fn gesture(&mut self, gesture: Gesture) {
+        self.track_editor = None;
+        self.adding_track = false;
         match gesture {
             Gesture::Select(clip) => self.selected = Some(clip),
             Gesture::Background(at) => {
@@ -1011,12 +1045,25 @@ impl Studio {
         let lanes =
             Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
         let headers = self.project.tracks.iter().fold(
-            column![Space::new().height(timeline::RULER_H)],
+            column![
+                button(text("+ Track").size(12))
+                    .style(style::ghost)
+                    .height(timeline::RULER_H)
+                    .on_press(Message::NewTrack)
+            ],
             |c, track| {
                 c.push(
                     container(
                         column![
-                            text(&track.name).size(13).font(style::BOLD),
+                            button(
+                                text(&track.name)
+                                    .size(13)
+                                    .font(style::BOLD)
+                                    .wrapping(iced::widget::text::Wrapping::None)
+                            )
+                            .padding(0)
+                            .style(style::ghost)
+                            .on_press(Message::TrackEditor(Some((track.id, track.name.clone())))),
                             button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
                                 .padding([2, 8])
                                 .style(style::chip(track.muted))
@@ -1080,7 +1127,7 @@ impl Studio {
         let main = column![
             self.preview_view(),
             container(transport).padding([8, 16]),
-            timeline,
+            scrollable(timeline).height((height + 12.0).min(340.0)),
         ];
         row![container(main).width(Length::Fill), self.inspector()].into()
     }
@@ -1126,7 +1173,65 @@ impl Studio {
     }
 
     fn inspector(&self) -> Element<'_, Message> {
-        let parts = if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
+        let parts = if self.adding_track {
+            [
+                TrackKind::Video,
+                TrackKind::Narration,
+                TrackKind::Music,
+                TrackKind::Recording,
+            ]
+            .into_iter()
+            .fold(
+                column![style::heading("Add track")].spacing(10),
+                |panel, kind| {
+                    let name = format!("{kind:?}");
+                    panel.push(
+                        button(text(name.clone()))
+                            .style(style::ghost)
+                            .on_press(Message::TrackCommand(Command::AddTrack { kind, name })),
+                    )
+                },
+            )
+            .push(
+                button("Cancel")
+                    .style(style::ghost)
+                    .on_press(Message::TrackEditor(None)),
+            )
+        } else if let Some((id, name)) = &self.track_editor
+            && let Some(index) = self.project.tracks.iter().position(|track| track.id == *id)
+        {
+            let track = *id;
+            let save = Message::TrackCommand(Command::RenameTrack {
+                track,
+                name: name.trim().to_owned(),
+            });
+            let reorder = |index| Message::TrackCommand(Command::ReorderTrack { track, index });
+            column![
+                style::heading("Track"),
+                text_input("Name", name)
+                    .padding(8)
+                    .on_input(move |value| Message::TrackEditor(Some((track, value))))
+                    .on_submit(save.clone()),
+                row![
+                    button("Move up")
+                        .style(style::ghost)
+                        .on_press_maybe(index.checked_sub(1).map(reorder)),
+                    button("Move down").style(style::ghost).on_press_maybe(
+                        (index + 1 < self.project.tracks.len()).then(|| reorder(index + 1))
+                    )
+                ]
+                .spacing(8),
+                row![
+                    button("Close")
+                        .style(style::ghost)
+                        .on_press(Message::TrackEditor(None)),
+                    button("Save name").style(style::primary).on_press(save)
+                ]
+                .spacing(8),
+                track_panel(&self.project.tracks[index])
+            ]
+            .spacing(12)
+        } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
             self.clip_panel(track, clip)
         } else {
             {

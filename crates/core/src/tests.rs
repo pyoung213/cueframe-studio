@@ -312,3 +312,55 @@ fn migration_uses_explicit_profile_links_only_and_preserves_narration() {
         );
     }
 }
+
+#[test]
+fn reordering_preserves_the_entire_lane_and_rejected_edits_change_nothing() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    project.tracks[1].muted = true;
+    project.tracks[1].gain_db = -3.0;
+    let added = project
+        .apply(Command::AddTrack {
+            kind: TrackKind::Video,
+            name: "Overlay".into(),
+        })
+        .unwrap()
+        .created[0];
+    project
+        .apply(Command::RenameTrack {
+            track,
+            name: "Host".into(),
+        })
+        .unwrap();
+    let before = project.clone();
+    project
+        .apply(Command::ReorderTrack { track, index: 4 })
+        .unwrap();
+    assert_eq!(project.tracks[4], before.tracks[1]);
+    assert!(
+        project
+            .apply(Command::Move {
+                track,
+                clip,
+                to: added,
+                start_us: 0
+            })
+            .is_err()
+    );
+    assert!(
+        project
+            .apply(Command::RenameTrack {
+                track,
+                name: " ".into()
+            })
+            .is_err()
+    );
+    assert!(
+        project
+            .apply(Command::ReorderTrack { track, index: 5 })
+            .is_err()
+    );
+    project
+        .apply(Command::ReorderTrack { track, index: 1 })
+        .unwrap();
+    assert_eq!(project, before);
+}

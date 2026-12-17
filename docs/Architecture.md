@@ -75,7 +75,10 @@ it on quit.
 Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same
 type with a snake-case `command` tag, track and clip UUIDs, and microsecond positions.
 Split returns the right clip ID in `created`. Move, trim and delete return an empty list.
-The core rejects invalid edits before they reach the app’s undo history or autosave.
+AddTrack returns the new track ID. RenameTrack and ReorderTrack address a stable track ID,
+with a zero-based destination index for reorder. Choose **+ Track** to add a lane or click its
+name to open the track inspector without changing the playhead or selected clip. Lane labels
+and clips scroll vertically together. The core rejects invalid edits before history or autosave.
 
 ## Timeline model
 
