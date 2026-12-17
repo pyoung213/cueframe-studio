@@ -180,8 +180,12 @@ pub fn add_wav(dir: &Path, name: &str, bytes: &[u8]) -> Result<(Asset, Pcm), Str
     let file = format!("{}.wav", id.simple());
     let path = media_dir(dir).join(&file);
     std::fs::create_dir_all(media_dir(dir)).map_err(|e| e.to_string())?;
-    std::fs::write(&path, bytes).map_err(|e| format!("Could not store the take: {e}"))?;
-    let pcm = media::decode(&path)?;
+    let pcm = std::fs::write(&path, bytes)
+        .map_err(|error| format!("Could not store the take: {error}"))
+        .and_then(|()| media::decode(&path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })?;
     let asset = Asset {
         id,
         name: name.chars().take(200).collect(),
@@ -195,6 +199,19 @@ pub fn add_wav(dir: &Path, name: &str, bytes: &[u8]) -> Result<(Asset, Pcm), Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unreadable_take_leaves_existing_media_alone() {
+        let dir = std::env::temp_dir().join(format!("cueframe-media-{}", Uuid::new_v4()));
+        let media = media_dir(&dir);
+        std::fs::create_dir_all(&media).unwrap();
+        let original = media.join("previous.wav");
+        std::fs::write(&original, b"previous take").unwrap();
+        assert!(add_wav(&dir, "Broken", b"invalid wave").is_err());
+        assert_eq!(std::fs::read_dir(&media).unwrap().count(), 1);
+        assert_eq!(std::fs::read(original).unwrap(), b"previous take");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn folder_names_are_readable_and_unique() {
