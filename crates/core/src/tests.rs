@@ -215,3 +215,48 @@ fn extreme_cut_positions_are_refused_without_overflow_or_mutation() {
     project.tracks[1].clips[0].source_in_us = Micros::MAX;
     assert!(project.validate().is_err());
 }
+
+#[test]
+fn serialized_timeline_edits_match_typed_edits_and_report_the_new_half() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let split = serde_json::json!({"command":"split","track":track,"clip":clip,"at_us":6*S});
+    let result = project
+        .apply(serde_json::from_value(split).unwrap())
+        .unwrap();
+    let right = project.tracks[1].clips[1].id;
+    assert_eq!(result.created, vec![right]);
+    let mut typed = project.clone();
+    for command in [
+        Command::Trim {
+            track,
+            clip: right,
+            start_us: 7 * S,
+            end_us: 10 * S,
+        },
+        Command::Move {
+            track,
+            clip: right,
+            to: track,
+            start_us: 11 * S,
+        },
+        Command::Delete { track, clip },
+    ] {
+        let bytes = serde_json::to_vec(&command).unwrap();
+        let decoded = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            project.apply(decoded).unwrap(),
+            typed.apply(command).unwrap()
+        );
+        assert_eq!(project, typed);
+    }
+    let refused = project
+        .apply(Command::Move {
+            track,
+            clip: right,
+            to: project.tracks[0].id,
+            start_us: 0,
+        })
+        .unwrap_err();
+    assert!(matches!(refused, EditError::WrongTrackKind { .. }));
+    assert_eq!(project, typed);
+}

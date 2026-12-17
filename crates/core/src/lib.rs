@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+mod command;
 pub mod performance;
 mod tone;
 
+pub use command::{Command, CommandResult};
 pub use performance::Performance;
 pub use tone::Tone;
 

@@ -17,7 +17,9 @@ mod style;
 mod timeline;
 mod voices;
 
-use cueframe_core::{AssetKind, Clip, EditError, Media, Micros, Project, TrackKind};
+use cueframe_core::{
+    AssetKind, Clip, Command, CommandResult, EditError, Media, Micros, Project, TrackKind,
+};
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{
     Space, button, canvas, center, column, container, image, row, scrollable, slider, text,
@@ -310,21 +312,22 @@ impl Studio {
             }
             Message::Zoom(px) => self.px_per_s = px.clamp(5.0, 400.0),
             Message::Split => {
-                if let Some(selected) = self.selected {
-                    let at = self.playhead;
-                    if let Some(right) =
-                        self.edit(|p| p.split_clip(selected.track, selected.clip, at))
-                    {
-                        self.selected = Some(ClipRef {
-                            track: selected.track,
-                            clip: right,
-                        });
-                    }
+                if let Some(ClipRef { track, clip }) = self.selected
+                    && let Some(result) = self.command(Command::Split {
+                        track,
+                        clip,
+                        at_us: self.playhead,
+                    })
+                    && let Some(&right) = result.created.first()
+                {
+                    self.selected = Some(ClipRef { track, clip: right });
                 }
             }
             Message::Delete => {
-                if let Some(selected) = self.selected.take() {
-                    self.edit(|p| p.remove_clip(selected.track, selected.clip));
+                if let Some(ClipRef { track, clip }) = self.selected
+                    && self.command(Command::Delete { track, clip }).is_some()
+                {
+                    self.selected = None;
                 }
             }
             Message::Undo => {
@@ -629,6 +632,10 @@ impl Studio {
         }
     }
 
+    fn command(&mut self, command: Command) -> Option<CommandResult> {
+        self.edit(|project| project.apply(command))
+    }
+
     fn gesture(&mut self, gesture: Gesture) {
         match gesture {
             Gesture::Select(clip) => self.selected = Some(clip),
@@ -639,7 +646,12 @@ impl Studio {
             Gesture::Seek(at) => self.seek(at),
             Gesture::Move { clip, to, start } => {
                 if self
-                    .edit(|p| p.move_clip(clip.track, clip.clip, to, start))
+                    .command(Command::Move {
+                        track: clip.track,
+                        clip: clip.clip,
+                        to,
+                        start_us: start,
+                    })
                     .is_some()
                 {
                     self.selected = Some(ClipRef {
@@ -649,7 +661,12 @@ impl Studio {
                 }
             }
             Gesture::Trim { clip, start, end } => {
-                self.edit(|p| p.trim_clip(clip.track, clip.clip, start, end));
+                self.command(Command::Trim {
+                    track: clip.track,
+                    clip: clip.clip,
+                    start_us: start,
+                    end_us: end,
+                });
             }
         }
     }
@@ -750,7 +767,10 @@ impl Studio {
         let placed = self.edit(|p| {
             p.add_asset(asset)?;
             if let Some(t) = target {
-                p.remove_clip(t.track, t.clip)?;
+                p.apply(Command::Delete {
+                    track: t.track,
+                    clip: t.clip,
+                })?;
             }
             let mut clip = Clip::new(id, start, 0, len);
             clip.performance = Some(performance);

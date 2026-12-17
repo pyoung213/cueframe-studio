@@ -70,6 +70,13 @@ to a 32-bit float WAV. Changing anything while playing restarts the mix from the
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.
 
+## Timeline commands
+
+Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same
+type with a snake-case `command` tag, track and clip UUIDs, and microsecond positions.
+Split returns the right clip ID in `created`. Move, trim and delete return an empty list.
+The core rejects invalid edits before they reach the app’s undo history or autosave.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.
