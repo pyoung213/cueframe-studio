@@ -5,6 +5,7 @@
 - Prefer the smallest complete change. No abstractions for hypothetical implementations.
 - Read README.md and docs/Architecture.md first. docs/Roadmap.md links to planned work in GitHub Issues.
 - Keep the UI clean and simple: one timeline, one inspector, few modes. Add a control only when a user needs it.
+- For UI work, read docs/Design/README.md and the issue’s linked studies. Treat unapproved layouts as proposals.
 
 ## Architecture
 - `cueframe-core` owns project rules and timeline arithmetic. No I/O, no async, no platform code.
