@@ -245,6 +245,10 @@ impl Studio {
                             .voices_changed(&self.voices.profiles)
                             .map(Message::Narration),
                     ),
+                    Some(voices::Event::Replace(old, new)) => {
+                        self.edit(|project| project.replace_voice(&old, &new));
+                        tasks.push(self.refresh_voice_link());
+                    }
                     Some(voices::Event::Listen(audio)) => self.preview(audio.to_vec()),
                     None => {}
                 }
@@ -328,6 +332,7 @@ impl Studio {
                     self.future
                         .push(std::mem::replace(&mut self.project, previous));
                     self.after_history();
+                    return self.refresh_voice_link();
                 }
             }
             Message::Redo => {
@@ -335,6 +340,7 @@ impl Studio {
                     self.history
                         .push(std::mem::replace(&mut self.project, next));
                     self.after_history();
+                    return self.refresh_voice_link();
                 }
             }
             Message::Adjust(adjust) => self.adjust(adjust),
@@ -357,13 +363,13 @@ impl Studio {
             Message::EditNarration => {
                 let opened = self.selected.and_then(|target| {
                     let (_, clip) = self.clip(target)?;
-                    Some((target, clip.performance.clone()?))
+                    Some((target, clip.performance.clone()?, clip.voice_id.clone()))
                 });
-                if let Some((target, performance)) = opened {
+                if let Some((target, performance, voice_id)) = opened {
                     self.page = Page::Narration;
                     return self
                         .narration
-                        .open(performance, target)
+                        .open(performance, target, voice_id, &self.voices.profiles)
                         .map(Message::Narration);
                 }
             }
@@ -690,8 +696,26 @@ impl Studio {
         }
     }
 
-    fn place_take(&mut self, audio: &[u8], performance: cueframe_core::Performance, voice: &str) {
-        let name = if voice.is_empty() {
+    fn refresh_voice_link(&mut self) -> Task<Message> {
+        let Some(target) = self.narration.target else {
+            return Task::none();
+        };
+        let Some((_, clip)) = self.clip(target) else {
+            return Task::none();
+        };
+        let id = clip.voice_id.clone();
+        self.narration
+            .relink(id, &self.voices.profiles)
+            .map(Message::Narration)
+    }
+
+    fn place_take(
+        &mut self,
+        audio: &[u8],
+        performance: cueframe_core::Performance,
+        voice: &engine::Profile,
+    ) {
+        let name = if voice.name.is_empty() {
             "Narration".to_owned()
         } else {
             format!("Narration · {voice}")
@@ -730,6 +754,7 @@ impl Studio {
             }
             let mut clip = Clip::new(id, start, 0, len);
             clip.performance = Some(performance);
+            clip.voice_id = Some(voice.id.clone());
             p.insert_clip(track, Media::Audio, clip)
         });
         if let Some(clip) = placed {
@@ -818,7 +843,7 @@ impl Studio {
                 .map(Message::Narration),
             Page::Voices => self
                 .voices
-                .view(matches!(self.engine, EngineState::Ready))
+                .view(matches!(self.engine, EngineState::Ready), &self.project)
                 .map(Message::Voices),
             Page::Projects => self.projects(),
         };

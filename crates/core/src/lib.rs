@@ -11,7 +11,7 @@ pub use performance::Performance;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -154,6 +154,8 @@ pub struct Clip {
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
 }
 
 impl Clip {
@@ -173,6 +175,7 @@ impl Clip {
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
+            voice_id: None,
         }
     }
 
@@ -509,6 +512,18 @@ impl Project {
         Ok(())
     }
 
+    pub fn replace_voice(&mut self, previous: &str, replacement: &str) -> Result<(), EditError> {
+        if replacement.trim().is_empty() {
+            return invalid("Choose a replacement voice.");
+        }
+        for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
+            if clip.voice_id.as_deref() == Some(previous) {
+                clip.voice_id = Some(replacement.to_owned());
+            }
+        }
+        Ok(())
+    }
+
     /// Reads a project file. Newer formats are refused before decoding so they are never rewritten.
     pub fn from_json(bytes: &[u8]) -> Result<Self, EditError> {
         #[derive(Deserialize)]
@@ -517,11 +532,14 @@ impl Project {
         }
         let header: Header =
             serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
-        if header.schema_version != SCHEMA_VERSION {
+        if !(1..=SCHEMA_VERSION).contains(&header.schema_version) {
             return Err(EditError::UnsupportedSchema(header.schema_version));
         }
-        let project: Self =
+        let mut project: Self =
             serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
+        if header.schema_version == 1 {
+            project.schema_version = 2;
+        }
         project.validate()?;
         Ok(project)
     }

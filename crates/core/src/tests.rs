@@ -182,3 +182,20 @@ fn media_must_stay_inside_the_project() {
     project.add_asset(song.clone()).unwrap();
     assert!(project.add_asset(song).is_err());
 }
+
+#[test]
+fn old_projects_have_no_guessed_voice_and_relinking_keeps_audio() {
+    let (project, _, _) = project_with_narration_clip();
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 1.into();
+    let mut migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated, project);
+    migrated.tracks[1].clips[0].voice_id = Some("missing".into());
+    let mut expected = migrated.clone();
+    expected.tracks[1].clips[0].voice_id = Some("replacement".into());
+    migrated.replace_voice("missing", "replacement").unwrap();
+    assert_eq!(
+        Project::from_json(&migrated.to_json().unwrap()).unwrap(),
+        expected
+    );
+}

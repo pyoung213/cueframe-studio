@@ -79,7 +79,11 @@ whole or leaves the project unchanged. Trimming a clip's start moves its source 
 and cannot reach before the source. A track can name one effect chain.
 
 Project and chain files carry a `schema_version`. A newer version is refused before decoding,
-so it is never rewritten.
+so it is never rewritten. Project schema 2 stores the engine profile ID on generated clips.
+Schema 1 opens with no inferred voice. The library previews a fresh line and renames a saved
+profile by ID across projects. Replace and Relink change matching IDs in the open project as
+one undoable edit, leaving the media and timing untouched. Missing voices are never silently
+replaced with the first available profile.
 
 ## Effect chains
 

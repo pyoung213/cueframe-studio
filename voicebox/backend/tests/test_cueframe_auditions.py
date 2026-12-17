@@ -54,3 +54,14 @@ def test_discard_and_interruption_only_remove_private_auditions(session, tmp_pat
     asyncio.run(profiles.clear_interrupted_auditions(session))
     assert not (tmp_path / second.id).exists()
     assert {p.id for p in session.query(VoiceProfile)} == {saved.id, hidden.id}
+
+
+def test_rename_preserves_id_and_metadata_in_another_session(session):
+    from backend.routes.profiles import rename_voice
+
+    original = models.VoiceProfileCreate(name="Initial", language="fr", description="Unchanged")
+    voice = asyncio.run(profiles.create_profile(original, session))
+    asyncio.run(rename_voice(voice.id, models.VoiceProfileCreate(name="New"), session))
+    with Session(session.get_bind()) as reopened:
+        saved, = asyncio.run(profiles.list_profiles(reopened))
+        assert (saved.id, saved.name, saved.language, saved.description) == (voice.id, "New", "fr", "Unchanged")

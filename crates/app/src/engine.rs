@@ -399,3 +399,15 @@ pub async fn delete_voice(id: String) -> Result<(), String> {
         .await
         .map(drop)
 }
+
+pub async fn rename_voice(id: String, name: String) -> Result<Profile, String> {
+    send(
+        reqwest::Client::new()
+            .patch(format!("{BASE}/profiles/{id}/name"))
+            .json(&json!({"name":name})),
+    )
+    .await?
+    .json()
+    .await
+    .map_err(|error| error.to_string())
+}

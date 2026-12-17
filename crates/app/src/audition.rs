@@ -201,7 +201,7 @@ impl Line {
     }
 }
 
-async fn render(
+pub async fn render(
     voice: Profile,
     performance: Performance,
 ) -> Result<(Vec<u8>, Vec<String>), GenerateError> {

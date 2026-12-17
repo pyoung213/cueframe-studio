@@ -7,7 +7,7 @@ the shipped app must allow that.
 
 | Path | From | Licence | Notes |
 |---|---|---|---|
-| `voicebox/` | github.com/jamiepine/voicebox at `3448b18eb769349bf64a1e54737aa368a1446678` (2026-12-16, v0.7.1), without history | MIT (source) | Keep `voicebox/LICENSE` and the copyright notice in the shipped app's credits. Modified here: rebrand, update checks off, LLM from the environment, reasoning-model requests, transcript correction, private voice auditions, hosted transcription (`CUEFRAME_TRANSCRIBE_MODEL`) |
+| `voicebox/` | github.com/jamiepine/voicebox at `3448b18eb769349bf64a1e54737aa368a1446678` (2026-12-16, v0.7.1), without history | MIT (source) | Keep `voicebox/LICENSE` and the copyright notice in the shipped app's credits. Modified here: rebrand, update checks off, LLM from the environment, reasoning-model requests, transcript correction, private voice auditions and name-only profile updates, hosted transcription (`CUEFRAME_TRANSCRIBE_MODEL`) |
 | `crates/dsp`, `fixtures/` | audio-platform `plugins/dsp` and `fixtures/` at `b2e3c58` | Owner's own code | Same author; no third-party code |
 
 ## Voicebox components that cannot ship as they are

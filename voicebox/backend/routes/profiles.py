@@ -162,6 +162,21 @@ async def get_profile(
     return profile
 
 
+@router.patch("/profiles/{profile_id}/name", response_model=models.VoiceProfileResponse)
+async def rename_voice(profile_id: str, data: models.VoiceProfileCreate, db: Session = Depends(get_db)):
+    profile = db.query(DBVoiceProfile).filter_by(id=profile_id, dub_project_id=None).first()
+    if profile is None:
+        raise HTTPException(status_code=404, detail="Voice not found")
+    name = data.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Give the voice a name")
+    if name != profile.name and db.query(DBVoiceProfile).filter_by(name=name).first():
+        raise HTTPException(status_code=409, detail="That name is already in use")
+    profile.name = name
+    db.commit()
+    return _profile_to_response(profile)
+
+
 @router.put("/profiles/{profile_id}", response_model=models.VoiceProfileResponse)
 async def update_profile(
     profile_id: str,

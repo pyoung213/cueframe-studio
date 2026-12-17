@@ -57,6 +57,8 @@ pub struct Narration {
     /// The narration clip being edited, if it was opened from the timeline.
     pub target: Option<ClipRef>,
     voice: Option<Profile>,
+    linked_id: Option<String>,
+    take_voice: Option<Profile>,
     mode: Mode,
     words: text_editor::Content,
     shown: text_editor::Content,
@@ -102,7 +104,7 @@ pub enum Event {
     Place {
         audio: Arc<Vec<u8>>,
         performance: Performance,
-        voice: String,
+        voice: Profile,
     },
 }
 
@@ -112,6 +114,8 @@ impl Narration {
             ready: false,
             target: None,
             voice: None,
+            linked_id: None,
+            take_voice: None,
             mode: Mode::Write,
             words: text_editor::Content::new(),
             shown: text_editor::Content::new(),
@@ -128,10 +132,16 @@ impl Narration {
     }
 
     /// Opens a narration clip's script for another take.
-    pub fn open(&mut self, performance: Performance, target: ClipRef) -> Task<Message> {
+    pub fn open(
+        &mut self,
+        performance: Performance,
+        target: ClipRef,
+        linked_id: Option<String>,
+        voices: &[Profile],
+    ) -> Task<Message> {
         *self = Self {
             ready: self.ready,
-            voice: self.voice.take(),
+            linked_id,
             target: Some(target),
             words: text_editor::Content::with_text(&performance.plain_text()),
             performance,
@@ -139,12 +149,25 @@ impl Narration {
             ..Self::new()
         };
         self.refresh();
-        self.check()
+        self.voices_changed(voices)
+    }
+
+    pub fn relink(&mut self, id: Option<String>, voices: &[Profile]) -> Task<Message> {
+        self.linked_id = id;
+        self.voice = None;
+        self.voices_changed(voices)
     }
 
     pub fn voices_changed(&mut self, voices: &[Profile]) -> Task<Message> {
-        let keep = self.voice.as_ref().filter(|v| voices.contains(v)).cloned();
-        self.voice = keep.or_else(|| voices.first().cloned());
+        let selected = self
+            .linked_id
+            .as_ref()
+            .or_else(|| self.voice.as_ref().map(|voice| &voice.id));
+        self.voice = match selected {
+            Some(id) => voices.iter().find(|voice| &voice.id == id).cloned(),
+            None if self.target.is_none() => voices.first().cloned(),
+            None => None,
+        };
         self.check()
     }
 
@@ -156,6 +179,7 @@ impl Narration {
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
             Message::PickVoice(voice) => {
+                self.linked_id = Some(voice.id.clone());
                 self.voice = Some(voice);
                 self.check()
             }
@@ -276,14 +300,11 @@ impl Narration {
                 Task::none()
             }
             Message::Place => {
-                if let Take::Ready(audio) = &self.take {
+                if let (Take::Ready(audio), Some(voice)) = (&self.take, &self.take_voice) {
                     let event = Event::Place {
                         audio: audio.clone(),
                         performance: self.performance.clone(),
-                        voice: self
-                            .voice
-                            .as_ref()
-                            .map_or_else(String::new, |v| v.name.clone()),
+                        voice: voice.clone(),
                     };
                     return (Task::none(), Some(event));
                 }
@@ -431,6 +452,7 @@ impl Narration {
             return Task::none();
         }
         self.notice = None;
+        self.take_voice = Some(voice.clone());
         self.take = Take::Queuing;
         Task::perform(
             engine::generate(voice, self.performance.clone()),
@@ -475,7 +497,11 @@ impl Narration {
         let voice = row![
             text("Voice").size(13).color(style::MUTED),
             pick_list(voices, self.voice.clone(), Message::PickVoice)
-                .placeholder("Add a voice under Voices")
+                .placeholder(if self.target.is_some() {
+                    "Choose a voice to relink"
+                } else {
+                    "Add a voice under Voices"
+                })
                 .width(240),
             Space::new().width(Length::Fill),
             tabs,
