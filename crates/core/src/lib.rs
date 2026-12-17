@@ -15,7 +15,7 @@ pub use performance::Performance;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -215,6 +215,8 @@ pub struct Track {
     pub id: Uuid,
     pub name: String,
     pub kind: TrackKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<Uuid>,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
@@ -233,6 +235,7 @@ impl Track {
             id: Uuid::new_v4(),
             name: name.to_owned(),
             kind,
+            speaker_id: None,
             muted: false,
             gain_db: 0.0,
             tone: match kind {
@@ -257,6 +260,12 @@ impl Track {
     /// Inserts in start order, refusing any overlap.
     fn place(&mut self, clip: Clip) -> Result<(), EditError> {
         clip.validate()?;
+        if self.speaker_id.is_some()
+            && clip.speaker_id.is_some()
+            && clip.speaker_id != self.speaker_id
+        {
+            return invalid("This lane belongs to a different speaker.");
+        }
         if (clip.performance.is_some() || clip.speaker_id.is_some())
             && self.kind != TrackKind::Narration
         {
@@ -573,7 +582,10 @@ impl Project {
             serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
         if header.schema_version < 3 {
             project.migrate_cast();
-            project.schema_version = 3;
+        }
+        if header.schema_version < 4 {
+            project.migrate_lanes();
+            project.schema_version = 4;
         }
         project.validate()?;
         Ok(project)

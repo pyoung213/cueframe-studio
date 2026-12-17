@@ -364,3 +364,50 @@ fn reordering_preserves_the_entire_lane_and_rejected_edits_change_nothing() {
         .unwrap();
     assert_eq!(project, before);
 }
+
+#[test]
+fn alternating_speakers_reuse_lanes_and_replacement_keeps_the_original_slot() {
+    let mut project = Project::new("Interview");
+    let host = Speaker::new("Host".into(), Some("shared".into()));
+    let guest = Speaker::new("Guest".into(), host.voice_id.clone());
+    project.set_speaker(host.clone()).unwrap();
+    project.set_speaker(guest.clone()).unwrap();
+    let take = |speaker: Uuid, start, length| {
+        let mut clip = Clip::new(Uuid::new_v4(), start, 0, length);
+        clip.speaker_id = Some(speaker);
+        clip.performance = Some(Performance::from_text("Hello"));
+        clip
+    };
+    let first = project.place_narration(take(host.id, S, S), None).unwrap();
+    let second = project
+        .place_narration(take(guest.id, 2 * S, S), None)
+        .unwrap();
+    let third = project
+        .place_narration(take(host.id, 3 * S, S), None)
+        .unwrap();
+    assert_eq!(first.0, third.0);
+    assert_eq!(project.track(first.0).unwrap().name, "Host");
+    assert_eq!(project.track(second.0).unwrap().name, "Guest");
+    let mut reopened = Project::from_json(&project.to_json().unwrap()).unwrap();
+    assert!(
+        reopened
+            .place_narration(take(guest.id, 0, 3 * S), Some(first))
+            .is_err()
+    );
+    assert_eq!(project, reopened);
+    assert_eq!(
+        reopened
+            .place_narration(take(guest.id, 0, S), Some(first))
+            .unwrap(),
+        first
+    );
+    let replaced = &reopened.track(first.0).unwrap().clips[0];
+    assert_eq!((replaced.speaker_id, replaced.start_us), (Some(host.id), S));
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 3.into();
+    for lane in old["tracks"].as_array_mut().unwrap() {
+        lane.as_object_mut().unwrap().remove("speaker_id");
+    }
+    let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated, project);
+}

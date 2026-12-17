@@ -36,7 +36,7 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   it as an asset; audio is decoded once on import, so files that can't play are refused.
 - **Narration.** The performance editor: Write for the words, Direct for cues, feelings and pitch
   on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
-  word offsets). Generate asks the engine for a clean take; Place puts it on the Narration track
+  word offsets). Generate asks the engine for a clean take; Place routes it to the chosen speaker’s lane
   with its performance, or replaces the clip it was opened from.
 - **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice
   (`new_voice.rs`), one screen per step: **Record** from the default microphone (`record.rs`:
@@ -100,6 +100,11 @@ name, default delivery and optional reusable profile ID. Turns reference speaker
 carry their own performances. Opening schema 1 or 2 groups existing performed narration by lane
 and explicit profile link under anonymous numbered roles. It leaves unlinked voices unassigned
 and never derives identity from filenames. Existing rendered clips stay on their original lanes.
+
+Schema 4 links narration lanes to speaker IDs. Existing lanes with one unambiguous speaker
+keep their clips and settings. Mixed legacy lanes stay unassigned. A first take uses an empty
+unassigned narration lane or creates one. Later takes reuse the speaker’s lane. Replacement
+retains clip ID, speaker, position and gain. A conflict leaves the old take in place.
 
 ## Effect chains
 

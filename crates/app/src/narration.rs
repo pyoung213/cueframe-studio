@@ -5,10 +5,12 @@ use crate::engine::{self, GenerateError, MissingModel, Profile};
 use crate::script::{self, Mark, Script};
 use crate::style;
 use crate::timeline::ClipRef;
-use cueframe_core::Performance;
 use cueframe_core::performance::{Cue, Emotion, Part, Style};
+use cueframe_core::{Performance, Speaker};
 use iced::advanced::text::highlighter::Format;
-use iced::widget::{Space, button, column, container, pick_list, row, slider, text, text_editor};
+use iced::widget::{
+    Space, button, column, container, pick_list, row, slider, text, text_editor, text_input,
+};
 use iced::{Alignment, Element, Font, Length, Task, Theme, color};
 use std::ops::Range;
 use std::sync::Arc;
@@ -57,6 +59,8 @@ pub struct Narration {
     /// The narration clip being edited, if it was opened from the timeline.
     pub target: Option<ClipRef>,
     voice: Option<Profile>,
+    pub role: Option<Speaker>,
+    pub role_name: String,
     linked_id: Option<String>,
     take_voice: Option<Profile>,
     mode: Mode,
@@ -76,6 +80,9 @@ pub struct Narration {
 #[derive(Clone, Debug)]
 pub enum Message {
     PickVoice(Profile),
+    Role(Speaker, Option<Profile>),
+    RoleName(String),
+    NewRole,
     Mode(Mode),
     Write(text_editor::Action),
     Direct(text_editor::Action),
@@ -114,6 +121,8 @@ impl Narration {
             ready: false,
             target: None,
             voice: None,
+            role: None,
+            role_name: String::new(),
             linked_id: None,
             take_voice: None,
             mode: Mode::Write,
@@ -178,7 +187,25 @@ impl Narration {
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
+            Message::Role(role, voice) => {
+                self.linked_id.clone_from(&role.voice_id);
+                self.role = Some(role);
+                self.voice = voice;
+                self.take = Take::Empty;
+                self.check()
+            }
+            Message::RoleName(name) => {
+                self.role_name = name;
+                Task::none()
+            }
+            Message::NewRole => {
+                self.role = None;
+                self.role_name.clear();
+                self.take = Take::Empty;
+                Task::none()
+            }
             Message::PickVoice(voice) => {
+                self.take = Take::Empty;
                 self.linked_id = Some(voice.id.clone());
                 self.voice = Some(voice);
                 self.check()
@@ -325,8 +352,7 @@ impl Narration {
     /// Says the take is on the timeline now, as this clip.
     pub fn placed(&mut self, target: ClipRef) {
         self.target = Some(target);
-        self.notice =
-            Some("On the timeline. Shape its sound with the Narration track's tone knobs.".into());
+        self.notice = Some("On the timeline. Select the speaker lane to adjust its sound.".into());
     }
 
     fn sync_words(&mut self) {
@@ -460,7 +486,7 @@ impl Narration {
         )
     }
 
-    pub fn view<'a>(&'a self, voices: &'a [Profile]) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, voices: &'a [Profile], cast: &'a [Speaker]) -> Element<'a, Message> {
         let tabs = row![
             button(text("Write").size(13))
                 .padding([6, 14])
@@ -536,7 +562,11 @@ impl Narration {
                 "Select words to give them a feeling or pitch. Click between words to add a cue."
             }
         };
-        let mut main = column![title, voice, editor, style::label(hint)].spacing(14);
+        let mut main = column![title].spacing(14);
+        if self.target.is_none() {
+            main = main.push(self.speaker_picker(voices, cast));
+        }
+        main = main.push(voice).push(editor).push(style::label(hint));
         if self.mode == Mode::Direct {
             main = main.push(self.direction());
         }
@@ -548,6 +578,43 @@ impl Narration {
             self.take_panel()
         ]
         .into()
+    }
+
+    fn speaker_picker<'a>(
+        &'a self,
+        voices: &'a [Profile],
+        cast: &'a [Speaker],
+    ) -> Element<'a, Message> {
+        let mut roles = row![style::label("Speaker")]
+            .spacing(8)
+            .align_y(Alignment::Center);
+        if !cast.is_empty() {
+            roles = roles.push(
+                pick_list(cast, self.role.clone(), move |role: Speaker| {
+                    let profile = voices
+                        .iter()
+                        .find(|profile| Some(&profile.id) == role.voice_id.as_ref())
+                        .cloned();
+                    Message::Role(role, profile)
+                })
+                .placeholder("Choose speaker")
+                .width(180),
+            );
+        }
+        roles = if self.role.is_some() {
+            roles.push(
+                button("New speaker")
+                    .style(style::ghost)
+                    .on_press(Message::NewRole),
+            )
+        } else {
+            roles.push(
+                text_input("New speaker · defaults to voice name", &self.role_name)
+                    .padding(8)
+                    .on_input(Message::RoleName),
+            )
+        };
+        roles.into()
     }
 
     fn direction(&self) -> Element<'_, Message> {

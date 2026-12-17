@@ -91,10 +91,20 @@ impl Project {
             }
             turn.performance.validate()?;
         }
+        let mut lanes = HashSet::new();
         for track in &self.tracks {
+            if let Some(id) = track.speaker_id
+                && (!speakers.contains(&id)
+                    || track.kind != TrackKind::Narration
+                    || !lanes.insert(id))
+            {
+                return invalid("A project speaker can own one narration lane.");
+            }
             for clip in &track.clips {
                 if let Some(id) = clip.speaker_id
-                    && (track.kind != TrackKind::Narration || !speakers.contains(&id))
+                    && (track.kind != TrackKind::Narration
+                        || !speakers.contains(&id)
+                        || track.speaker_id.is_some_and(|owner| owner != id))
                 {
                     return invalid("A speaker must belong to the project and a narration lane.");
                 }
@@ -124,5 +134,100 @@ impl Project {
                 clip.speaker_id = Some(*id);
             }
         }
+    }
+}
+
+impl std::fmt::Display for Speaker {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.name)
+    }
+}
+
+impl Project {
+    pub(crate) fn migrate_lanes(&mut self) {
+        let mut assigned = HashSet::new();
+        for track in &mut self.tracks {
+            let mut speakers = track.clips.iter().filter_map(|clip| clip.speaker_id);
+            if let Some(id) = speakers.next()
+                && speakers.all(|other| other == id)
+                && assigned.insert(id)
+            {
+                track.speaker_id = Some(id);
+            }
+        }
+    }
+
+    pub fn speaker_for_take(&self, name: &str, voice_id: &str) -> Speaker {
+        self.cast
+            .iter()
+            .find(|role| role.name == name && role.voice_id.as_deref() == Some(voice_id))
+            .cloned()
+            .unwrap_or_else(|| Speaker::new(name.into(), Some(voice_id.into())))
+    }
+
+    fn speaker_lane(&mut self, id: Uuid) -> Result<Uuid, EditError> {
+        let role = self
+            .cast
+            .iter()
+            .find(|role| role.id == id)
+            .ok_or_else(|| EditError::Invalid("Choose a project speaker.".into()))?;
+        if let Some(lane) = self.tracks.iter().find(|lane| lane.speaker_id == Some(id)) {
+            return Ok(lane.id);
+        }
+        let name = role.name.clone();
+        if let Some(lane) = self.tracks.iter_mut().find(|track| {
+            track.kind == TrackKind::Narration
+                && track.speaker_id.is_none()
+                && track.clips.is_empty()
+        }) {
+            lane.name = name;
+            lane.speaker_id = Some(id);
+            return Ok(lane.id);
+        }
+        let lane = self.add_track(TrackKind::Narration, &name)?;
+        self.track_mut(lane)?.speaker_id = Some(id);
+        Ok(lane)
+    }
+
+    pub fn place_narration(
+        &mut self,
+        mut take: crate::Clip,
+        target: Option<(Uuid, Uuid)>,
+    ) -> Result<(Uuid, Uuid), EditError> {
+        let mut next = self.clone();
+        let lane = if let Some((track, clip)) = target {
+            let original = next.remove_clip(track, clip)?;
+            if original.performance.is_none() {
+                return invalid("The target is not a narration take.");
+            }
+            take.id = original.id;
+            take.start_us = original.start_us;
+            take.speaker_id = original.speaker_id;
+            take.gain_db = original.gain_db;
+            take.fade_in_us = original.fade_in_us.min(take.duration_us);
+            take.fade_out_us = original.fade_out_us.min(take.duration_us - take.fade_in_us);
+            track
+        } else {
+            let Some(speaker) = take.speaker_id else {
+                return invalid("Choose a speaker first.");
+            };
+            let lane = next.speaker_lane(speaker)?;
+            take.validate()?;
+            let track = next.track(lane)?;
+            if track
+                .clips
+                .iter()
+                .any(|clip| clip.start_us < take.end_us() && take.start_us < clip.end_us())
+            {
+                take.start_us = track.end_us();
+            }
+            lane
+        };
+        if take.performance.is_none() || next.track(lane)?.kind != TrackKind::Narration {
+            return invalid("Only a performed take can go on a narration lane.");
+        }
+        let clip = next.insert_clip(lane, crate::Media::Audio, take)?;
+        *self = next;
+        Ok((lane, clip))
     }
 }

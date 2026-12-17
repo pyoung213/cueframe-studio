@@ -525,6 +525,8 @@ impl Studio {
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
         self.stop();
         self.dir = dir;
+        self.narration = narration::Narration::new();
+        self.narration.ready = matches!(self.engine, EngineState::Ready);
         self.project = project;
         self.track_editor = None;
         self.adding_track = false;
@@ -771,17 +773,18 @@ impl Studio {
         } else {
             format!("Narration · {voice}")
         };
-        let target = self.narration.target.filter(|t| self.clip(*t).is_some());
-        let Some(narration_track) = self
-            .project
-            .tracks
-            .iter()
-            .find(|t| t.kind == TrackKind::Narration)
-            .map(|t| t.id)
-        else {
-            self.notice = Some("This project has no Narration track.".into());
-            return;
+        let target = self.narration.target.map(|at| (at.track, at.clip));
+        let role_name = self.narration.role_name.trim();
+        let role_name = if role_name.is_empty() {
+            voice.name.as_str()
+        } else {
+            role_name
         };
+        let role = self
+            .narration
+            .role
+            .clone()
+            .unwrap_or_else(|| self.project.speaker_for_take(role_name, &voice.id));
         let (asset, pcm) = match store::add_wav(&self.dir, &name, audio) {
             Ok(stored) => stored,
             Err(error) => {
@@ -789,34 +792,29 @@ impl Studio {
                 return;
             }
         };
-        let (id, len) = (asset.id, asset.duration_us.unwrap_or(IMAGE_US));
-        self.audio.insert(id, Arc::new(pcm));
-        let (track, start) = match target {
-            Some(t) => (t.track, self.clip(t).map_or(0, |(_, c)| c.start_us)),
-            None => (
-                narration_track,
-                self.free_start(narration_track, self.playhead, len),
-            ),
-        };
-        let speaker_id = target.and_then(|at| self.clip(at)?.1.speaker_id);
-        let placed = self.edit(|p| {
-            p.add_asset(asset)?;
-            if let Some(t) = target {
-                p.apply(Command::Delete {
-                    track: t.track,
-                    clip: t.clip,
-                })?;
+        let id = asset.id;
+        let path = store::media_path(&self.dir, &asset);
+        let mut take = Clip::new(id, self.playhead, 0, asset.duration_us.unwrap_or_default());
+        take.performance = Some(performance);
+        take.voice_id = Some(voice.id.clone());
+        let placed = self.edit(|project| {
+            project.add_asset(asset)?;
+            if target.is_none() {
+                take.speaker_id = Some(role.id);
+                if !project.cast.iter().any(|speaker| speaker.id == role.id) {
+                    project.set_speaker(role)?;
+                }
             }
-            let mut clip = Clip::new(id, start, 0, len);
-            clip.performance = Some(performance);
-            clip.voice_id = Some(voice.id.clone());
-            clip.speaker_id = speaker_id;
-            p.insert_clip(track, Media::Audio, clip)
+            project.place_narration(take, target)
         });
-        if let Some(clip) = placed {
+        if let Some((track, clip)) = placed {
+            self.audio.insert(id, Arc::new(pcm));
+            self.restart();
             let at = ClipRef { track, clip };
             self.selected = Some(at);
             self.narration.placed(at);
+        } else {
+            let _ = std::fs::remove_file(path);
         }
     }
 
@@ -895,7 +893,7 @@ impl Studio {
             Page::Media => self.media(),
             Page::Narration => self
                 .narration
-                .view(&self.voices.profiles)
+                .view(&self.voices.profiles, &self.project.cast)
                 .map(Message::Narration),
             Page::Voices => self
                 .voices
