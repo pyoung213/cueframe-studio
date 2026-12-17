@@ -216,9 +216,40 @@ def validate_profile_engine(profile, engine: str) -> None:
         raise ValueError(f"Engine '{engine}' does not support cloned voice profiles")
 
 
+# Reuse the private clone owner field. Dub project IDs are UUIDs.
+AUDITION_OWNER = "cueframe:audition"
+
+
+def keep_audition(profile_id: str, db: Session) -> VoiceProfileResponse:
+    candidate = db.query(DBVoiceProfile).filter_by(id=profile_id, dub_project_id=AUDITION_OWNER)
+    has_sample = db.query(DBProfileSample).filter_by(profile_id=profile_id).exists()
+    candidate.filter(has_sample).update({"dub_project_id": None}, synchronize_session=False)
+    db.commit()
+    saved = db.query(DBVoiceProfile).filter_by(id=profile_id, dub_project_id=None).first()
+    if not saved:
+        raise ValueError("This audition is missing or has no sample.")
+    return _profile_to_response(saved)
+
+
+async def discard_audition(profile_id: str, db: Session) -> None:
+    # Take the SQLite write lock conditionally so a late discard cannot delete a kept voice.
+    candidate = db.query(DBVoiceProfile).filter_by(id=profile_id, dub_project_id=AUDITION_OWNER)
+    if candidate.update({"dub_project_id": AUDITION_OWNER}, synchronize_session=False):
+        await delete_profile(profile_id, db)
+    else:
+        db.rollback()
+
+
+async def clear_interrupted_auditions(db: Session) -> None:
+    pending = db.query(DBVoiceProfile.id).filter_by(dub_project_id=AUDITION_OWNER).all()
+    for (profile_id,) in pending:
+        await discard_audition(profile_id, db)
+
+
 async def create_profile(
     data: VoiceProfileCreate,
     db: Session,
+    *, audition: bool = False,
 ) -> VoiceProfileResponse:
     """
     Create a new voice profile.
@@ -262,6 +293,7 @@ async def create_profile(
     db_profile = DBVoiceProfile(
         id=str(uuid.uuid4()),
         name=data.name,
+        dub_project_id=AUDITION_OWNER if audition else None,
         description=data.description,
         language=data.language,
         voice_type=voice_type,

@@ -49,8 +49,11 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   corrections and retries over existing words require explicit review. A changed range keeps
   old text for reference only, while an unchanged range preserves the transcript. Name the voice; **Try it out**: the voice
   is created and says five fixed lines (plain, excited, calm, two semitones lower and higher)
-  through narration generation. Keep finishes; Discard deletes the voice and returns to the
-  words; Cancel deletes a voice still on trial.
+  through narration generation. Studio uses the engine’s existing hidden clone owner
+  field with a reserved non-UUID owner, `cueframe:audition`. Keep publishes the same profile
+  once a line is playable. Back removes the trial and retains the WAV and words. Discard exits
+  after cleanup. The engine removes interrupted trials on startup. Cleanup checks ownership
+  under a SQLite write lock so it cannot delete an already published profile.
 
 **Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is

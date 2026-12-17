@@ -348,15 +348,16 @@ pub async fn correct(text: String) -> Result<String, String> {
     Ok(corrected.text)
 }
 
-/// A new cloned voice from one recording and what it says. Nothing is left behind on failure.
+/// Create a private audition and upload the selected sample.
 pub async fn create_voice(
     name: String,
     sample: PathBuf,
     transcript: String,
 ) -> Result<Profile, String> {
+    let file = file_part(&sample)?;
     let client = reqwest::Client::new();
     let request = client
-        .post(format!("{BASE}/profiles"))
+        .post(format!("{BASE}/auditions"))
         .json(&json!({ "name": name, "language": "en", "voice_type": "cloned" }));
     let profile: Profile = send(request)
         .await?
@@ -364,7 +365,7 @@ pub async fn create_voice(
         .await
         .map_err(|e| e.to_string())?;
     let form = reqwest::multipart::Form::new()
-        .part("file", file_part(&sample)?)
+        .part("file", file)
         .text("reference_text", transcript);
     let added = send(
         client
@@ -373,10 +374,24 @@ pub async fn create_voice(
     )
     .await;
     if let Err(error) = added {
-        let _ = delete_voice(profile.id.clone()).await;
+        let _ = discard_audition(profile.id).await;
         return Err(error);
     }
     Ok(profile)
+}
+
+pub async fn keep_audition(id: String) -> Result<Profile, String> {
+    send(reqwest::Client::new().post(format!("{BASE}/auditions/{id}/keep")))
+        .await?
+        .json()
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn discard_audition(id: String) -> Result<(), String> {
+    send(reqwest::Client::new().delete(format!("{BASE}/auditions/{id}")))
+        .await
+        .map(drop)
 }
 
 pub async fn delete_voice(id: String) -> Result<(), String> {

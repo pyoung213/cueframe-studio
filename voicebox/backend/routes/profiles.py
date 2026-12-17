@@ -36,6 +36,30 @@ async def create_profile(
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@router.post("/auditions", response_model=models.VoiceProfileResponse)
+async def start_audition(data: models.VoiceProfileCreate, db: Session = Depends(get_db)):
+    if data.voice_type != "cloned":
+        raise HTTPException(status_code=400, detail="Only cloned voices can be auditioned here.")
+    try:
+        return await profiles.create_profile(data, db, audition=True)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@router.post("/auditions/{profile_id}/keep", response_model=models.VoiceProfileResponse)
+async def keep_audition(profile_id: str, db: Session = Depends(get_db)):
+    try:
+        return profiles.keep_audition(profile_id, db)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+
+@router.delete("/auditions/{profile_id}")
+async def discard_audition(profile_id: str, db: Session = Depends(get_db)):
+    await profiles.discard_audition(profile_id, db)
+    return {"ok": True}
+
+
 @router.get("/profiles", response_model=list[models.VoiceProfileResponse])
 async def list_profiles(db: Session = Depends(get_db)):
     """List all voice profiles."""

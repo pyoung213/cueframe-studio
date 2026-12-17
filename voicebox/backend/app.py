@@ -268,6 +268,9 @@ async def _run_startup(application: FastAPI) -> None:
 
         from .database import VoiceProfile as DBVoiceProfile, Generation as DBGeneration
 
+        from .services.profiles import clear_interrupted_auditions
+
+        await clear_interrupted_auditions(db)
         profile_count = db.query(DBVoiceProfile).count()
         generation_count = db.query(DBGeneration).count()
         logger.info("Profiles: %d, Generations: %d", profile_count, generation_count)

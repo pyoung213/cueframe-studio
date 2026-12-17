@@ -96,6 +96,8 @@ enum Busy {
     Fixing,
     Creating,
     Discarding,
+    Keeping,
+    Cancelling,
 }
 
 pub struct Flow {
@@ -144,6 +146,7 @@ pub enum Message {
     Downloaded(Result<bool, String>),
     Play(usize),
     Keep,
+    Kept(Result<Profile, String>),
     Discard,
     Discarded(Result<(), String>),
     Cancel,
@@ -552,48 +555,54 @@ impl Flow {
                 }
                 Task::none()
             }
-            Message::Keep => {
-                if let Step::Listen { voice, .. } = &self.step {
-                    let voice = voice.clone();
-                    self.remove_recording();
-                    return (Task::none(), Some(Event::Done(Some(voice))));
-                }
-                Task::none()
-            }
-            Message::Discard => {
-                if let Step::Listen { voice, .. } = &self.step {
-                    self.busy = Busy::Discarding;
-                    Task::perform(engine::delete_voice(voice.id.clone()), Message::Discarded)
-                } else {
-                    Task::none()
-                }
+            Message::Keep => self.finish_audition(Busy::Keeping),
+            Message::Kept(Ok(voice)) => return (Task::none(), Some(Event::Done(Some(voice)))),
+            Message::Discard => self.finish_audition(Busy::Discarding),
+            Message::Discarded(Ok(())) if self.busy == Busy::Cancelling => {
+                return (Task::none(), Some(Event::Done(None)));
             }
             Message::Discarded(Ok(())) => {
-                // Back to the words, to adjust them or the recording and try again.
                 self.busy = Busy::Idle;
                 self.step = Step::Check;
                 Task::none()
             }
-            Message::Created(Err(error)) | Message::Discarded(Err(error)) => {
+            Message::Created(Err(error))
+            | Message::Discarded(Err(error))
+            | Message::Kept(Err(error)) => {
                 self.busy = Busy::Idle;
                 self.notice = Some(error);
                 Task::none()
             }
-            Message::Cancel => {
-                if let Step::Listen { voice, .. } = &self.step {
-                    // A voice still on trial is not kept.
-                    let id = voice.id.clone();
-                    self.remove_recording();
-                    return (
-                        Task::future(engine::delete_voice(id)).discard(),
-                        Some(Event::Done(None)),
-                    );
-                }
-                self.remove_recording();
-                return (Task::none(), Some(Event::Done(None)));
+            Message::Cancel if matches!(self.step, Step::Listen { .. }) => {
+                self.finish_audition(Busy::Cancelling)
             }
+            Message::Cancel => return (Task::none(), Some(Event::Done(None))),
         };
         (task, None)
+    }
+
+    fn finish_audition(&mut self, operation: Busy) -> Task<Message> {
+        let Step::Listen { voice, lines, .. } = &self.step else {
+            return Task::none();
+        };
+        if self.busy != Busy::Idle {
+            return Task::none();
+        }
+        self.notice = None;
+        if operation == Busy::Keeping {
+            if !lines.iter().any(|take| matches!(take, Take::Ready(_))) {
+                self.notice = Some("Wait for a playable line before keeping this voice.".into());
+                return Task::none();
+            }
+            self.busy = operation;
+            Task::perform(engine::keep_audition(voice.id.clone()), Message::Kept)
+        } else {
+            self.busy = operation;
+            Task::perform(
+                engine::discard_audition(voice.id.clone()),
+                Message::Discarded,
+            )
+        }
     }
 
     fn stop_recording(&mut self) -> Task<Message> {
@@ -677,9 +686,16 @@ impl Flow {
             row![
                 text("New voice").size(22).font(style::BOLD),
                 Space::new().width(Length::Fill),
-                button(text("Cancel").size(13))
-                    .style(style::ghost)
-                    .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Cancel)),
+                button(
+                    text(if matches!(self.step, Step::Listen { .. }) {
+                        "Discard"
+                    } else {
+                        "Cancel"
+                    })
+                    .size(13)
+                )
+                .style(style::ghost)
+                .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Cancel)),
             ]
             .align_y(Alignment::Center),
             steps,
@@ -816,7 +832,7 @@ impl Flow {
             Busy::Transcribing => "Writing down what the recording says…",
             Busy::Fixing => "Fixing the transcript…",
             Busy::Creating => "Making the voice…",
-            Busy::Idle | Busy::Discarding => {
+            Busy::Idle | Busy::Discarding | Busy::Keeping | Busy::Cancelling => {
                 "Listen, then make the words match the recording exactly, every um and uh included."
             }
         };
@@ -910,7 +926,7 @@ impl Flow {
         let mut body = column![
             style::heading(format!("Hear {}", voice.name)),
             style::label(
-                "The new voice says a few different lines. Keep it if it sounds right; discard it to adjust the words or the recording."
+                "This voice is private until you keep it. Go back to adjust the words or recording, or discard to leave."
             ),
         ]
         .spacing(12);
@@ -967,12 +983,15 @@ impl Flow {
         body.push(
             row![
                 Space::new().width(Length::Fill),
-                button(text("Discard").size(13))
+                button(text("Back").size(13))
                     .style(style::ghost)
                     .on_press_maybe(idle.then_some(Message::Discard)),
                 button(text("Keep voice").size(13))
                     .style(style::primary)
-                    .on_press_maybe(idle.then_some(Message::Keep)),
+                    .on_press_maybe(
+                        (idle && lines.iter().any(|take| matches!(take, Take::Ready(_))))
+                            .then_some(Message::Keep)
+                    ),
             ]
             .spacing(8),
         )
