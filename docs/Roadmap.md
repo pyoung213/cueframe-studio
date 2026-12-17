@@ -1,23 +1,25 @@
 # Roadmap
 
-Future work. Nothing here is implemented until it moves into the README's status table.
+[Open roadmap issues](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+sort%3Acreated-asc) are the source of truth for planned work.
+The [README](../README.md) describes what works today. Follow [AGENTS.md](../AGENTS.md) to claim and land work.
 
-1. **Video in the editor.** Decode video files for the Video track and the preview (platform
-   decoders or an LGPL ffmpeg build), with their sound on its own lane. Today the Video track
-   takes pictures and screenshots.
-2. **Recording.** Microphone recording onto My Voice and as a voice sample; noise cleanup.
-3. **Editor depth.** Track add/rename/reorder, clip colours and names, ripple delete, markers,
-   keyboard trimming, waveform cache on disk, per-track effect chain editor with presets.
-   A Cueframe icon and logo, our own update feed and signing key.
-4. **Captions.** From narration word timing, styled and burned in or exported as SRT/VTT.
-5. **Voice in the timeline.** Continuous narration across clips with word timing; generation
-   progress per clip; record and clean voice takes.
-6. **Capture and export.** Window capture per platform (ScreenCaptureKit, Windows Graphics Capture,
-   PipeWire); video composition and export; port Cueframe's Director framing and captions.
-7. **MCP.** Port Cueframe's agent tools onto the shared commands.
-8. **Rust inference.** Move TTS/STT into Rust (candle or ONNX Runtime) so voice works on iOS and
-   Android and the Python sidecar and its GPL parts leave the shipped app.
-9. **Release.** Signing and notarization per platform, licence review, updater.
+## Find work
 
-Mobile (iOS, Android) targets editing, review and recording first; screen capture of other apps and
-local voice generation follow platform limits and step 8.
+Groups organize related issues. Work can proceed across groups as soon as the dependencies
+in an issue are satisfied. Start with [shared commands](https://github.com/pyoung213/cueframe-studio/issues/1),
+[voice sample selection](https://github.com/pyoung213/cueframe-studio/issues/16) or [video decoding](https://github.com/pyoung213/cueframe-studio/issues/31).
+
+1. [Shared editing and MCP](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+01%22+sort%3Acreated-asc)
+2. [Voice creation and conversations](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+02%22+sort%3Acreated-asc)
+3. [Video, rendering and analysis](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+03%22+sort%3Acreated-asc)
+4. [Story, script and editor experience](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+04%22+sort%3Acreated-asc)
+5. [Capture and intelligent direction](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+05%22+sort%3Acreated-asc)
+6. [Review and alternate cuts](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+06%22+sort%3Acreated-asc)
+7. [Distribution, inference and mobile](https://github.com/pyoung213/cueframe-studio/issues?q=is%3Aissue+is%3Aopen+in%3Abody+%22Roadmap+%C2%B7+07%22+sort%3Acreated-asc)
+
+## New roadmap issues
+
+Use a short action title. Start the body with **Roadmap · 02 · Voice creation and conversations**
+or the matching group above, then **Depends on** with issue links or **None**.
+Describe the user outcome, scope, observable acceptance criteria and a failure case to verify.
+Split work that cannot land independently into linked steps. Keep progress in GitHub.
