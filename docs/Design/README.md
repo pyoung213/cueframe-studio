@@ -1,8 +1,23 @@
-# Cueframe design studies
+# Cueframe interface
 
-These are **proposals with sample data**. No direction has been approved. The [roadmap](../Roadmap.md) owns scope. See [the application status](../../README.md) for implemented behavior.
+**Hybrid is the approved direction.** Use Story for everyday editing, Canvas for focused sample selection and Studio’s inspector only when something needs adjusting. The screens below use sample data. The [roadmap](../Roadmap.md) owns scope. See [the application status](../../README.md) for implemented behavior.
 
-Open [prototype.html](prototype.html) locally in a desktop browser. No install or server is needed. Choose A, B or C above the window, then Edit, New voice or Dialogue. The review bar and workflow switcher are for comparison. They do not prescribe permanent app navigation.
+Open [prototype.html](prototype.html) locally in a desktop browser. No install or server is needed. Start in Hybrid. Choose Edit, New voice or Dialogue. The review bar and workflow switcher are for comparison. They do not prescribe permanent app navigation.
+
+## Hybrid
+
+[![Story editor with speaker lanes](hybrid-editor.svg)](hybrid-editor.svg)
+
+| Focused trimming | Selected speaker |
+| --- | --- |
+| [![Voice sample](hybrid-voice.svg)](hybrid-voice.svg) | [![Conversation mix](hybrid-dialogue.svg)](hybrid-dialogue.svg) |
+
+- Select a scene to seek with the picture visible. Select a speaker name or voice clip to open the inspector. Selecting the speaker alone keeps the playhead still.
+- In Dialogue, selecting a turn brings its clip into focus and temporarily replaces the side preview with that speaker’s mix. Close or Escape restores the preview. Mute remains independent.
+- New voice uses a focused waveform. Keep the same selection through transcript correction and audition. Return to the same project and position afterward.
+- Ship one workspace. The A/B/C comparison controls belong only to this prototype. These screens guide the layout. Each issue defines the behavior to implement.
+
+## Earlier studies
 
 | Study | Edit | New voice | Dialogue |
 | --- | --- | --- | --- |
@@ -16,9 +31,9 @@ Open [prototype.html](prototype.html) locally in a desktop browser. No install o
 2. In New voice, isolate a clean phrase using both handles. Review the transcript, correct a word, audition a custom line and inspect the Keep action. Decide whether seeing the other speaker helps.
 3. In Dialogue, select the last turn, mute Maya and change Theo's level in Studio. Compare the effort of locating a turn in Canvas against the cost of hiding the mixer.
 
-Studio keeps precise controls visible but narrows the picture. Canvas reduces competing panels at the cost of extra selection steps. Story keeps words and picture together but needs a temporary inspector for detailed adjustments. Our starting recommendation is Story for everyday editing, Canvas for trimming a voice, and Studio's inspector on selection. Validate those choices before standardizing.
+Studio keeps precise controls visible but narrows the picture. Canvas reduces competing panels at the cost of extra selection steps. Story keeps words and picture together but needs a temporary inspector for detailed adjustments. The approved hybrid combines these treatments in one workspace.
 
-The prototype runs visual playback only. Its waveform, sample transcript, conversation and review note are illustrative. It has no voice engine, media access, agent session or persistence. The tone knobs show placement only. The nine SVGs show initial states. To reproduce a view, open the HTML with a fragment such as `#Story-Dialogue`.
+The prototype runs visual playback only. Its waveform, sample transcript, conversation and review note are illustrative. It has no voice engine, media access, agent session or persistence. The tone knobs show placement only. The dialogue reference shows a selected turn. To reproduce a view, open the HTML with a fragment such as `#Story-Dialogue`.
 
 ## Design system
 
@@ -35,7 +50,7 @@ Use the existing iced theme in [style.rs](../../crates/app/src/style.rs) as the 
 
 ## Editor
 
-Use [Story](story-editor.svg) to connect scenes to spoken content, [Canvas](canvas-editor.svg) for a quiet preview, and [Studio](studio-editor.svg) for precise changes. Keep selection and playhead distinct. Selecting a word seeks, playback follows the current word without stealing keyboard focus, and an empty selection dismisses detailed controls. The same clip remains selected across panel changes. Missing media should offer relinking. A project without clips starts with import or record. Keep unavailable controls out of the default transport.
+Follow the [hybrid editor](hybrid-editor.svg) for layout and the [speaker inspector](hybrid-dialogue.svg) for selection behavior. Keep selection and playhead distinct. Selecting a word seeks, playback follows the current word without stealing keyboard focus, and an empty selection dismisses detailed controls. The same clip remains selected across panel changes. Missing media should offer relinking. A project without clips starts with import or record. Keep unavailable controls out of the default transport.
 
 In the prototype, Space starts visual playback when the workspace has focus. Cmd or Ctrl K opens the example palette. Escape dismisses a dialog. The production palette should dispatch the same validated commands as menus and MCP.
 

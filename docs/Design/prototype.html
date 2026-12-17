@@ -3,14 +3,14 @@
 <title>Cueframe · Design lab</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#090c0e;color:#edf2f4;font:15px system-ui}header,footer{display:flex;align-items:center;gap:10px;padding:14px 0;flex-wrap:wrap}b{margin-right:auto}body>div{width:min(96vw,calc(155vh - 175px),1600px);min-width:720px;margin:auto}button,input{font:inherit;color:inherit;border:0;background:#22292f;border-radius:8px;padding:9px 16px}button,[data-action]{cursor:pointer}button:hover,[data-action]:hover{filter:brightness(1.25)}button[aria-pressed=true]{background:#d9fbf5;color:#112826}main{border:1px solid #343b40;border-radius:14px;overflow:hidden}svg{display:block;width:100%;height:auto;user-select:none;touch-action:none}footer,small{color:#a7b4bc;font-size:14px}[data-action=resize],[data-action=start],[data-action=end]{cursor:ew-resize}dialog{background:#191d20;color:white;border:1px solid #414950;border-radius:16px;width:480px;padding:24px}dialog::backdrop{background:#0009}dialog button{margin:6px 8px 0 0}input{width:100%}p{line-height:1.6;color:#bfccd4}h2{margin-top:0}
-</style><div><header><b>Cueframe &nbsp; <small>Design study · Sample data</small></b><button>A &nbsp; Studio</button><button>B &nbsp; Canvas</button><button>C &nbsp; Story</button></header><main></main><footer></footer></div><dialog></dialog>
+</style><div><header><b>Cueframe &nbsp; <small>Approved hybrid · Reference · Sample data</small></b><button>Hybrid</button><button>A &nbsp; Studio</button><button>B &nbsp; Canvas</button><button>C &nbsp; Story</button></header><main></main><footer></footer></div><dialog></dialog>
 <script>
-const concepts=['Studio','Canvas','Story'], views=['Editor','Voice','Dialogue']
+const concepts=['Studio','Canvas','Story','Hybrid'], views=['Editor','Voice','Dialogue']
 const scenes=['Welcome to Orbit','Explore the dashboard','Compare activity','Share a report']
 const turns=['What changed this month?','Let’s look at the dashboard.','Is that all organic traffic?','Yes. The launch brought in 2,400 visits.']
 const speakers=['Maya','Theo'], colors=['#aa98ff','#64c6ef']
 const ink='#eef1f4',muted='#9ba6b2',line='#30383e',panel='#191d20',dark='#121517',accent='#42dbbd',soft='#21272c'
-let concept=0,view=0,selected=1,start=4,end=22,time=12,split=325,focus=1,step=0,mutedTracks=[false,false],levels=[78,68],playing=false
+let inspecting=false,concept=3,view=0,selected=1,start=4,end=22,time=12,split=325,focus=1,step=0,mutedTracks=[false,false],levels=[78,68],playing=false
 const rect=(x,y,w,h,c,r=0,stroke='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${c==='transparent'?'#000':c}" fill-opacity="${c==='transparent'?0:1}" stroke="${stroke}"/>`
 const text=(x,y,s,size=15,c=ink,b=400,align='start')=>`<text x="${x}" y="${y}" font-size="${size}" fill="${c}" font-weight="${b}" text-anchor="${align}">${s}</text>`
 const path=(d,c,w=1,fill='none')=>`<path d="${d}" stroke="${c}" stroke-width="${w}" fill="${fill}" stroke-linecap="round" stroke-linejoin="round"/>`
@@ -51,11 +51,11 @@ function artwork(x,y,width){
  path('M628 130L633 158L640 151L647 163L652 160L645 148L655 146Z','white',2,'#202136')+'</g>'
 }
 function sidebar(w){
- let s=rect(0,69,w,503,panel)+text(24,109,concept===2?'Story':'Scenes',20,ink,600)+text(w-25,108,'04',14,muted,500,'end')
+ let s=rect(0,69,w,503,panel)+text(24,109,concept>=2?'Story':'Scenes',20,ink,600)+text(w-25,108,'04',14,muted,500,'end')
  for(let i=0;i<4;i++){
  let y=133+i*98
  s+=hit('scene'+i,rect(12,y,w-24,90,focus===i?'#1a3835':panel,10,focus===i?'#35625b':'none')+
- (concept===2?text(30,y+28,stamp(i*12)+'    '+scenes[i],15,focus===i?accent:muted,550)+text(30,y+59,turns[i],16,ink,500):artwork(24,y+24,76)+text(112,y+39,scenes[i],13,ink,550)+text(112,y+62,stamp(i*12),13,muted)),scenes[i])
+ (concept>=2?(concept===3?text(w-24,y+28,speakers[i%2],14,colors[i%2],600,'end'):'')+text(30,y+28,stamp(i*12)+'    '+scenes[i],15,focus===i?accent:muted,550)+text(30,y+59,turns[i],16,ink,500):artwork(24,y+24,76)+text(112,y+39,scenes[i],13,ink,550)+text(112,y+62,stamp(i*12),13,muted)),scenes[i])
  }
  return s+hit('resize',rect(w-5,70,10,500,'transparent')+rect(w-2,286,4,48,muted,2),'Resize panel')
 }
@@ -65,7 +65,7 @@ function transport(x,y){
 }
 function inspector(x,y,w,i){
  let n=i%2
- return rect(x,y,w,370,panel,12)+text(x+22,y+36,'Selected turn',14,muted,550)+avatar(x+22,y+55,n)+text(x+68,y+77,speakers[n],20,ink,600)+
+ return rect(x,y,w,370,panel,12)+(concept===3?button(x+w-82,y+11,68,'Close','dismiss'):'')+text(x+22,y+36,concept===3?'Speaker mix':'Selected turn',14,muted,550)+avatar(x+22,y+55,n)+text(x+68,y+77,speakers[n],20,ink,600)+
  text(x+22,y+124,'Delivery',15,muted)+text(x+w-22,y+124,n?'Conversational':'Curious',15,ink,550,'end')+
  text(x+22,y+166,'Level',15,muted)+text(x+w-22,y+166,levels[n]+'%',15,ink,500,'end')+
  hit('level'+n,rect(x+22,y+174,w-44,30,'transparent')+rect(x+22,y+188,w-44,4,line,2)+rect(x+22,y+188,(w-44)*levels[n]/100,4,colors[n],2)+rect(x+15+(w-44)*levels[n]/100,y+183,14,14,ink,7),'Adjust '+speakers[n]+' level')+
@@ -78,7 +78,7 @@ function timeline(){
  hit('seek',rect(x,576,w,42,'transparent'),'Seek on ruler')
  for(let i=0;i<4;i++){
  let y=620+i*65
- s+=rect(14,y,158,58,soft,7)+text(30,y+35,['Picture','Maya','Theo','Music'][i],15,i===1||i===2?colors[i-1]:ink,550)
+ s+=rect(14,y,158,58,soft,7)+(concept===3&&(i===1||i===2)?hit('speaker'+(i-1),rect(16,y+1,102,56,soft,7)+text(30,y+35,speakers[i-1],15,colors[i-1],550),speakers[i-1]+' mix'):text(30,y+35,['Picture','Maya','Theo','Music'][i],15,i===1||i===2?colors[i-1]:ink,550))
  if(i===0)s+=repeat(4,j=>hit('scene'+j,rect(x+j*306,y,302,58,focus===j?'#443967':'#302c46',6,focus===j?colors[0]:'none')+artwork(x+7+j*306,y+6,82)+text(x+j*306+102,y+35,scenes[j],14,ink,500),scenes[j]))
  else if(i===3)s+=rect(x,y,w-4,58,'#193832',6)+wave(x+6,y+30,w-16,41,'#59b9a1',6,5)
  else {
@@ -94,29 +94,29 @@ function timeline(){
  return s+path('M'+cursor+' 614v266','#f3f6fa',1.5)+path('M'+(cursor-6)+' 610h12l-6 9Z',ink,1,ink)
 }
 function edit(){
- let w=concept===1?0:split+(concept===2?90:0)
- let right=concept===0?300:0
+ let w=concept===1?0:split+(concept>=2?90:0)
+ let right=concept===0||concept===3&&inspecting?300:0
  let width=Math.min(764,1440-w-right-40),cx=(1440+w-right)/2
- return (w?sidebar(w):'')+artwork(cx-width/2,87,width)+
- (concept===0?inspector(1140,90,282,selected):'')+
+ return (w?sidebar(w):'')+artwork(cx-width/2,302-width*9/32,width)+
+ (right?inspector(1140,90,282,selected):'')+
  (concept===1?rect(38,108,228,182,panel,14)+text(60,144,'Scene '+(focus+1),14,accent,600)+text(60,176,scenes[focus],17,ink,600)+button(60,220,180,'Edit dialogue','view2'):'')+
  transport(cx-50,542)+timeline()
 }
 function dialogue(){
- let x=[46,204,54][concept],width=[956,1032,832][concept]
+ let x=[46,204,54,54][concept],width=[956,1032,832,832][concept]
  let s=text(x,122,'Conversation',26,ink,600)+text(x+width,120,'4 turns    /    2 speakers',15,muted,500,'end')
  for(let i=0;i<4;i++){
  let y=147+i*88,n=i%2,offset=concept===1&&n?130:0
  let left=x+offset,w=width-(concept===1?130:0)
  s+=hit('turn'+i,rect(left,y,w,78,i===selected?n?'#1d3546':'#312b48':panel,12,i===selected?colors[n]:'none')+
- avatar(left+19,y+23,n)+text(left+68,y+45,speakers[n],16,colors[n],600)+text(left+158,y+46,turns[i],concept===2?21:18,ink,450)+text(left+w-24,y+45,stamp(12*i),14,muted,500,'end'),turns[i])
+ avatar(left+19,y+23,n)+text(left+68,y+45,speakers[n],16,colors[n],600)+text(left+158,y+46,turns[i],concept>=2?21:18,ink,450)+text(left+w-24,y+45,stamp(12*i),14,muted,500,'end'),turns[i])
  }
- return s+(concept===0?inspector(1040,124,352,selected):concept===2?artwork(920,150,464)+text(920,449,scenes[focus],20,ink,550)+text(920,478,'Picture at the playhead',14,muted):'')+transport(673,535)+timeline()
+ return s+(concept===3&&inspecting?inspector(920,124,464,selected):concept===0?inspector(1040,124,352,selected):concept>=2?artwork(920,150,464)+text(920,449,scenes[focus],20,ink,550)+text(920,478,'Picture at the playhead',14,muted):'')+transport(673,535)+timeline()
 }
 let transcript='Every good story starts with a question. What did our visitors do next?'
 let audition=turns[0]
 function voice(){
- let x=[340,170,62][concept],w=[1052,1100,868][concept],y=315
+ let x=[340,170,62,170][concept],w=[1052,1100,868,1100][concept],y=315
  let sampleX=x+34,sw=w-68,left=sampleX+sw*start/30,right=sampleX+sw*end/30
  let s=text(x,138,['Choose a sample','Check the words','Audition Maya'][step],32,ink,650)+text(x,174,['Drag the handles to isolate one speaker. Only the selection will be transcribed.','Correct the words to match the recording, including pauses and fillers.','Try Maya on her own or opposite Theo before keeping the voice.'][step],17,muted)
  let nav=repeat(3,i=>hit('step'+i,rect(32,195+i*68,251,54,i===step?'#1e3936':panel,9)+text(48,228+i*68,'0'+(i+1),14,i===step?accent:muted,600)+text(89,228+i*68,['Sample','Transcript','Audition'][i],16,i===step?accent:ink,550),['Sample','Transcript','Audition'][i]))
@@ -142,8 +142,8 @@ const stage=document.querySelector('main'),dialog=document.querySelector('dialog
 const buttons=[...document.querySelectorAll('header button')]
 function draw(){
  stage.innerHTML=render()
- buttons.forEach((button,i)=>button.setAttribute('aria-pressed',i===concept))
- document.querySelector('footer').textContent=['Select a scene or clip, drag the panel edge in Studio or Story, or click the ruler. Playback is visual only.','Drag the teal handles, then review the sample transcript. No audio is recorded, synthesized or saved.','Select a turn to locate its clip. M mutes a speaker. Adjust levels in Studio.'][view]
+ buttons.forEach((button,i)=>button.setAttribute('aria-pressed',[3,0,1,2][i]===concept))
+ document.querySelector('footer').textContent=['Select a scene to seek. Select a speaker or voice clip to mix. Escape closes the inspector. Playback is visual only.','Drag the teal handles, then review the sample transcript. No audio is recorded, synthesized or saved.','Select a turn to locate its clip. M mutes a speaker. Select a turn to mix in Hybrid.'][view]
 }
 function navigate(c,v){
  playing=false
@@ -154,9 +154,9 @@ function navigate(c,v){
 }
 function route(){
  let [c,v]=location.hash.slice(1).split('-')
- navigate(Math.max(0,concepts.indexOf(c)),Math.max(0,views.indexOf(v)))
+ navigate(concepts.includes(c)?concepts.indexOf(c):3,Math.max(0,views.indexOf(v)))
 }
-buttons.forEach((b,i)=>b.onclick=()=>navigate(i,view))
+buttons.forEach((b,i)=>b.onclick=()=>navigate([3,0,1,2][i],view))
 window.onhashchange=route
 function show(title,copy,actions=[],value){
  dialog.innerHTML='<h2>'+title+'</h2><p>'+copy+'</p>'+(value===undefined?'':'<input aria-label="Sample words" maxlength="76">')+actions.map(([label])=>'<button>'+label+'</button>').join('')+'<button>Close</button>'
@@ -167,6 +167,10 @@ function show(title,copy,actions=[],value){
 function act(id){
  let i=Number(id.slice(-1))
  if(id.startsWith('view'))return navigate(concept,i)
+ if(id==='dismiss')inspecting=false
+ if(id.startsWith('speaker')){selected=focus-focus%2+i;inspecting=true}
+ if(id.startsWith('scene'))inspecting=false
+ if(id.startsWith('turn'))inspecting=true
  if(id.startsWith('scene')||id.startsWith('turn')){selected=focus=i;time=12*i}
  if(id.startsWith('step'))step=i
  if(id.startsWith('mute'))mutedTracks[i]=!mutedTracks[i]
@@ -187,7 +191,7 @@ function move(e){
  let seconds=Math.round((x-drag.left)*30/drag.width)
  if(drag.id==='start')start=clamp(seconds,0,end-5)
  if(drag.id==='end')end=clamp(seconds,start+5,30)
- if(drag.id==='resize')split=clamp(x-(concept===2?90:0),320,450)
+ if(drag.id==='resize')split=clamp(x-(concept>=2?90:0),320,450)
  if(drag.id==='seek'){time=clamp((x-185)/25.5,0,48);focus=Math.min(3,Math.floor(time/12))}
  if(drag.id.startsWith('level'))levels[+drag.id.slice(-1)]=clamp(Math.round((x-drag.left)/drag.width*100),0,100)
  draw()
@@ -198,7 +202,7 @@ stage.onpointerdown=e=>{
  let id=element.dataset.action
  if(/^(start|end|resize|seek|level)/.test(id)){
  let bounds=element.getBBox()
- drag={id,left:id.startsWith('level')?bounds.x:[374,204,96][concept],width:id.startsWith('level')?bounds.width:[984,1032,800][concept]}
+ drag={id,left:id.startsWith('level')?bounds.x:[374,204,96,204][concept],width:id.startsWith('level')?bounds.width:[984,1032,800,1032][concept]}
  stage.setPointerCapture(e.pointerId);move(e)
  }else act(id)
 }
@@ -206,6 +210,7 @@ stage.onpointermove=move
 stage.onpointerup=stage.onpointercancel=()=>drag=null
 document.onkeydown=e=>{
  if(dialog.open)return
+ if(e.key==='Escape')act('dismiss')
  if((e.metaKey||e.ctrlKey)&&e.key==='k'){e.preventDefault();act('palette')}
  if(e.key==='Enter'&&e.target.dataset.action)act(e.target.dataset.action)
  if(e.code==='Space'&&view!==1&&e.target===document.body){e.preventDefault();act('play')}
