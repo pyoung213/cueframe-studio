@@ -4,16 +4,18 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+mod cast;
 mod command;
 pub mod performance;
 mod tone;
 
+pub use cast::{Speaker, Turn};
 pub use command::{Command, CommandResult};
 pub use performance::Performance;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -158,6 +160,8 @@ pub struct Clip {
     pub performance: Option<Performance>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<Uuid>,
 }
 
 impl Clip {
@@ -178,6 +182,7 @@ impl Clip {
             fade_out_us: 0,
             performance: None,
             voice_id: None,
+            speaker_id: None,
         }
     }
 
@@ -252,7 +257,9 @@ impl Track {
     /// Inserts in start order, refusing any overlap.
     fn place(&mut self, clip: Clip) -> Result<(), EditError> {
         clip.validate()?;
-        if clip.performance.is_some() && self.kind != TrackKind::Narration {
+        if (clip.performance.is_some() || clip.speaker_id.is_some())
+            && self.kind != TrackKind::Narration
+        {
             return invalid("Only narration clips have a performance.");
         }
         if self.clips.len() >= MAX_CLIPS_PER_TRACK {
@@ -305,6 +312,10 @@ pub struct Project {
     pub id: Uuid,
     pub title: String,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub cast: Vec<Speaker>,
+    #[serde(default)]
+    pub turns: Vec<Turn>,
     /// The media library. Older files have none.
     #[serde(default)]
     pub assets: Vec<Asset>,
@@ -317,6 +328,8 @@ impl Project {
             schema_version: SCHEMA_VERSION,
             id: Uuid::new_v4(),
             title: title.to_owned(),
+            cast: Vec::new(),
+            turns: Vec::new(),
             tracks: vec![
                 Track::new(TrackKind::Video, "Video"),
                 Track::new(TrackKind::Narration, "Narration"),
@@ -378,6 +391,11 @@ impl Project {
         media: Media,
         clip: Clip,
     ) -> Result<Uuid, EditError> {
+        if let Some(id) = clip.speaker_id
+            && !self.cast.iter().any(|role| role.id == id)
+        {
+            return invalid("Choose a project speaker.");
+        }
         let track = self.track_mut(track)?;
         if track.kind.media() != media {
             return Err(EditError::WrongTrackKind {
@@ -502,6 +520,7 @@ impl Project {
         if self.tracks.len() > MAX_TRACKS {
             return invalid("A project holds up to 64 tracks.");
         }
+        self.validate_cast()?;
         let mut ids = std::collections::HashSet::new();
         if self.assets.len() > MAX_ASSETS {
             return invalid("A project holds up to 10,000 media files.");
@@ -526,6 +545,11 @@ impl Project {
         if replacement.trim().is_empty() {
             return invalid("Choose a replacement voice.");
         }
+        for role in &mut self.cast {
+            if role.voice_id.as_deref() == Some(previous) {
+                role.voice_id = Some(replacement.to_owned());
+            }
+        }
         for clip in self.tracks.iter_mut().flat_map(|track| &mut track.clips) {
             if clip.voice_id.as_deref() == Some(previous) {
                 clip.voice_id = Some(replacement.to_owned());
@@ -547,8 +571,9 @@ impl Project {
         }
         let mut project: Self =
             serde_json::from_slice(bytes).map_err(|e| EditError::Json(e.to_string()))?;
-        if header.schema_version == 1 {
-            project.schema_version = 2;
+        if header.schema_version < 3 {
+            project.migrate_cast();
+            project.schema_version = 3;
         }
         project.validate()?;
         Ok(project)

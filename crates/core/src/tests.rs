@@ -260,3 +260,55 @@ fn serialized_timeline_edits_match_typed_edits_and_report_the_new_half() {
     assert!(matches!(refused, EditError::WrongTrackKind { .. }));
     assert_eq!(project, typed);
 }
+
+#[test]
+fn shared_voices_keep_distinct_roles_and_turns_after_reopening() {
+    let mut project = Project::new("Dialogue");
+    let mut host = Speaker::new("Host".into(), Some("shared".into()));
+    let guest = Speaker::new("Guest".into(), host.voice_id.clone());
+    host.delivery.pitch_semitones = 2.0;
+    project.set_speaker(host.clone()).unwrap();
+    project.set_speaker(guest.clone()).unwrap();
+    for speaker_id in [host.id, guest.id, host.id] {
+        project
+            .add_turn(speaker_id, Performance::from_text("Hello"))
+            .unwrap();
+    }
+    host.name = "Presenter".into();
+    project.set_speaker(host).unwrap();
+    assert_eq!(project.cast[1], guest);
+    let before = project.clone();
+    assert!(
+        project
+            .add_turn(Uuid::new_v4(), Performance::from_text("Missing"))
+            .is_err()
+    );
+    assert_eq!(
+        Project::from_json(&project.to_json().unwrap()).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn migration_uses_explicit_profile_links_only_and_preserves_narration() {
+    for version in [1, 2] {
+        let (mut project, _, _) = project_with_narration_clip();
+        let clip = &mut project.tracks[1].clips[0];
+        clip.performance = Some(Performance::from_text("Hello"));
+        if version == 2 {
+            clip.voice_id = Some("known".into());
+        }
+        let mut old = serde_json::to_value(&project).unwrap();
+        old["schema_version"] = version.into();
+        old.as_object_mut().unwrap().remove("cast");
+        old.as_object_mut().unwrap().remove("turns");
+        let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+        let role = &migrated.cast[0];
+        assert_eq!(role.voice_id, project.tracks[1].clips[0].voice_id);
+        assert_eq!(migrated.tracks[1].clips[0].speaker_id, Some(role.id));
+        assert_eq!(
+            Project::from_json(&migrated.to_json().unwrap()).unwrap(),
+            migrated
+        );
+    }
+}

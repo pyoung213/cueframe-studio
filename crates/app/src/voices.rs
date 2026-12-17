@@ -332,6 +332,12 @@ impl Voices {
             .iter()
             .flat_map(|track| &track.clips)
             .filter_map(|clip| clip.voice_id.as_deref())
+            .chain(
+                project
+                    .cast
+                    .iter()
+                    .filter_map(|role| role.voice_id.as_deref()),
+            )
             .collect();
         if !used.is_empty() {
             library = library

@@ -86,11 +86,17 @@ whole or leaves the project unchanged. Trimming a clip's start moves its source 
 and cannot reach before the source. A track can name one effect chain.
 
 Project and chain files carry a `schema_version`. A newer version is refused before decoding,
-so it is never rewritten. Project schema 2 stores the engine profile ID on generated clips.
+so it is never rewritten. Project schema 2 introduced links to reusable voices and stores the engine profile ID on generated clips.
 Schema 1 opens with no inferred voice. The library previews a fresh line and renames a saved
 profile by ID across projects. Replace and Relink change matching IDs in the open project as
 one undoable edit, leaving the media and timing untouched. Missing voices are never silently
 replaced with the first available profile.
+
+Schema 3 adds project speakers and ordered dialogue turns. Each speaker has its own UUID,
+name, default delivery and optional reusable profile ID. Turns reference speakers by UUID and
+carry their own performances. Opening schema 1 or 2 groups existing performed narration by lane
+and explicit profile link under anonymous numbered roles. It leaves unlinked voices unassigned
+and never derives identity from filenames. Existing rendered clips stay on their original lanes.
 
 ## Effect chains
 

@@ -764,6 +764,7 @@ impl Studio {
                 self.free_start(narration_track, self.playhead, len),
             ),
         };
+        let speaker_id = target.and_then(|at| self.clip(at)?.1.speaker_id);
         let placed = self.edit(|p| {
             p.add_asset(asset)?;
             if let Some(t) = target {
@@ -775,6 +776,7 @@ impl Studio {
             let mut clip = Clip::new(id, start, 0, len);
             clip.performance = Some(performance);
             clip.voice_id = Some(voice.id.clone());
+            clip.speaker_id = speaker_id;
             p.insert_clip(track, Media::Audio, clip)
         });
         if let Some(clip) = placed {
