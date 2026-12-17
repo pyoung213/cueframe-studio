@@ -62,11 +62,13 @@ pub struct Mix {
 
 impl Mix {
     /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
-    pub fn new(project: &Project, audio: &Audio, from_us: Micros) -> Self {
+    pub fn new(project: &Project, audio: &Audio, from_us: Micros, solo: Option<Uuid>) -> Self {
         let tracks = project
             .tracks
             .iter()
-            .filter(|t| t.kind.media() == Media::Audio && !t.muted)
+            .filter(|t| {
+                t.kind.media() == Media::Audio && !t.muted && solo.is_none_or(|id| id == t.id)
+            })
             .map(|track| {
                 let voice = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
                 let chain = voice
@@ -204,8 +206,13 @@ impl rodio::Source for Playback {
 }
 
 /// Renders the whole mix to a 32-bit float stereo WAV.
-pub fn export(project: &Project, audio: &Audio, path: &Path) -> Result<(), String> {
-    let mut mix = Mix::new(project, audio, 0);
+pub fn export(
+    project: &Project,
+    audio: &Audio,
+    path: &Path,
+    solo: Option<Uuid>,
+) -> Result<(), String> {
+    let mut mix = Mix::new(project, audio, 0, solo);
     let mut block = vec![[0.0; 2]; BLOCK];
     let mut data = Vec::new();
     loop {
@@ -266,7 +273,7 @@ mod tests {
     }
 
     fn render(project: &Project, audio: &Audio, from: Micros) -> Vec<Frame> {
-        let mut mix = Mix::new(project, audio, from);
+        let mut mix = Mix::new(project, audio, from, None);
         let mut out = Vec::new();
         let mut block = vec![[0.0; 2]; BLOCK];
         loop {
@@ -304,6 +311,38 @@ mod tests {
         assert!((quarter - 0.25).abs() < 1e-3, "{quarter}");
         project.tracks[2].muted = true;
         assert!(render(&project, &audio, 0).iter().all(|f| *f == [0.0, 0.0]));
+    }
+
+    #[test]
+    fn solo_playback_matches_export_and_leaves_other_mutes_intact() {
+        let (mut project, audio) = project_with_music(0.0, 0);
+        let source = project.tracks[2].clips[0].asset_id;
+        let voice = project.tracks[1].id;
+        project.tracks[1].gain_db = -6.0;
+        project.tracks[1].tone.warmth = 0.6;
+        project.tracks[3].muted = true;
+        project
+            .insert_clip(voice, Media::Audio, Clip::new(source, 0, 0, S))
+            .unwrap();
+        let original = project.clone();
+        let samples: Vec<_> = Playback::new(Mix::new(&project, &audio, 0, Some(voice))).collect();
+        assert!(samples.iter().any(|sample| sample.abs() > 0.001));
+        let mut isolated = project.clone();
+        isolated.tracks[2].muted = true;
+        let expected: Vec<_> = render(&isolated, &audio, 0).into_iter().flatten().collect();
+        assert_eq!(samples, expected);
+        let path = std::env::temp_dir().join(format!("solo-{}.wav", Uuid::new_v4()));
+        export(&project, &audio, &path, Some(voice)).unwrap();
+        let output: Vec<_> = hound::WavReader::open(&path)
+            .unwrap()
+            .into_samples::<f32>()
+            .map(Result::unwrap)
+            .collect();
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(samples, output);
+        let full = render(&project, &audio, 0);
+        assert!((full.last().unwrap()[0] - 0.5).abs() < 0.001);
+        assert_eq!(project, original);
     }
 
     #[test]

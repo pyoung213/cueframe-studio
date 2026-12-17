@@ -9,6 +9,20 @@ use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, color};
 use uuid::Uuid;
 
+pub fn speaker_color(project: &Project, id: Option<Uuid>) -> Option<Color> {
+    let id = id?;
+    let index = project.cast.iter().position(|role| role.id == id)?;
+    let palette = [
+        style::ACCENT,
+        color!(0xf2_c3_4e),
+        color!(0xb8_a0_ff),
+        color!(0x75_ce_ff),
+        color!(0xff_91_88),
+        color!(0xaf_de_71),
+    ];
+    Some(palette[index % palette.len()])
+}
+
 pub const RULER_H: f32 = 28.0;
 pub const LANE_H: f32 = 60.0;
 const EDGE_PX: f32 = 7.0;
@@ -397,7 +411,7 @@ impl Timeline<'_> {
             let reach = (height - 20.0) / 2.0;
             let wave = Color {
                 a: 0.75,
-                ..style::ACCENT
+                ..speaker_color(self.project, clip.speaker_id).unwrap_or(style::ACCENT)
             };
             let mut x = 1.0;
             while x < size.width - 1.0 {

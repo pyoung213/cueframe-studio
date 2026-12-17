@@ -113,6 +113,7 @@ struct Studio {
     selected: Option<ClipRef>,
     track_editor: Option<(Uuid, String)>,
     adding_track: bool,
+    solo: Option<Uuid>,
     playhead: Micros,
     px_per_s: f32,
     playing: Option<Playing>,
@@ -145,6 +146,7 @@ enum Message {
     Adjust(Adjust),
     AdjustDone,
     Mute(Uuid),
+    Solo(Uuid),
     TrackEditor(Option<(Uuid, String)>),
     NewTrack,
     TrackCommand(Command),
@@ -189,6 +191,7 @@ impl Studio {
             selected: None,
             track_editor: None,
             adding_track: false,
+            solo: None,
             playhead: 0,
             px_per_s: 40.0,
             playing: None,
@@ -380,6 +383,10 @@ impl Studio {
                         .map(|track| (track.id, track.name.clone()));
                 }
             }
+            Message::Solo(track) => {
+                self.solo = (self.solo != Some(track)).then_some(track);
+                self.restart();
+            }
             Message::Mute(track) => {
                 if let Ok(lane) = self.project.track(track) {
                     self.command(Command::Mute {
@@ -421,12 +428,13 @@ impl Studio {
             Message::ExportTo(None) => {}
             Message::ExportTo(Some(path)) => {
                 self.exporting = true;
+                let solo = self.solo;
                 let project = self.project.clone();
                 let audio = self.audio.clone();
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            mixer::export(&project, &audio, &path).map(|()| path)
+                            mixer::export(&project, &audio, &path, solo).map(|()| path)
                         })
                         .await
                         .map_err(|e| e.to_string())?
@@ -525,6 +533,7 @@ impl Studio {
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
         self.project = project;
+        self.solo = None;
         self.track_editor = None;
         self.adding_track = false;
         self.history.clear();
@@ -599,6 +608,7 @@ impl Studio {
     }
 
     fn after_history(&mut self) {
+        self.solo = self.solo.filter(|id| self.project.track(*id).is_ok());
         self.track_editor = None;
         self.adding_track = false;
         if self.selected.is_some_and(|s| self.clip(s).is_none()) {
@@ -854,7 +864,7 @@ impl Studio {
         if self.playhead >= self.project.duration_us() {
             self.playhead = 0;
         }
-        let mix = mixer::Mix::new(&self.project, &self.audio, self.playhead);
+        let mix = mixer::Mix::new(&self.project, &self.audio, self.playhead, self.solo);
         let from = self.playhead;
         let Some(speaker) = self.speaker() else {
             return;
@@ -1043,6 +1053,41 @@ impl Studio {
         .into()
     }
 
+    fn lane_header<'a>(&self, track: &'a cueframe_core::Track) -> Element<'a, Message> {
+        let mut controls = row![].spacing(4);
+        if track.kind.media() == Media::Audio {
+            controls = controls
+                .push(
+                    button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
+                        .padding([2, 6])
+                        .style(style::chip(track.muted))
+                        .on_press(Message::Mute(track.id)),
+                )
+                .push(
+                    button(text("Solo").size(11))
+                        .padding([2, 6])
+                        .style(style::chip(self.solo == Some(track.id)))
+                        .on_press(Message::Solo(track.id)),
+                );
+        }
+        let color = timeline::speaker_color(&self.project, track.speaker_id).unwrap_or(style::TEXT);
+        let name = button(
+            text(&track.name)
+                .size(13)
+                .font(style::BOLD)
+                .color(color)
+                .wrapping(iced::widget::text::Wrapping::None),
+        )
+        .padding(0)
+        .style(style::ghost)
+        .on_press(Message::TrackEditor(Some((track.id, track.name.clone()))));
+        container(column![name, controls].spacing(4))
+            .height(LANE_H)
+            .padding([8, 12])
+            .width(Length::Fill)
+            .into()
+    }
+
     fn editor(&self) -> Element<'_, Message> {
         let program = Timeline {
             project: &self.project,
@@ -1061,31 +1106,7 @@ impl Studio {
                     .height(timeline::RULER_H)
                     .on_press(Message::NewTrack)
             ],
-            |c, track| {
-                c.push(
-                    container(
-                        column![
-                            button(
-                                text(&track.name)
-                                    .size(13)
-                                    .font(style::BOLD)
-                                    .wrapping(iced::widget::text::Wrapping::None)
-                            )
-                            .padding(0)
-                            .style(style::ghost)
-                            .on_press(Message::TrackEditor(Some((track.id, track.name.clone())))),
-                            button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
-                                .padding([2, 8])
-                                .style(style::chip(track.muted))
-                                .on_press(Message::Mute(track.id)),
-                        ]
-                        .spacing(4),
-                    )
-                    .height(LANE_H)
-                    .padding([8, 12])
-                    .width(Length::Fill),
-                )
-            },
+            |c, track| c.push(self.lane_header(track)),
         );
         let timeline = row![
             container(headers).width(140).style(style::panel),
@@ -1245,7 +1266,7 @@ impl Studio {
             self.clip_panel(track, clip)
         } else {
             {
-                let mut parts = column![
+                column![
                     text("Project").size(16).font(style::BOLD),
                     text_input("Title", &self.project.title)
                         .on_input(|t| Message::Adjust(Adjust::Title(t)))
@@ -1257,19 +1278,10 @@ impl Studio {
                         self.project.assets.len()
                     )),
                     style::label(
-                        "Select a clip to change its volume and fades, or its track's sound."
+                        "Select a clip for volume and fades, or a lane name for track settings."
                     ),
                 ]
-                .spacing(14);
-                for track in self
-                    .project
-                    .tracks
-                    .iter()
-                    .filter(|t| t.kind == TrackKind::Narration)
-                {
-                    parts = parts.push(track_panel(track));
-                }
-                parts
+                .spacing(14)
             }
         };
         container(scrollable(parts).height(Length::Fill))

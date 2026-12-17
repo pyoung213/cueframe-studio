@@ -61,6 +61,10 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
 refused on open and never rewritten.
 
+**Speaker lanes.** Headers and waveforms use the same cast colors. Click a lane name for
+its inspector. Mute is saved per track. Solo is temporary, respects mute and applies to both
+playback and WAV export. Turning it off leaves the prior mute settings intact.
+
 **Sound.** `mixer.rs` mixes all unmuted audio tracks at 48 kHz stereo, block by block: clip gain
 and fades, each Narration and My Voice track through `voice_chain(tone)`, track gain, then a hard
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
