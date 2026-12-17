@@ -24,7 +24,7 @@ step "Setting up the voice engine"
 mise run install
 
 step "Ready"
-echo "Run 'cargo x voice' for the voice engine, 'cargo x check' before pushing to main."
+echo "Run 'cargo x app' to open Cueframe Studio, 'cargo x check' before pushing to main."
 if ! mise doctor 2>/dev/null | grep -q "activated: yes"; then
   echo "Tip: add 'eval \"\$(mise activate $(basename "$SHELL"))\"' to your shell rc so Rust, Python and uv are on PATH."
 fi

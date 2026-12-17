@@ -19,7 +19,7 @@ pub fn all() -> Result<()> {
     }
     phase("voice engine environment", python)?;
     phase("cueframe tool", build_cli)?;
-    println!("Ready. Run 'cargo x voice' for the voice engine.");
+    println!("Ready. Run 'cargo x app' to open Cueframe Studio.");
     Ok(())
 }
 
