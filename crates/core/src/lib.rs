@@ -188,6 +188,9 @@ impl Clip {
         if self.duration_us < MIN_CLIP_US || end.is_none_or(|end| end > MAX_PROJECT_US) {
             return invalid("A clip must last at least 10 ms and end within four hours.");
         }
+        if self.source_in_us.checked_add(self.duration_us).is_none() {
+            return invalid("The clip extends beyond the supported source range.");
+        }
         if !GAIN_DB_RANGE.contains(&self.gain_db) {
             return invalid("Clip gain must be between −60 and +24 dB.");
         }
@@ -401,7 +404,7 @@ impl Project {
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let left = &track.clips[index];
-        if at_us < left.start_us + MIN_CLIP_US || at_us + MIN_CLIP_US > left.end_us() {
+        if at_us < left.start_us + MIN_CLIP_US || at_us > left.end_us() - MIN_CLIP_US {
             return invalid("Split at least 10 ms inside the clip.");
         }
         let left_duration = at_us - left.start_us;
@@ -434,8 +437,13 @@ impl Project {
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let mut trimmed = track.clips[index].clone();
-        let Some(source_in) = (trimmed.source_in_us + start_us).checked_sub(trimmed.start_us)
-        else {
+        let offset = start_us.abs_diff(trimmed.start_us);
+        let source_in = if start_us >= trimmed.start_us {
+            trimmed.source_in_us.checked_add(offset)
+        } else {
+            trimmed.source_in_us.checked_sub(offset)
+        };
+        let Some(source_in) = source_in else {
             return invalid("A clip cannot start before its source does.");
         };
         if end_us <= start_us {

@@ -199,3 +199,19 @@ fn old_projects_have_no_guessed_voice_and_relinking_keeps_audio() {
         expected
     );
 }
+
+#[test]
+fn extreme_cut_positions_are_refused_without_overflow_or_mutation() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    project.tracks[1].clips[0].source_in_us = S;
+    let before = project.clone();
+    assert!(project.split_clip(track, clip, Micros::MAX).is_err());
+    assert!(
+        project
+            .trim_clip(track, clip, Micros::MAX - 1, Micros::MAX)
+            .is_err()
+    );
+    assert_eq!(project, before);
+    project.tracks[1].clips[0].source_in_us = Micros::MAX;
+    assert!(project.validate().is_err());
+}
