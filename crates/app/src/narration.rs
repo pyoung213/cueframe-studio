@@ -13,7 +13,7 @@ use iced::{Alignment, Element, Font, Length, Task, Theme, color};
 use std::ops::Range;
 use std::sync::Arc;
 
-const EMOTIONS: [Emotion; 9] = [
+pub const EMOTIONS: [Emotion; 9] = [
     Emotion::Neutral,
     Emotion::Happy,
     Emotion::Sad,

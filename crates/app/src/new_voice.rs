@@ -1,12 +1,12 @@
 //! Making a new voice, one screen at a time: record it here (or choose a file), check the words
 //! the recording says, then hear the new voice say a few different lines before keeping it.
 
-use crate::engine::{self, GenerateError, MissingModel, Profile};
+use crate::audition::{Edit, Line};
+use crate::engine::{self, MissingModel, Profile};
 use crate::record::{self, Recorder};
 use crate::sample_trim::{Edge, Trim};
 use crate::style;
-use cueframe_core::Performance;
-use cueframe_core::performance::{Emotion, Part, Style};
+use cueframe_core::performance::Emotion;
 use iced::widget::{
     Space, button, column, container, progress_bar, row, text, text_editor, text_input,
 };
@@ -77,16 +77,9 @@ enum Step {
     Check,
     Listen {
         voice: Profile,
-        lines: Vec<Take>,
+        lines: Vec<Line>,
         model: Option<(MissingModel, bool)>,
     },
-}
-
-enum Take {
-    Waiting,
-    Generating(String),
-    Ready(Arc<Vec<u8>>),
-    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,6 +95,7 @@ enum Busy {
 
 pub struct Flow {
     step: Step,
+    active_line: usize,
     sample: Option<PathBuf>,
     trim: Option<Trim>,
     source_name: String,
@@ -138,13 +132,10 @@ pub enum Message {
     Name(String),
     Create,
     Created(Result<Profile, String>),
-    Queued(usize, Result<String, GenerateError>),
-    Progress(usize, Result<engine::Generation, String>),
-    Audio(usize, Result<Vec<u8>, String>),
+    Line(usize, Edit),
     Download,
     DownloadStarted(Result<(), String>),
     Downloaded(Result<bool, String>),
-    Play(usize),
     Keep,
     Kept(Result<Profile, String>),
     Discard,
@@ -161,6 +152,7 @@ pub enum Event {
 impl Flow {
     pub fn record() -> Self {
         Self {
+            active_line: 0,
             step: Step::Record {
                 recorder: None,
                 problem: None,
@@ -190,12 +182,10 @@ impl Flow {
             Step::Record {
                 recorder: Some(_), ..
             } => Duration::from_millis(100),
-            Step::Listen { lines, model, .. }
-                if matches!(model, Some((_, true)))
-                    || lines.iter().any(|t| matches!(t, Take::Generating(_))) =>
-            {
-                Duration::from_secs(1)
-            }
+            Step::Listen {
+                model: Some((_, true)),
+                ..
+            } => Duration::from_secs(1),
             _ => return Subscription::none(),
         };
         iced::time::every(every).map(|_| Message::Tick)
@@ -343,20 +333,13 @@ impl Flow {
                     recorder: Some(recorder),
                     ..
                 } if recorder.stopped() => self.stop_recording(),
-                Step::Listen { lines, model, .. } => match model {
-                    Some((model, true)) => Task::perform(
-                        engine::downloaded(model.model_name.clone()),
-                        Message::Downloaded,
-                    ),
-                    _ => Task::batch(lines.iter().enumerate().filter_map(|(i, take)| match take {
-                        Take::Generating(id) => {
-                            Some(Task::perform(engine::generation(id.clone()), move |r| {
-                                Message::Progress(i, r)
-                            }))
-                        }
-                        _ => None,
-                    })),
-                },
+                Step::Listen {
+                    model: Some((model, true)),
+                    ..
+                } => Task::perform(
+                    engine::downloaded(model.model_name.clone()),
+                    Message::Downloaded,
+                ),
                 _ => Task::none(),
             },
             Message::Choose => pick_file().map(Message::Chosen),
@@ -465,56 +448,37 @@ impl Flow {
                 self.busy = Busy::Idle;
                 self.step = Step::Listen {
                     voice: voice.clone(),
-                    lines: LINES.iter().map(|_| Take::Waiting).collect(),
+                    lines: LINES.into_iter().map(Line::new).collect(),
                     model: None,
                 };
                 self.generate_waiting()
             }
-            Message::Queued(i, result) => {
-                if let Step::Listen { lines, model, .. } = &mut self.step {
-                    match result {
-                        Ok(id) => lines[i] = Take::Generating(id),
-                        Err(GenerateError::Missing(missing)) => {
-                            lines[i] = Take::Waiting;
-                            if model.is_none() {
-                                *model = Some((missing, false));
-                            }
-                        }
-                        Err(GenerateError::Failed(error)) => lines[i] = Take::Failed(error),
-                    }
-                }
+            Message::Line(index, Edit::Select) => {
+                self.active_line = index;
                 Task::none()
             }
-            Message::Progress(i, Ok(generation)) => {
-                let Step::Listen { lines, .. } = &mut self.step else {
+            Message::Line(index, edit) => {
+                let Step::Listen {
+                    lines,
+                    voice,
+                    model,
+                } = &mut self.step
+                else {
                     return (Task::none(), None);
                 };
-                match (&lines[i], generation.status.as_str()) {
-                    (Take::Generating(id), "completed") => {
-                        Task::perform(engine::audio(id.clone()), move |r| Message::Audio(i, r))
-                    }
-                    (Take::Generating(_), "failed") => {
-                        lines[i] = Take::Failed(
-                            generation
-                                .error
-                                .unwrap_or_else(|| "This line failed.".into()),
-                        );
-                        Task::none()
-                    }
-                    _ => Task::none(),
+                let Some(line) = lines.get_mut(index) else {
+                    return (Task::none(), None);
+                };
+                if let Edit::Play(previous) = edit {
+                    let take = if previous {
+                        &line.previous
+                    } else {
+                        &line.current
+                    };
+                    return (Task::none(), take.clone().map(Event::Listen));
                 }
-            }
-            Message::Progress(i, Err(error)) | Message::Audio(i, Err(error)) => {
-                if let Step::Listen { lines, .. } = &mut self.step {
-                    lines[i] = Take::Failed(error);
-                }
-                Task::none()
-            }
-            Message::Audio(i, Ok(bytes)) => {
-                if let Step::Listen { lines, .. } = &mut self.step {
-                    lines[i] = Take::Ready(Arc::new(bytes));
-                }
-                Task::none()
+                line.edit(edit, voice, model)
+                    .map(move |edit| Message::Line(index, edit))
             }
             Message::Download => {
                 if let Step::Listen {
@@ -546,14 +510,6 @@ impl Flow {
                     *model = None;
                 }
                 self.generate_waiting()
-            }
-            Message::Play(i) => {
-                if let Step::Listen { lines, .. } = &self.step
-                    && let Some(Take::Ready(audio)) = lines.get(i)
-                {
-                    return (Task::none(), Some(Event::Listen(audio.clone())));
-                }
-                Task::none()
             }
             Message::Keep => self.finish_audition(Busy::Keeping),
             Message::Kept(Ok(voice)) => return (Task::none(), Some(Event::Done(Some(voice)))),
@@ -590,7 +546,7 @@ impl Flow {
         }
         self.notice = None;
         if operation == Busy::Keeping {
-            if !lines.iter().any(|take| matches!(take, Take::Ready(_))) {
+            if !lines.iter().any(|line| line.current.is_some()) {
                 self.notice = Some("Wait for a playable line before keeping this voice.".into());
                 return Task::none();
             }
@@ -636,23 +592,12 @@ impl Flow {
         };
         Task::batch(
             lines
-                .iter()
+                .iter_mut()
                 .enumerate()
-                .filter(|(_, take)| matches!(take, Take::Waiting))
-                .map(|(i, _)| {
-                    let (_, words, emotion, pitch_semitones) = LINES[i];
-                    let performance = Performance {
-                        parts: vec![Part::Text {
-                            text: words.to_owned(),
-                            style: Style {
-                                emotion,
-                                pitch_semitones,
-                            },
-                        }],
-                    };
-                    Task::perform(engine::generate(voice.clone(), performance), move |r| {
-                        Message::Queued(i, r)
-                    })
+                .filter(|(_, line)| line.waiting)
+                .map(|(index, line)| {
+                    line.generate(voice.clone())
+                        .map(move |edit| Message::Line(index, edit))
                 }),
         )
     }
@@ -919,7 +864,7 @@ impl Flow {
     fn listen_view<'a>(
         &'a self,
         voice: &'a Profile,
-        lines: &'a [Take],
+        lines: &'a [Line],
         model: Option<&'a (MissingModel, bool)>,
     ) -> Element<'a, Message> {
         let idle = self.busy == Busy::Idle;
@@ -951,32 +896,25 @@ impl Flow {
                 .into()
             });
         }
-        for (i, take) in lines.iter().enumerate() {
-            let (label, words, ..) = LINES[i];
-            let (state, play): (String, _) = match take {
-                Take::Waiting if model.is_some() => ("Waiting for the model".into(), None),
-                Take::Waiting | Take::Generating(_) => ("Speaking…".into(), None),
-                Take::Ready(_) => (String::new(), Some(Message::Play(i))),
-                Take::Failed(error) => (error.clone(), None),
-            };
+        body = body.push(
+            row![
+                button("Play original")
+                    .style(style::ghost)
+                    .on_press(Message::ListenSample),
+                style::label(
+                    "Use | between phrases for a pause. Change one line and generate it again."
+                )
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center),
+        );
+        for (index, line) in lines.iter().enumerate() {
             body = body.push(
                 container(
-                    row![
-                        column![
-                            text(label).size(13).font(style::BOLD),
-                            text(words).size(13).color(style::MUTED),
-                        ]
-                        .spacing(2)
-                        .width(Length::Fill),
-                        style::label(state),
-                        button(text("Play").size(12))
-                            .style(style::ghost)
-                            .on_press_maybe(play),
-                    ]
-                    .spacing(10)
-                    .align_y(Alignment::Center),
+                    line.view(idle && self.active_line == index)
+                        .map(move |edit| Message::Line(index, edit)),
                 )
-                .padding([10, 14])
+                .padding(12)
                 .style(style::panel),
             );
         }
@@ -989,7 +927,7 @@ impl Flow {
                 button(text("Keep voice").size(13))
                     .style(style::primary)
                     .on_press_maybe(
-                        (idle && lines.iter().any(|take| matches!(take, Take::Ready(_))))
+                        (idle && lines.iter().any(|line| line.current.is_some()))
                             .then_some(Message::Keep)
                     ),
             ]

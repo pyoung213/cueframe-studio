@@ -47,9 +47,11 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   or exit. **Check the
   words** allows manual entry and retries. Editing invalidates the pending request ID. AI
   corrections and retries over existing words require explicit review. A changed range keeps
-  old text for reference only, while an unchanged range preserves the transcript. Name the voice; **Try it out**: the voice
-  is created and says five fixed lines (plain, excited, calm, two semitones lower and higher)
-  through narration generation. Studio uses the engine’s existing hidden clone owner
+  old text for reference only, while an unchanged range preserves the transcript. Name the voice; **Try it out**: five example
+  lines can be individually edited and regenerated. Direct sets emotion, pitch and the pause
+  at each `|` between phrases through the existing performance compiler. Each line retains the
+  current and previous successful take and reports unsupported directions. Editing or dropping
+  a line stops local polling and invalidates its request ID. Studio uses the engine’s existing hidden clone owner
   field with a reserved non-UUID owner, `cueframe:audition`. Keep publishes the same profile
   once a line is playable. Back removes the trial and retains the WAV and words. Discard exits
   after cleanup. The engine removes interrupted trials on startup. Cleanup checks ownership

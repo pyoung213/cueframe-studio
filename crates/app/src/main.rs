@@ -2,6 +2,7 @@
 //! on Narration, Music and My Voice, mixed live through each voice track's hidden tone chain;
 //! narration written, directed and voiced in the app by a voice engine that runs out of sight.
 
+mod audition;
 mod engine;
 mod knob;
 mod media;
