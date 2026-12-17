@@ -12,8 +12,10 @@ iced = { version = "0.14", features = ["tokio", "canvas", "advanced", "image"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "multipart"] }
 # Native open and save dialogs; iced has none.
 rfd = "0.18"
-# Decoding (symphonia underneath) and output to the default device.
-rodio = { version = "0.23", default-features = false, features = ["playback", "wav", "mp3", "flac", "vorbis", "mp4"] }
+# Saves microphone recordings as 16-bit WAV; the same crate cueframe-cli writes WAV with.
+hound = "3.5"
+# Decoding (symphonia underneath), output to the default device and microphone input.
+rodio = { version = "0.23", default-features = false, features = ["playback", "recording", "wav", "mp3", "flac", "vorbis", "mp4"] }
 serde.workspace = true
 serde_json.workspace = true
 # Waits between engine health checks; iced already runs on tokio.

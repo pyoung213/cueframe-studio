@@ -1443,8 +1443,21 @@ def env_llm_config() -> Optional[Tuple[str, str, Optional[str]]]:
     ``CUEFRAME_LLM_MODEL`` naming the deployment. Keys stay in the environment, never in the
     database or logs.
     """
+    return _env_openai_config("CUEFRAME_LLM_MODEL", "LLM")
+
+
+def env_stt_config() -> Optional[Tuple[str, str, Optional[str]]]:
+    """A hosted speech-to-text deployment named in the environment, used instead of Whisper.
+
+    ``CUEFRAME_TRANSCRIBE_MODEL`` names the deployment (``gpt-4o-transcribe``, ``whisper``…) on
+    the same endpoint and key as the LLM (``CUEFRAME_LLM_ENDPOINT`` or ``AZURE_OPENAI_*``).
+    """
+    return _env_openai_config("CUEFRAME_TRANSCRIBE_MODEL", "transcription")
+
+
+def _env_openai_config(model_variable: str, purpose: str) -> Optional[Tuple[str, str, Optional[str]]]:
     endpoint = os.environ.get("CUEFRAME_LLM_ENDPOINT", "").strip().rstrip("/")
-    model = os.environ.get("CUEFRAME_LLM_MODEL", "").strip()
+    model = os.environ.get(model_variable, "").strip()
     api_key = os.environ.get("CUEFRAME_LLM_API_KEY", "").strip() or None
     if not endpoint:
         azure = os.environ.get("AZURE_OPENAI_ENDPOINT", "").strip().rstrip("/")
@@ -1454,7 +1467,7 @@ def env_llm_config() -> Optional[Tuple[str, str, Optional[str]]]:
     if not (endpoint and model):
         return None
     if not endpoint.startswith(("https://", "http://127.0.0.1", "http://localhost")):
-        logger.warning("Ignoring the LLM endpoint from the environment: it must be an https:// URL.")
+        logger.warning("Ignoring the %s endpoint from the environment: it must be an https:// URL.", purpose)
         return None
     return endpoint, model, api_key
 

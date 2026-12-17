@@ -7,6 +7,8 @@ mod knob;
 mod media;
 mod mixer;
 mod narration;
+mod new_voice;
+mod record;
 mod script;
 mod store;
 mod style;
@@ -196,6 +198,7 @@ impl Studio {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::Close),
             keyboard::listen().map(Message::Key),
+            self.voices.subscription().map(Message::Voices),
         ];
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
@@ -240,10 +243,7 @@ impl Studio {
                             .voices_changed(&self.voices.profiles)
                             .map(Message::Narration),
                     ),
-                    Some(voices::Event::Listen(path)) => match std::fs::read(&path) {
-                        Ok(bytes) => self.preview(bytes),
-                        Err(error) => self.notice = Some(error.to_string()),
-                    },
+                    Some(voices::Event::Listen(audio)) => self.preview(audio.to_vec()),
                     None => {}
                 }
                 return Task::batch(tasks);

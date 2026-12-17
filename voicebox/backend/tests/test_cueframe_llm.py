@@ -13,6 +13,7 @@ ENV_NAMES = (
     "CUEFRAME_LLM_API_KEY",
     "AZURE_OPENAI_ENDPOINT",
     "AZURE_OPENAI_API_KEY",
+    "CUEFRAME_TRANSCRIBE_MODEL",
 )
 
 
@@ -91,3 +92,40 @@ async def test_an_empty_correction_is_an_error(monkeypatch):
         monkeypatch.setenv("CUEFRAME_LLM_MODEL", "m")
         with pytest.raises(ValueError):
             await refinement.correct_reference_transcript("hello")
+
+
+def test_transcription_deployment_shares_the_llm_endpoint_and_key(monkeypatch):
+    from backend.backends import env_stt_config
+
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://example.services.ai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "azure-key")
+    assert env_stt_config() is None, "Whisper stays in charge until a deployment is named"
+    monkeypatch.setenv("CUEFRAME_TRANSCRIBE_MODEL", "gpt-4o-transcribe")
+    assert env_stt_config() == ("https://example.services.ai.azure.com/openai/v1", "gpt-4o-transcribe", "azure-key")
+
+
+@pytest.mark.asyncio
+async def test_hosted_transcription_asks_for_every_word_and_reports_failures(tmp_path):
+    import httpx
+
+    from backend.services import hosted_transcribe
+
+    sample = tmp_path / "voice.wav"
+    sample.write_bytes(b"RIFF")
+    seen = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(200, json={"text": " Um, hello there. "})
+        return httpx.Response(401, json={"error": {"message": "Access denied"}})
+
+    config = ("https://example/openai/v1", "gpt-4o-transcribe", "key")
+    transport = httpx.MockTransport(reply)
+    assert await hosted_transcribe.transcribe(str(sample), config, "en", transport) == "Um, hello there."
+    body = seen[0].read().decode(errors="ignore")
+    assert seen[0].url.path == "/openai/v1/audio/transcriptions"
+    assert seen[0].headers["Authorization"] == "Bearer key"
+    assert "gpt-4o-transcribe" in body and "word for word" in body
+    with pytest.raises(RuntimeError, match="HTTP 401.*Access denied"):
+        await hosted_transcribe.transcribe(str(sample), config, None, transport)

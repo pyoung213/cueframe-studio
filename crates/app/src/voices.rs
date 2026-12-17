@@ -1,31 +1,19 @@
-//! The voice library: your voices, ready-made ones, and new voices made from a recording of
-//! someone speaking, its transcript checked by you and, if you like, fixed by AI.
+//! The voice library: your voices, ready-made ones, and the way into making a new voice from a
+//! recording (see `new_voice`).
 
 use crate::engine::{self, Preset, Profile};
+use crate::new_voice::{self, Flow};
 use crate::style;
-use iced::widget::{
-    Space, button, column, container, row, scrollable, text, text_editor, text_input,
-};
-use iced::{Alignment, Element, Length, Task};
+use iced::widget::{Space, button, column, container, row, scrollable, text};
+use iced::{Alignment, Element, Length, Subscription, Task};
 use std::path::PathBuf;
-
-const SAMPLE_TYPES: [&str; 6] = ["wav", "mp3", "m4a", "flac", "ogg", "aac"];
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Busy {
-    Idle,
-    Transcribing,
-    Fixing,
-    Creating,
-}
+use std::sync::Arc;
 
 pub struct Voices {
     pub profiles: Vec<Profile>,
     presets: Vec<Preset>,
-    sample: Option<PathBuf>,
-    transcript: text_editor::Content,
-    name: String,
-    busy: Busy,
+    /// Making a new voice takes over the page until it is kept or cancelled.
+    flow: Option<Flow>,
     notice: Option<String>,
 }
 
@@ -37,23 +25,17 @@ pub enum Message {
     Added(Result<Profile, String>),
     Delete(String),
     Deleted(Result<(), String>),
+    Record,
     Choose,
     Chosen(Option<PathBuf>),
-    Transcribed(Result<String, String>),
-    Transcript(text_editor::Action),
-    Fix,
-    Fixed(Result<String, String>),
-    Name(String),
-    Create,
-    ListenSample,
-    Cancel,
+    NewVoice(new_voice::Message),
 }
 
 pub enum Event {
     /// The list of voices changed.
     Changed,
-    /// Play this file.
-    Listen(PathBuf),
+    /// Play this audio.
+    Listen(Arc<Vec<u8>>),
 }
 
 impl Voices {
@@ -61,10 +43,7 @@ impl Voices {
         Self {
             profiles: Vec::new(),
             presets: Vec::new(),
-            sample: None,
-            transcript: text_editor::Content::new(),
-            name: String::new(),
-            busy: Busy::Idle,
+            flow: None,
             notice: None,
         }
     }
@@ -76,7 +55,12 @@ impl Voices {
         ])
     }
 
-    #[allow(clippy::too_many_lines)]
+    pub fn subscription(&self) -> Subscription<Message> {
+        self.flow.as_ref().map_or_else(Subscription::none, |flow| {
+            flow.subscription().map(Message::NewVoice)
+        })
+    }
+
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
             Message::Profiles(Ok(profiles)) => {
@@ -90,108 +74,64 @@ impl Voices {
             Message::Profiles(Err(error))
             | Message::Presets(Err(error))
             | Message::Added(Err(error))
-            | Message::Deleted(Err(error))
-            | Message::Transcribed(Err(error))
-            | Message::Fixed(Err(error)) => {
-                self.busy = Busy::Idle;
+            | Message::Deleted(Err(error)) => {
                 self.notice = Some(error);
                 Task::none()
             }
             Message::AddPreset(preset) => Task::perform(engine::add_preset(preset), Message::Added),
             Message::Added(Ok(voice)) => {
                 self.notice = Some(format!("{} is ready to narrate.", voice.name));
-                if self.busy == Busy::Creating {
-                    *self = Self {
-                        profiles: std::mem::take(&mut self.profiles),
-                        presets: std::mem::take(&mut self.presets),
-                        notice: self.notice.take(),
-                        ..Self::new()
-                    };
-                }
                 Task::perform(engine::profiles(), Message::Profiles)
             }
             Message::Delete(id) => Task::perform(engine::delete_voice(id), Message::Deleted),
             Message::Deleted(Ok(())) => Task::perform(engine::profiles(), Message::Profiles),
-            Message::Choose => Task::perform(
-                async {
-                    rfd::AsyncFileDialog::new()
-                        .set_title("Choose a recording of the voice")
-                        .add_filter("Audio", &SAMPLE_TYPES)
-                        .pick_file()
-                        .await
-                        .map(|f| f.path().to_path_buf())
-                },
-                Message::Chosen,
-            ),
+            Message::Record => {
+                self.notice = None;
+                self.flow = Some(Flow::record());
+                Task::none()
+            }
+            Message::Choose => new_voice::pick_file().map(Message::Chosen),
             Message::Chosen(None) => Task::none(),
             Message::Chosen(Some(path)) => {
-                if self.name.is_empty() {
-                    path.file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or_default()
-                        .clone_into(&mut self.name);
-                }
-                self.sample = Some(path.clone());
-                self.transcript = text_editor::Content::new();
-                self.busy = Busy::Transcribing;
                 self.notice = None;
-                Task::perform(engine::transcribe(path), Message::Transcribed)
+                let (flow, task) = Flow::from_file(path);
+                self.flow = Some(flow);
+                task.map(Message::NewVoice)
             }
-            Message::Transcribed(Ok(text)) | Message::Fixed(Ok(text)) => {
-                self.busy = Busy::Idle;
-                self.transcript = text_editor::Content::with_text(&text);
-                Task::none()
-            }
-            Message::Transcript(action) => {
-                self.transcript.perform(action);
-                Task::none()
-            }
-            Message::Fix => {
-                self.busy = Busy::Fixing;
-                Task::perform(engine::correct(self.transcript_text()), Message::Fixed)
-            }
-            Message::Name(name) => {
-                self.name = name;
-                Task::none()
-            }
-            Message::Create => match &self.sample {
-                Some(sample)
-                    if !self.name.trim().is_empty() && !self.transcript_text().is_empty() =>
-                {
-                    self.busy = Busy::Creating;
-                    Task::perform(
-                        engine::create_voice(
-                            self.name.trim().to_owned(),
-                            sample.clone(),
-                            self.transcript_text(),
-                        ),
-                        Message::Added,
-                    )
+            Message::NewVoice(message) => {
+                let Some(flow) = &mut self.flow else {
+                    return (Task::none(), None);
+                };
+                let (task, event) = flow.update(message);
+                let task = task.map(Message::NewVoice);
+                match event {
+                    Some(new_voice::Event::Listen(audio)) => {
+                        return (task, Some(Event::Listen(audio)));
+                    }
+                    Some(new_voice::Event::Done(kept)) => {
+                        self.flow = None;
+                        if let Some(voice) = kept {
+                            self.notice = Some(format!("{} is ready to narrate.", voice.name));
+                        }
+                        Task::batch([task, Task::perform(engine::profiles(), Message::Profiles)])
+                    }
+                    None => task,
                 }
-                _ => {
-                    self.notice =
-                        Some("Give the voice a name and check what the recording says.".into());
-                    Task::none()
-                }
-            },
-            Message::ListenSample => {
-                return (Task::none(), self.sample.clone().map(Event::Listen));
-            }
-            Message::Cancel => {
-                self.sample = None;
-                self.name.clear();
-                self.busy = Busy::Idle;
-                Task::none()
             }
         };
         (task, None)
     }
 
-    fn transcript_text(&self) -> String {
-        self.transcript.text().trim().to_owned()
-    }
-
     pub fn view(&self, ready: bool) -> Element<'_, Message> {
+        if let Some(flow) = &self.flow {
+            return scrollable(
+                container(flow.view(ready).map(Message::NewVoice))
+                    .padding(28)
+                    .width(Length::Fill),
+            )
+            .height(Length::Fill)
+            .into();
+        }
         let mine: Element<'_, Message> = if self.profiles.is_empty() {
             style::label("No voices yet. Make one from a recording, or add a ready-made one.")
         } else {
@@ -247,7 +187,7 @@ impl Voices {
             .spacing(2),
             style::heading("Your voices"),
             mine,
-            self.new_voice(ready),
+            Self::new_voice(ready),
             style::heading("Ready-made voices"),
             style::label("Qwen CustomVoice speakers. Licensed for commercial use (Apache-2.0)."),
             presets,
@@ -262,74 +202,23 @@ impl Voices {
             .into()
     }
 
-    fn new_voice(&self, ready: bool) -> Element<'_, Message> {
-        let idle = self.busy == Busy::Idle && ready;
-        let body: Element<'_, Message> = match &self.sample {
-            None => column![
-                style::label(
-                    "Use 5 to 30 seconds of one person speaking clearly. Cueframe writes down what they say; you check it."
-                ),
-                button(text("Choose a recording…").size(13))
+    fn new_voice<'a>(ready: bool) -> Element<'a, Message> {
+        let body = column![
+            style::label(
+                "Use 5 to 30 seconds of one person speaking clearly. Cueframe writes down what they say; you check it, then hear the new voice before keeping it."
+            ),
+            row![
+                button(text("Record my voice").size(13))
                     .style(style::primary)
-                    .on_press_maybe(idle.then_some(Message::Choose)),
+                    .on_press_maybe(ready.then_some(Message::Record)),
+                button(text("Choose a recording…").size(13))
+                    .style(style::ghost)
+                    .on_press_maybe(ready.then_some(Message::Choose)),
             ]
-            .spacing(10)
-            .into(),
-            Some(sample) => {
-                let file = sample
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let status = match self.busy {
-                    Busy::Transcribing => "Listening to the recording…",
-                    Busy::Fixing => "Fixing the transcript…",
-                    Busy::Creating => "Making the voice…",
-                    Busy::Idle => "Check the words match the recording exactly.",
-                };
-                column![
-                    row![
-                        text(file).size(13).width(Length::Fill),
-                        button(text("Listen").size(12))
-                            .style(style::ghost)
-                            .on_press(Message::ListenSample),
-                        button(text("Choose another").size(12))
-                            .style(style::ghost)
-                            .on_press_maybe(idle.then_some(Message::Choose)),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                    style::label(status),
-                    text_editor(&self.transcript)
-                        .placeholder("What the recording says")
-                        .on_action(Message::Transcript)
-                        .height(110)
-                        .padding(12)
-                        .style(style::editor),
-                    row![
-                        text_input("Voice name", &self.name)
-                            .on_input(Message::Name)
-                            .padding(8)
-                            .width(220),
-                        button(text("Fix with AI").size(13))
-                            .style(style::ghost)
-                            .on_press_maybe(idle.then_some(Message::Fix)),
-                        Space::new().width(Length::Fill),
-                        button(text("Cancel").size(13))
-                            .style(style::ghost)
-                            .on_press(Message::Cancel),
-                        button(text("Create voice").size(13))
-                            .style(style::primary)
-                            .on_press_maybe(idle.then_some(Message::Create)),
-                    ]
-                    .spacing(8)
-                    .align_y(Alignment::Center),
-                ]
-                .spacing(10)
-                .into()
-            }
-        };
-        container(column![style::heading("New voice from a recording"), body].spacing(10))
+            .spacing(8),
+        ]
+        .spacing(10);
+        container(column![style::heading("New voice"), body].spacing(10))
             .padding(16)
             .width(Length::Fill)
             .style(style::card)

@@ -11,13 +11,13 @@ own repository and keeps working. Nothing here is released yet.
 
 | Part | State |
 |---|---|
-| `crates/app` | **Cueframe Studio**, the app (iced). Editor with preview, transport and a multitrack timeline (Video, Narration, Music, My Voice): select, drag to move or across lanes, trim either edge, snap, split, delete, undo/redo. Inspector for clip volume and fades, track volume and mute, and the four tone knobs on voice tracks. Media library (import sound and pictures; files copied in). Narration page (write, direct cues, feelings and pitch, generate with a voice, place on or replace a timeline clip). Voices page (ready-made voices; new voices from a recording, transcribed, editable, fixed by AI). Live mixing through each voice track's tone chain, WAV export of the same mix. Projects saved atomically on every change. Starts and stops the voice engine itself |
+| `crates/app` | **Cueframe Studio**, the app (iced). Editor with preview, transport and a multitrack timeline (Video, Narration, Music, My Voice): select, drag to move or across lanes, trim either edge, snap, split, delete, undo/redo. Inspector for clip volume and fades, track volume and mute, and the four tone knobs on voice tracks. Media library (import sound and pictures; files copied in). Narration page (write, direct cues, feelings and pitch, generate with a voice, place on or replace a timeline clip). Voices page (ready-made voices; a new voice in three screens: record from the microphone or choose a file, check the transcript and fix it by AI, then hear the voice say a few varied lines before keeping it). Live mixing through each voice track's tone chain, WAV export of the same mix. Projects saved atomically on every change. Starts and stops the voice engine itself |
 | `crates/core` | Projects, media library, typed tracks (video, narration, music, recording), clips; split, trim, move with overlap and media checks; versioned JSON that refuses newer files. Per-track **tone** knobs. Narration **performance** markup (breath, laugh, cough, pauses; emotion and pitch per passage) compiled to what each voice engine can perform, with anything unsupported reported |
 | `crates/audio` | Effect chains (cleanup, 8-band EQ, compressor, true-peak limiter) with latency-compensated render; the hidden voice chain behind the tone knobs; length-preserving pitch shift |
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
 | `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, runs audio through the tone chain, so the voice server uses the Rust rules instead of copying them |
 | `voicebox/` | Voicebox 0.7.1's Python backend only, run headless as the voice engine (TTS, cloning, transcription); its React, web and Tauri apps are deleted. Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take |
-| Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording from the microphone, MCP. See the [roadmap](docs/Roadmap.md) |
+| Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording narration onto the timeline, MCP. See the [roadmap](docs/Roadmap.md) |
 
 ## Run it
 
@@ -55,6 +55,10 @@ export AZURE_OPENAI_API_KEY=...            # never commit it
 export CUEFRAME_LLM_MODEL=gpt-5.4-mini     # the deployment name
 cargo x app
 ```
+
+To transcribe voice samples with an Azure transcription deployment instead of the local Whisper,
+also set `CUEFRAME_TRANSCRIBE_MODEL` to its deployment name (for example `gpt-4o-transcribe`). It
+uses the same endpoint and key. Subtitles and other timed transcripts stay on Whisper.
 
 Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODEL` and
 `CUEFRAME_LLM_API_KEY`. Reasoning models are detected and sent `max_completion_tokens`.

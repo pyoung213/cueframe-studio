@@ -116,6 +116,20 @@ async def transcribe_audio(
             stt_path = f"{tmp_path}.stt.wav"
             await asyncio.to_thread(save_audio, audio, stt_path, sr)
 
+        from ..backends import env_stt_config
+
+        hosted = env_stt_config()
+        if hosted and not timed:
+            from ..services import hosted_transcribe
+
+            try:
+                text = await hosted_transcribe.transcribe(stt_path, hosted, language)
+            except RuntimeError as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from None
+            if format == "txt":
+                return transcript_response(TimedTranscript(text=text, duration=duration), "txt")
+            return models.TranscriptionResponse(text=text, duration=duration)
+
         whisper_model = transcribe.get_whisper_model()
         model_size = model if model else whisper_model.model_size
 

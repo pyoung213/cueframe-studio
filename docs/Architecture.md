@@ -38,8 +38,13 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
   word offsets). Generate asks the engine for a clean take; Place puts it on the Narration track
   with its performance, or replaces the clip it was opened from.
-- **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice from a
-  recording, transcribed by the engine, edited by you, optionally fixed by AI, then created.
+- **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice
+  (`new_voice.rs`), one screen per step: **Record** from the default microphone (`record.rs`:
+  mono, 5–30 s, refused if silent, saved as a temporary WAV) or choose a file; **Check the
+  words** the engine transcribed, optionally fixed by AI, and name it; **Try it out**: the voice
+  is created and says five fixed lines (plain, excited, calm, two semitones lower and higher)
+  through narration generation. Keep finishes; Discard deletes the voice and returns to the
+  words; Cancel deletes a voice still on trial.
 
 **Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
@@ -132,6 +137,10 @@ Whisper, then edit the transcript. **Fix with AI** (`POST /transcribe/correct`) 
 correct misheard words and punctuation while keeping every spoken word, fillers included,
 because the transcript must match the recording for cloning. Voicebox's own refinement prompt
 removes fillers and is meant for dictation, not samples.
+
+`POST /transcribe` sends plain-text requests to a hosted deployment when
+`CUEFRAME_TRANSCRIBE_MODEL` names one (`services/hosted_transcribe.py`, on the LLM's endpoint and
+key, prompted to keep fillers); otherwise, and for timed transcripts, it uses Whisper.
 
 An LLM named in the environment (`CUEFRAME_LLM_*`, or `AZURE_OPENAI_*` with
 `CUEFRAME_LLM_MODEL`) wins over the endpoint saved in the app's settings, so keys stay out of
