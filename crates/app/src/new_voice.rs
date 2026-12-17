@@ -104,6 +104,10 @@ pub struct Flow {
     trim: Option<Trim>,
     source_name: String,
     transcript: text_editor::Content,
+    sample_range: Option<std::ops::Range<usize>>,
+    request: Option<uuid::Uuid>,
+    suggestion: Option<String>,
+    previous: Option<String>,
     name: String,
     busy: Busy,
     notice: Option<String>,
@@ -123,10 +127,12 @@ pub enum Message {
     Back,
     Adjust,
     ListenSample,
-    Transcribed(Result<String, String>),
+    Retry,
+    Words(uuid::Uuid, Result<String, String>),
+    Apply,
+    Dismiss,
     Transcript(text_editor::Action),
     Fix,
-    Fixed(Result<String, String>),
     Name(String),
     Create,
     Created(Result<Profile, String>),
@@ -160,6 +166,10 @@ impl Flow {
             trim: None,
             source_name: "Your recording".into(),
             transcript: text_editor::Content::new(),
+            sample_range: None,
+            request: None,
+            suggestion: None,
+            previous: None,
             name: String::new(),
             busy: Busy::Idle,
             notice: None,
@@ -227,6 +237,11 @@ impl Flow {
         if trim.problem.is_some() {
             return Task::none();
         }
+        if self.sample_range.as_ref() == Some(&trim.range) {
+            self.step = Step::Check;
+            return Task::none();
+        }
+        let range = trim.range.clone();
         let path =
             std::env::temp_dir().join(format!("cueframe-sample-{}.wav", uuid::Uuid::new_v4()));
         if let Err(error) = trim.selected().write_wav(&path) {
@@ -235,15 +250,66 @@ impl Flow {
             return Task::none();
         }
         self.remove_recording();
-        self.sample = Some(path.clone());
+        self.sample_range = Some(range);
+        self.sample = Some(path);
         self.step = Step::Check;
+        let words = self.transcript_text();
+        if !words.is_empty() {
+            self.previous = Some(words);
+        }
         self.transcript = text_editor::Content::new();
-        self.busy = Busy::Transcribing;
+        self.request_words(Busy::Transcribing)
+    }
+
+    fn request_words(&mut self, operation: Busy) -> Task<Message> {
+        let Some(path) = self.sample.clone() else {
+            return Task::none();
+        };
+        let request = uuid::Uuid::new_v4();
+        self.request = Some(request);
+        self.busy = operation;
+        self.suggestion = None;
         self.notice = None;
-        Task::perform(engine::transcribe(path), Message::Transcribed)
+        let reply = move |result| Message::Words(request, result);
+        if operation == Busy::Fixing {
+            Task::perform(engine::correct(self.transcript_text()), reply)
+        } else {
+            Task::perform(engine::transcribe(path), reply)
+        }
+    }
+
+    fn receive_words(&mut self, request: uuid::Uuid, result: Result<String, String>) {
+        if self.request != Some(request) {
+            return;
+        }
+        let review = self.busy == Busy::Fixing || !self.transcript_text().is_empty();
+        self.request = None;
+        self.busy = Busy::Idle;
+        match result {
+            Ok(text) if text.trim().is_empty() => {
+                self.notice = Some("No words returned. Retry or type the transcript.".into());
+            }
+            Ok(text) if review => self.suggestion = Some(text),
+            Ok(text) => self.transcript = text_editor::Content::with_text(&text),
+            Err(error) => self.notice = Some(error),
+        }
+    }
+
+    fn edit_words(&mut self, action: text_editor::Action) {
+        if action.is_edit() {
+            if self.request.take().is_some() {
+                self.busy = Busy::Idle;
+            }
+            self.suggestion = None;
+            self.notice = None;
+        }
+        self.transcript.perform(action);
     }
 
     fn remove_recording(&mut self) {
+        self.sample_range = None;
+        self.request = None;
+        self.suggestion = None;
         if let Some(path) = self.sample.take() {
             let _ = std::fs::remove_file(path);
         }
@@ -347,22 +413,25 @@ impl Flow {
                     None => (Task::none(), None),
                 };
             }
-            Message::Transcribed(result) | Message::Fixed(result) => {
-                self.busy = Busy::Idle;
-                match result {
-                    Ok(text) => self.transcript = text_editor::Content::with_text(&text),
-                    Err(error) => self.notice = Some(error),
-                }
+            Message::Words(request, result) => {
+                self.receive_words(request, result);
                 Task::none()
             }
             Message::Transcript(action) => {
-                self.transcript.perform(action);
+                self.edit_words(action);
                 Task::none()
             }
-            Message::Fix => {
-                self.busy = Busy::Fixing;
-                self.notice = None;
-                Task::perform(engine::correct(self.transcript_text()), Message::Fixed)
+            Message::Retry => self.request_words(Busy::Transcribing),
+            Message::Fix => self.request_words(Busy::Fixing),
+            Message::Apply => {
+                if let Some(text) = self.suggestion.take() {
+                    self.transcript = text_editor::Content::with_text(&text);
+                }
+                Task::none()
+            }
+            Message::Dismiss => {
+                self.suggestion = None;
+                Task::none()
             }
             Message::Name(name) => {
                 self.name = name;
@@ -752,7 +821,8 @@ impl Flow {
             }
         };
         let source = &self.source_name;
-        column![
+        let has_words = !self.transcript_text().is_empty();
+        let mut body = column![
             row![
                 text(source).size(14).font(style::BOLD).width(Length::Fill),
                 button(text("Listen").size(12))
@@ -764,7 +834,14 @@ impl Flow {
             ]
             .spacing(8)
             .align_y(Alignment::Center),
-            style::label(status),
+            row![
+                style::label(status),
+                Space::new().width(Length::Fill),
+                button("Retry transcript")
+                    .style(style::ghost)
+                    .on_press_maybe(idle.then_some(Message::Retry))
+            ]
+            .align_y(Alignment::Center),
             text_editor(&self.transcript)
                 .placeholder("What the recording says")
                 .on_action(Message::Transcript)
@@ -778,17 +855,49 @@ impl Flow {
                     .width(240),
                 button(text("Fix with AI").size(13))
                     .style(style::ghost)
-                    .on_press_maybe(idle.then_some(Message::Fix)),
+                    .on_press_maybe((idle && has_words).then_some(Message::Fix)),
                 Space::new().width(Length::Fill),
                 button(text("Create voice").size(13))
                     .style(style::primary)
-                    .on_press_maybe(idle.then_some(Message::Create)),
+                    .on_press_maybe(
+                        (idle && has_words && self.suggestion.is_none()).then_some(Message::Create)
+                    ),
             ]
             .spacing(8)
             .align_y(Alignment::Center),
         ]
-        .spacing(12)
-        .into()
+        .spacing(12);
+        if let Some(words) = &self.suggestion {
+            body = body.push(
+                container(
+                    column![
+                        style::heading("Suggested words"),
+                        text(words),
+                        style::label(
+                            "Compare with the recording. Keep every filler and repeated word."
+                        ),
+                        row![
+                            button("Keep my words")
+                                .style(style::ghost)
+                                .on_press(Message::Dismiss),
+                            button("Use suggestion")
+                                .style(style::primary)
+                                .on_press(Message::Apply)
+                        ]
+                        .spacing(8)
+                    ]
+                    .spacing(8),
+                )
+                .padding(12)
+                .style(style::panel),
+            );
+        }
+        if let Some(previous) = &self.previous {
+            body = body.push(style::label(format!(
+                "Previous selection · reference only\n{previous}"
+            )));
+        }
+        body.into()
     }
 
     fn listen_view<'a>(
@@ -874,5 +983,65 @@ impl Flow {
 impl Drop for Flow {
     fn drop(&mut self) {
         self.remove_recording();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_flow() -> Flow {
+        let mut flow = Flow::record();
+        flow.trim = Some(Trim::new(Arc::new(record::Recording {
+            samples: vec![0.3; 6000],
+            rate: 1000,
+        })));
+        let _ = flow.use_sample();
+        flow
+    }
+
+    #[test]
+    fn new_selection_invalidates_old_words_and_removes_old_wav() {
+        let mut flow = sample_flow();
+        let old_request = flow.request.unwrap();
+        let old_path = flow.sample.clone().unwrap();
+        flow.transcript = text_editor::Content::with_text("um, hello");
+        let _ = flow.use_sample();
+        assert_eq!(flow.transcript_text(), "um, hello");
+        flow.trim.as_mut().unwrap().change(Some((Edge::Start, 500)));
+        let _ = flow.use_sample();
+        let _ = flow.update(Message::Words(old_request, Ok("stale".into())));
+        assert!(!old_path.exists());
+        assert_eq!(flow.transcript_text(), "");
+        assert_eq!(flow.previous.as_deref(), Some("um, hello"));
+        assert!(flow.request.is_some());
+        let path = flow.sample.clone().unwrap();
+        drop(flow);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn manual_edits_win_and_correction_requires_review() {
+        let mut flow = sample_flow();
+        let request = flow.request.unwrap();
+        let _ = flow.update(Message::Transcript(text_editor::Action::Edit(
+            text_editor::Edit::Paste(Arc::new("um hello".into())),
+        )));
+        let _ = flow.update(Message::Words(request, Ok("late".into())));
+        let _ = flow.update(Message::Fix);
+        let _ = flow.update(Message::Words(flow.request.unwrap(), Err("offline".into())));
+        assert_eq!(flow.transcript_text(), "um hello");
+        let _ = flow.update(Message::Retry);
+        let _ = flow.update(Message::Words(flow.request.unwrap(), Ok("hello".into())));
+        let _ = flow.update(Message::Dismiss);
+        let _ = flow.update(Message::Fix);
+        let _ = flow.update(Message::Words(
+            flow.request.unwrap(),
+            Ok("Um, hello.".into()),
+        ));
+        assert_eq!(flow.transcript_text(), "um hello");
+        assert_eq!(flow.suggestion.as_deref(), Some("Um, hello."));
+        let _ = flow.update(Message::Apply);
+        assert_eq!(flow.transcript_text(), "Um, hello.");
     }
 }

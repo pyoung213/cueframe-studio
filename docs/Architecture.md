@@ -45,7 +45,9 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   selection without silence-only or clipped audio can advance. The flow writes those frames to
   one temporary WAV shared by replay, transcription and cloning and removes it on replacement
   or exit. **Check the
-  words** the engine transcribed, optionally fixed by AI, and name it; **Try it out**: the voice
+  words** allows manual entry and retries. Editing invalidates the pending request ID. AI
+  corrections and retries over existing words require explicit review. A changed range keeps
+  old text for reference only, while an unchanged range preserves the transcript. Name the voice; **Try it out**: the voice
   is created and says five fixed lines (plain, excited, calm, two semitones lower and higher)
   through narration generation. Keep finishes; Discard deletes the voice and returns to the
   words; Cancel deletes a voice still on trial.
