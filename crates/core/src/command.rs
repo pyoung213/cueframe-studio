@@ -8,6 +8,15 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    EditTurn {
+        turn: Uuid,
+        speaker_id: Uuid,
+        performance: Performance,
+    },
+    ReorderTurn {
+        turn: Uuid,
+        index: usize,
+    },
     ClipGain {
         track: Uuid,
         clip: Uuid,
@@ -132,6 +141,26 @@ impl Project {
         Ok(())
     }
 
+    fn rename_track(&mut self, track: Uuid, name: String) -> Result<(), EditError> {
+        let target = self.track_mut(track)?;
+        let original = std::mem::replace(&mut target.name, name);
+        target.validate().inspect_err(|_| target.name = original)
+    }
+
+    fn reorder_track(&mut self, track: Uuid, index: usize) -> Result<(), EditError> {
+        if index >= self.tracks.len() {
+            return invalid("Choose a position in the track list.");
+        }
+        let from = self
+            .tracks
+            .iter()
+            .position(|lane| lane.id == track)
+            .ok_or(EditError::TrackNotFound(track))?;
+        let lane = self.tracks.remove(from);
+        self.tracks.insert(index, lane);
+        Ok(())
+    }
+
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         let mut result = CommandResult::default();
         match command {
@@ -175,26 +204,14 @@ impl Project {
             Command::AddTrack { kind, name } => {
                 result.created.push(self.add_track(kind, &name)?);
             }
-            Command::RenameTrack { track, name } => {
-                let target = self.track_mut(track)?;
-                let original = std::mem::replace(&mut target.name, name);
-                if let Err(error) = target.validate() {
-                    target.name = original;
-                    return Err(error);
-                }
-            }
-            Command::ReorderTrack { track, index } => {
-                if index >= self.tracks.len() {
-                    return invalid("Choose a position in the track list.");
-                }
-                let from = self
-                    .tracks
-                    .iter()
-                    .position(|lane| lane.id == track)
-                    .ok_or(EditError::TrackNotFound(track))?;
-                let lane = self.tracks.remove(from);
-                self.tracks.insert(index, lane);
-            }
+            Command::RenameTrack { track, name } => self.rename_track(track, name)?,
+            Command::ReorderTrack { track, index } => self.reorder_track(track, index)?,
+            Command::EditTurn {
+                turn,
+                speaker_id,
+                performance,
+            } => self.edit_turn(turn, speaker_id, performance)?,
+            Command::ReorderTurn { turn, index } => self.reorder_turn(turn, index)?,
             Command::SetSpeaker { speaker } => {
                 let id = speaker.id;
                 let creating = !self.cast.iter().any(|role| role.id == id);

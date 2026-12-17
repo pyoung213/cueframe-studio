@@ -58,15 +58,46 @@ impl Project {
         Ok(())
     }
 
+    pub fn reorder_turn(&mut self, turn: Uuid, index: usize) -> Result<(), EditError> {
+        if index >= self.turns.len() {
+            return invalid("Choose a position in the script.");
+        }
+        let Some(from) = self.turns.iter().position(|line| line.id == turn) else {
+            return invalid("This turn is missing.");
+        };
+        let line = self.turns.remove(from);
+        self.turns.insert(index, line);
+        Ok(())
+    }
+
+    pub fn edit_turn(
+        &mut self,
+        turn: Uuid,
+        speaker_id: Uuid,
+        performance: Performance,
+    ) -> Result<(), EditError> {
+        self.validate_turn(speaker_id, &performance)?;
+        let Some(line) = self.turns.iter_mut().find(|line| line.id == turn) else {
+            return invalid("This turn is missing.");
+        };
+        line.speaker_id = speaker_id;
+        line.performance = performance;
+        Ok(())
+    }
+
+    fn validate_turn(&self, speaker_id: Uuid, performance: &Performance) -> Result<(), EditError> {
+        if !self.cast.iter().any(|role| role.id == speaker_id) {
+            return invalid("Choose a project speaker.");
+        }
+        performance.validate()
+    }
+
     pub fn add_turn(
         &mut self,
         speaker_id: Uuid,
         performance: Performance,
     ) -> Result<Uuid, EditError> {
-        if !self.cast.iter().any(|role| role.id == speaker_id) {
-            return invalid("Choose a project speaker.");
-        }
-        performance.validate()?;
+        self.validate_turn(speaker_id, &performance)?;
         let id = Uuid::new_v4();
         self.turns.push(Turn {
             id,

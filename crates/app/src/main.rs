@@ -238,6 +238,25 @@ impl Studio {
             Message::Narration(message) => {
                 let (task, event) = self.narration.update(message);
                 match event {
+                    Some(narration::Event::SaveTurn) => {
+                        let before = self.project.clone();
+                        match self.narration.save_turn(&mut self.project) {
+                            Ok(()) => self.commit(before),
+                            Err(error) => {
+                                self.project = before;
+                                self.notice = Some(error.to_string());
+                            }
+                        }
+                    }
+                    Some(narration::Event::OpenTurn(id)) => {
+                        return self
+                            .narration
+                            .open_turn(id, &self.project, &self.voices.profiles)
+                            .map(Message::Narration);
+                    }
+                    Some(narration::Event::Reorder(turn, index)) => {
+                        self.command(Command::ReorderTurn { turn, index });
+                    }
                     Some(narration::Event::Preview(audio)) => self.preview(audio.to_vec()),
                     Some(narration::Event::Place {
                         audio,
@@ -915,7 +934,7 @@ impl Studio {
             Page::Media => self.media(),
             Page::Narration => self
                 .narration
-                .view(&self.voices.profiles, &self.project.cast)
+                .view(&self.voices.profiles, &self.project)
                 .map(Message::Narration),
             Page::Voices => self
                 .voices

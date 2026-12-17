@@ -6,7 +6,7 @@ use crate::script::{self, Mark, Script};
 use crate::style;
 use crate::timeline::ClipRef;
 use cueframe_core::performance::{Cue, Emotion, Part, Style};
-use cueframe_core::{Performance, Speaker};
+use cueframe_core::{Command, Performance, Project, Speaker};
 use iced::advanced::text::highlighter::Format;
 use iced::widget::{
     Space, button, column, container, pick_list, row, slider, text, text_editor, text_input,
@@ -14,6 +14,7 @@ use iced::widget::{
 use iced::{Alignment, Element, Font, Length, Task, Theme, color};
 use std::ops::Range;
 use std::sync::Arc;
+use uuid::Uuid;
 
 pub const EMOTIONS: [Emotion; 9] = [
     Emotion::Neutral,
@@ -61,6 +62,7 @@ pub struct Narration {
     voice: Option<Profile>,
     pub role: Option<Speaker>,
     pub role_name: String,
+    turn: Option<Uuid>,
     linked_id: Option<String>,
     take_voice: Option<Profile>,
     mode: Mode,
@@ -83,6 +85,9 @@ pub enum Message {
     Role(Speaker, Option<Profile>),
     RoleName(String),
     NewRole,
+    SaveTurn,
+    OpenTurn(Uuid),
+    Reorder(Uuid, usize),
     Mode(Mode),
     Write(text_editor::Action),
     Direct(text_editor::Action),
@@ -107,6 +112,9 @@ pub enum Message {
 
 /// What the narration page asks of the rest of the app.
 pub enum Event {
+    SaveTurn,
+    OpenTurn(Uuid),
+    Reorder(Uuid, usize),
     Preview(Arc<Vec<u8>>),
     Place {
         audio: Arc<Vec<u8>>,
@@ -123,6 +131,7 @@ impl Narration {
             voice: None,
             role: None,
             role_name: String::new(),
+            turn: None,
             linked_id: None,
             take_voice: None,
             mode: Mode::Write,
@@ -187,6 +196,9 @@ impl Narration {
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
+            Message::SaveTurn => return (Task::none(), Some(Event::SaveTurn)),
+            Message::OpenTurn(id) => return (Task::none(), Some(Event::OpenTurn(id))),
+            Message::Reorder(id, index) => return (Task::none(), Some(Event::Reorder(id, index))),
             Message::Role(role, voice) => {
                 self.linked_id.clone_from(&role.voice_id);
                 self.role = Some(role);
@@ -486,7 +498,8 @@ impl Narration {
         )
     }
 
-    pub fn view<'a>(&'a self, voices: &'a [Profile], cast: &'a [Speaker]) -> Element<'a, Message> {
+    pub fn view<'a>(&'a self, voices: &'a [Profile], project: &'a Project) -> Element<'a, Message> {
+        let cast = &project.cast;
         let tabs = row![
             button(text("Write").size(13))
                 .padding([6, 14])
@@ -539,6 +552,7 @@ impl Narration {
             Mode::Write => text_editor(&self.words)
                 .placeholder("Write what the narrator says…")
                 .on_action(Message::Write)
+                .key_binding(turn_shortcut)
                 .height(Length::Fill)
                 .padding(18)
                 .size(17)
@@ -546,6 +560,7 @@ impl Narration {
                 .into(),
             Mode::Direct => text_editor(&self.shown)
                 .on_action(Message::Direct)
+                .key_binding(turn_shortcut)
                 .height(Length::Fill)
                 .padding(18)
                 .size(17)
@@ -575,8 +590,143 @@ impl Narration {
         }
         row![
             container(main).padding(28).width(Length::Fill),
-            self.take_panel()
+            self.take_panel(project)
         ]
+        .into()
+    }
+
+    pub fn save_turn(&mut self, project: &mut Project) -> Result<(), cueframe_core::EditError> {
+        if self.target.is_some() {
+            return Err(cueframe_core::EditError::Invalid(
+                "Start a new narration to add a turn.".into(),
+            ));
+        }
+        if self.mode == Mode::Write {
+            self.sync_words();
+        }
+        self.performance.validate()?;
+        let role = if let Some(role) = &self.role {
+            let mut role = role.clone();
+            if let Some(voice) = &self.voice {
+                role.voice_id = Some(voice.id.clone());
+            }
+            role
+        } else {
+            let name = self.role_name.trim();
+            if let Some(voice) = &self.voice {
+                project
+                    .speaker_for_take(if name.is_empty() { &voice.name } else { name }, &voice.id)
+            } else {
+                project
+                    .cast
+                    .iter()
+                    .find(|role| role.name == name && role.voice_id.is_none())
+                    .cloned()
+                    .unwrap_or_else(|| Speaker::new(name.into(), None))
+            }
+        };
+        let speaker_id = role.id;
+        project.set_speaker(role)?;
+        let performance = self.performance.clone();
+        let command = match self.turn {
+            Some(turn) => Command::EditTurn {
+                turn,
+                speaker_id,
+                performance,
+            },
+            None => Command::AddTurn {
+                speaker_id,
+                performance,
+            },
+        };
+        project.apply(command)?;
+        *self = Self {
+            ready: self.ready,
+            voice: self.voice.take(),
+            ..Self::new()
+        };
+        Ok(())
+    }
+
+    pub fn open_turn(&mut self, id: Uuid, project: &Project, voices: &[Profile]) -> Task<Message> {
+        let Some(line) = project.turns.iter().find(|line| line.id == id) else {
+            return Task::none();
+        };
+        let Some(role) = project.cast.iter().find(|role| role.id == line.speaker_id) else {
+            return Task::none();
+        };
+        if self.mode == Mode::Write {
+            self.sync_words();
+        }
+        if !self.performance.parts.is_empty() {
+            self.notice = Some("Save the current turn before opening another.".into());
+            return Task::none();
+        }
+        *self = Self {
+            ready: self.ready,
+            turn: Some(id),
+            role: Some(role.clone()),
+            linked_id: role.voice_id.clone(),
+            words: text_editor::Content::with_text(&line.performance.plain_text()),
+            performance: line.performance.clone(),
+            ..Self::new()
+        };
+        self.refresh();
+        self.voices_changed(voices)
+    }
+
+    fn script_panel<'a>(&'a self, project: &'a Project) -> Element<'a, Message> {
+        if self.target.is_some() {
+            return style::label("Choose New narration to write dialogue.");
+        }
+        let mut lines = column![].spacing(6);
+        for (index, line) in project.turns.iter().enumerate() {
+            let Some(role) = project.cast.iter().find(|role| role.id == line.speaker_id) else {
+                continue;
+            };
+            let id = line.id;
+            let move_to = move |index| Message::Reorder(id, index);
+            lines = lines.push(
+                container(
+                    column![
+                        row![
+                            button(text(&role.name).size(13))
+                                .style(style::chip(self.turn == Some(id)))
+                                .on_press(Message::OpenTurn(id)),
+                            Space::new().width(Length::Fill),
+                            button("↑")
+                                .style(style::ghost)
+                                .on_press_maybe(index.checked_sub(1).map(move_to)),
+                            button("↓").style(style::ghost).on_press_maybe(
+                                (index + 1 < project.turns.len()).then(|| move_to(index + 1))
+                            )
+                        ]
+                        .align_y(Alignment::Center),
+                        text(Script::new(&line.performance).text).size(14)
+                    ]
+                    .spacing(6),
+                )
+                .padding(8)
+                .style(style::card),
+            );
+        }
+        column![
+            row![
+                style::heading("Script"),
+                Space::new().width(Length::Fill),
+                button(if self.turn.is_some() {
+                    "Save turn"
+                } else {
+                    "Add turn"
+                })
+                .style(style::primary)
+                .on_press(Message::SaveTurn)
+            ],
+            style::label("⌘/Ctrl + Enter to save · Select a name to edit"),
+            iced::widget::scrollable(lines).height(Length::Fill)
+        ]
+        .spacing(8)
+        .height(Length::Fill)
         .into()
     }
 
@@ -679,7 +829,7 @@ impl Narration {
             .into()
     }
 
-    fn take_panel(&self) -> Element<'_, Message> {
+    fn take_panel<'a>(&'a self, project: &'a Project) -> Element<'a, Message> {
         let ready = matches!(self.take, Take::Ready(_));
         let busy = matches!(
             self.take,
@@ -737,9 +887,7 @@ impl Narration {
                 ]
                 .spacing(8),
                 Space::new().height(8),
-                style::label(
-                    "Takes come back clean. Warmth, clarity, air and evenness live on the Narration track, in the Editor's inspector."
-                ),
+                self.script_panel(project),
             ]
             .spacing(12),
         )
@@ -775,5 +923,59 @@ fn mark_format(mark: &Mark, _theme: &Theme) -> Format<Font> {
     Format {
         color: Some(color),
         font: matches!(mark, Mark::Cue).then_some(style::BOLD),
+    }
+}
+
+fn turn_shortcut(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    if matches!(press.status, text_editor::Status::Focused { .. })
+        && press.modifiers.command()
+        && press.key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)
+    {
+        Some(text_editor::Binding::Custom(Message::SaveTurn))
+    } else {
+        text_editor::Binding::from_key_press(press)
+    }
+}
+
+#[cfg(test)]
+mod dialogue_tests {
+    use super::*;
+
+    #[test]
+    fn offline_script_keeps_cues_and_unfinished_words_when_speakers_change() {
+        let mut project = Project::new("Dialogue");
+        let mut editor = Narration::new();
+        for (role, words) in [("A", "Hello"), ("B", "Hi"), ("A", "Welcome")] {
+            editor.role_name = role.into();
+            editor.words = text_editor::Content::with_text(words);
+            editor.save_turn(&mut project).unwrap();
+        }
+        assert_eq!(project.cast.len(), 2);
+        let first = project.turns[0].id;
+        let last = project.turns[2].clone();
+        let _ = editor.open_turn(first, &project, &[]);
+        editor.words = text_editor::Content::with_text("Hello again");
+        let _ = editor.update(Message::Mode(Mode::Direct));
+        let _ = editor.update(Message::InsertCue(Cue::Breath));
+        let _ = editor.update(Message::Role(project.cast[1].clone(), None));
+        editor.save_turn(&mut project).unwrap();
+        project
+            .apply(Command::ReorderTurn {
+                turn: first,
+                index: 1,
+            })
+            .unwrap();
+        let reopened = Project::from_json(&project.to_json().unwrap()).unwrap();
+        assert_eq!(reopened.turns[1].speaker_id, project.cast[1].id);
+        assert_eq!(reopened.turns[1].performance.plain_text(), "Hello again");
+        assert!(
+            reopened.turns[1]
+                .performance
+                .parts
+                .iter()
+                .any(|part| matches!(part, Part::Cue { cue: Cue::Breath }))
+        );
+        assert_eq!(last, reopened.turns[2]);
+        assert_eq!(reopened.assets.len(), 0);
     }
 }

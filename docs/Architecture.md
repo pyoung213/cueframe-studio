@@ -113,6 +113,11 @@ keep their clips and settings. Mixed legacy lanes stay unassigned. A first take 
 unassigned narration lane or creates one. Later takes reuse the speaker’s lane. Replacement
 retains clip ID, speaker, position and gain. A conflict leaves the old take in place.
 
+**Script editing.** Narration’s Script panel lists the ordered turns and their performance marks.
+Choose a speaker or type a new role, then use Add turn or Cmd/Ctrl+Enter to save without synthesis.
+Select a name to edit and reassign that turn. Switching speakers preserves the working words
+and delivery marks. Reordering changes script order and leaves timeline clips in place.
+
 ## Effect chains
 
 A chain is a list of up to 16 effects: `cleanup`, `equalizer` (up to 8 bands), `compressor` and
