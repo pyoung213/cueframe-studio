@@ -253,3 +253,46 @@ fn pitch_shift_moves_the_note_and_keeps_the_length() {
     assert!(crate::pitch::shift(&input, RATE, 13.0).is_err());
     assert!(crate::pitch::shift(&input, RATE, f32::NAN).is_err());
 }
+
+#[test]
+fn every_preset_in_every_order_builds_and_keeps_speech_under_its_ceiling() {
+    use cueframe_core::{Effects, Preset, Stage};
+    let orders = [
+        Stage::ALL.to_vec(),
+        vec![
+            Stage::Limiter,
+            Stage::Compressor,
+            Stage::Equalizer,
+            Stage::Cleanup,
+        ],
+        vec![Stage::Equalizer],
+        vec![Stage::Compressor, Stage::Limiter],
+    ];
+    let hot = noise(RATE as usize, 1.5);
+    for preset in Preset::ALL {
+        for order in &orders {
+            let effects = Effects {
+                preset,
+                order: order.clone(),
+            };
+            let spec = crate::tone::preset_chain(&effects).unwrap();
+            assert_eq!(spec.slots.len(), order.len());
+            let out = Chain::new(&spec, RATE).unwrap().render(&hot);
+            assert!(out.iter().flatten().all(|s| s.is_finite()));
+            if order.last() == Some(&Stage::Limiter) {
+                let peak = out.iter().flatten().fold(0f32, |m, s| m.max(s.abs()));
+                assert!(peak < 0.95, "{preset:?} {order:?} peaked at {peak}");
+            }
+        }
+    }
+    let twice = Effects {
+        preset: Preset::Clean,
+        order: vec![Stage::Limiter, Stage::Limiter],
+    };
+    assert!(crate::tone::preset_chain(&twice).is_err());
+    let none = Effects {
+        preset: Preset::Clean,
+        order: vec![],
+    };
+    assert!(crate::tone::preset_chain(&none).is_err());
+}

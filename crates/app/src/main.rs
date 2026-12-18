@@ -170,6 +170,8 @@ struct Studio {
     track_editor: Option<(Uuid, String)>,
     adding_track: bool,
     solo: Option<Uuid>,
+    /// The track inspector shows its preset's stage order.
+    chain_open: bool,
     playhead: Micros,
     px_per_s: f32,
     playing: Option<Playing>,
@@ -245,6 +247,8 @@ enum Message {
     Adjust(Adjust),
     AdjustDone,
     Mute(Uuid),
+    TrackEffects(Uuid, Option<cueframe_core::Effects>),
+    ToggleChain,
     Solo(Uuid),
     TrackEditor(Option<(Uuid, String)>),
     NewTrack,
@@ -331,6 +335,7 @@ impl Studio {
             track_editor: None,
             adding_track: false,
             solo: None,
+            chain_open: false,
             playhead: 0,
             px_per_s: 40.0,
             playing: None,
@@ -671,6 +676,10 @@ impl Studio {
                 self.solo = (self.solo != Some(track)).then_some(track);
                 self.restart();
             }
+            Message::TrackEffects(track, effects) => {
+                self.command(Command::TrackEffects { track, effects });
+            }
+            Message::ToggleChain => self.chain_open = !self.chain_open,
             Message::Mute(track) => {
                 if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
@@ -2866,7 +2875,7 @@ impl Studio {
                     button("Save name").style(style::primary).on_press(save)
                 ]
                 .spacing(8),
-                track_panel(&self.session.project().tracks[index])
+                track_panel(&self.session.project().tracks[index], self.chain_open)
             ]
             .spacing(12)
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
@@ -3366,7 +3375,7 @@ impl Studio {
                 ]
                 .spacing(8),
             )
-            .push(track_panel(track))
+            .push(track_panel(track, self.chain_open))
     }
 
     fn media(&self) -> Element<'_, Message> {
@@ -3560,7 +3569,7 @@ impl Studio {
     }
 }
 
-fn track_panel(track: &cueframe_core::Track) -> Element<'_, Message> {
+fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
     let id = track.id;
     let mut panel = column![
         row![
@@ -3584,7 +3593,11 @@ fn track_panel(track: &cueframe_core::Track) -> Element<'_, Message> {
         ),
     ]
     .spacing(12);
-    if matches!(track.kind, TrackKind::Narration | TrackKind::Recording) {
+    let voice_track = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
+    if track.kind.media() == Media::Audio {
+        panel = panel.push(sound_choice(track, chain_open));
+    }
+    if voice_track && track.effects.is_none() {
         let tone = track.tone;
         let voice = cueframe_core::Tone::VOICE;
         let knob = move |label: &'static str, which: Knob, value: f32, min: f32, reset: f32| {
@@ -3636,6 +3649,110 @@ fn track_panel(track: &cueframe_core::Track) -> Element<'_, Message> {
             );
     }
     container(panel).padding(12).style(style::card).into()
+}
+
+/// The track's sound: the tone knobs (or nothing on music) by default, or a preset whose stage
+/// order opens on demand.
+fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
+    use cueframe_core::{Effects, Preset, Stage};
+    let id = track.id;
+    let plain = if matches!(track.kind, TrackKind::Music) {
+        "No effects"
+    } else {
+        "Tone knobs"
+    };
+    let current = track.effects.as_ref().map(|e| e.preset);
+    let mut choices = row![
+        button(text(plain).size(11))
+            .padding([2, 8])
+            .style(style::chip(current.is_none()))
+            .on_press(Message::TrackEffects(id, None))
+    ]
+    .spacing(4);
+    for preset in Preset::ALL {
+        let order = track
+            .effects
+            .as_ref()
+            .map_or_else(|| Stage::ALL.to_vec(), |e| e.order.clone());
+        choices = choices.push(
+            button(text(preset.name()).size(11))
+                .padding([2, 8])
+                .style(style::chip(current == Some(preset)))
+                .on_press(Message::TrackEffects(id, Some(Effects { preset, order }))),
+        );
+    }
+    let mut part = column![
+        text("Sound").size(12).color(style::MUTED),
+        row![choices].wrap()
+    ]
+    .spacing(6);
+    let Some(effects) = &track.effects else {
+        return part.into();
+    };
+    part = part.push(
+        button(
+            text(if chain_open {
+                "Hide chain"
+            } else {
+                "Chain order…"
+            })
+            .size(11),
+        )
+        .padding([2, 8])
+        .style(style::ghost)
+        .on_press(Message::ToggleChain),
+    );
+    if chain_open {
+        let off = Stage::ALL
+            .into_iter()
+            .filter(|s| !effects.order.contains(s));
+        for stage in effects.order.iter().copied().chain(off) {
+            let at = effects.order.iter().position(|s| *s == stage);
+            let with = |order: Vec<Stage>| {
+                Message::TrackEffects(
+                    id,
+                    Some(Effects {
+                        preset: effects.preset,
+                        order,
+                    }),
+                )
+            };
+            let toggle = {
+                let mut order = effects.order.clone();
+                match at {
+                    Some(i) => {
+                        order.remove(i);
+                    }
+                    None => order.push(stage),
+                }
+                (!order.is_empty()).then(|| with(order))
+            };
+            let earlier = at.filter(|i| *i > 0).map(|i| {
+                let mut order = effects.order.clone();
+                order.swap(i, i - 1);
+                with(order)
+            });
+            part = part.push(
+                row![
+                    text(at.map_or("–".to_owned(), |i| format!("{}", i + 1)))
+                        .size(12)
+                        .width(18),
+                    text(stage.name()).size(12).width(Length::Fill),
+                    button(text("Earlier").size(11))
+                        .padding([2, 8])
+                        .style(style::ghost)
+                        .on_press_maybe(earlier),
+                    button(text(if at.is_some() { "On" } else { "Off" }).size(11))
+                        .padding([2, 8])
+                        .style(style::chip(at.is_some()))
+                        .on_press_maybe(toggle),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+    }
+    part.into()
 }
 
 fn setting<'a>(

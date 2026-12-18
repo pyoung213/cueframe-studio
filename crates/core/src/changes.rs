@@ -399,6 +399,12 @@ fn track_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
         if was.tone != track.tone {
             what.push("tone".to_owned());
         }
+        if was.effects != track.effects {
+            what.push(track.effects.as_ref().map_or_else(
+                || "tone knobs".to_owned(),
+                |effects| format!("{} effects", effects.preset.name()),
+            ));
+        }
         if !what.is_empty() {
             let text = format!("Changed track {}: {}", track.name, what.join(", "));
             out.push((

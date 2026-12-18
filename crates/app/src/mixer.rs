@@ -3,8 +3,11 @@
 //! exports with the same code, so what you hear is what you export.
 
 use crate::media::{Frame, Pcm, RATE};
-use cueframe_audio::{Chain, tone::voice_chain};
-use cueframe_core::{Media, Micros, Project, TrackKind};
+use cueframe_audio::{
+    Chain, ChainSpec,
+    tone::{preset_chain, voice_chain},
+};
+use cueframe_core::{Media, Micros, Project, Track, TrackKind};
 use std::collections::HashMap;
 use std::num::NonZero;
 use std::path::Path;
@@ -69,6 +72,17 @@ struct TrackMix {
     clips: Vec<ClipMix>,
 }
 
+/// The chain a track's sound runs through: its preset when it has one, otherwise the hidden
+/// chain behind a voice track's tone knobs. A preset that cannot build keeps the tone sound.
+pub fn track_chain(track: &Track) -> Option<ChainSpec> {
+    let voice = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
+    track
+        .effects
+        .as_ref()
+        .and_then(|effects| preset_chain(effects).ok())
+        .or_else(|| voice.then(|| voice_chain(&track.tone).ok()).flatten())
+}
+
 pub struct Mix {
     tracks: Vec<TrackMix>,
     pos: u64,
@@ -86,11 +100,7 @@ impl Mix {
                 t.kind.media() == Media::Audio && !t.muted && solo.is_none_or(|id| id == t.id)
             })
             .map(|track| {
-                let voice = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
-                let chain = voice
-                    .then(|| voice_chain(&track.tone).ok())
-                    .flatten()
-                    .and_then(|spec| Chain::new(&spec, RATE as f32).ok());
+                let chain = track_chain(track).and_then(|spec| Chain::new(&spec, RATE as f32).ok());
                 let clips = track
                     .clips
                     .iter()
@@ -430,6 +440,66 @@ mod tests {
         let full = render(&project, &audio, 0);
         assert!((full.last().unwrap()[0] - 0.5).abs() < 0.001);
         assert_eq!(project, original);
+    }
+
+    #[test]
+    fn presets_and_their_order_sound_the_same_live_and_exported() {
+        use cueframe_core::{Command, Effects, Preset, Stage};
+        let (mut project, audio) = project_with_music(6.0, 0);
+        let music = project.tracks[2].id;
+        let plain = render(&project, &audio, 0);
+        let mut effects = Effects::new(Preset::MusicBed);
+        project
+            .apply(Command::TrackEffects {
+                track: music,
+                effects: Some(effects.clone()),
+            })
+            .unwrap();
+        let shaped = render(&project, &audio, 0);
+        assert_ne!(plain, shaped, "the preset changes the sound");
+        let peak = shaped.iter().flatten().fold(0f32, |m, s| m.max(s.abs()));
+        assert!(peak < 0.95, "the limiter holds a hot clip down: {peak}");
+        let progress = crate::jobs::Progress::default();
+        let exported = mix_frames(
+            &project,
+            &audio,
+            None,
+            (0, project.duration_us()),
+            &progress,
+        );
+        assert_eq!(exported.unwrap(), shaped);
+
+        effects.order = vec![Stage::Limiter, Stage::Compressor];
+        project
+            .apply(Command::TrackEffects {
+                track: music,
+                effects: Some(effects.clone()),
+            })
+            .unwrap();
+        let reordered = render(&project, &audio, 0);
+        assert_ne!(reordered, shaped, "the order is heard");
+
+        let before = project.clone();
+        effects.order = vec![Stage::Limiter, Stage::Limiter];
+        assert!(
+            project
+                .apply(Command::TrackEffects {
+                    track: music,
+                    effects: Some(effects),
+                })
+                .is_err()
+        );
+        assert_eq!(project, before, "a bad chain keeps the prior sound");
+        assert_eq!(render(&project, &audio, 0), reordered);
+        let video = project.tracks[0].id;
+        assert!(
+            project
+                .apply(Command::TrackEffects {
+                    track: video,
+                    effects: Some(Effects::new(Preset::Clean)),
+                })
+                .is_err()
+        );
     }
 
     #[test]

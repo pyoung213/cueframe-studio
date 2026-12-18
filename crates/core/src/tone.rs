@@ -41,3 +41,89 @@ impl Tone {
         }
     }
 }
+
+/// A ready-made sound for a track, used instead of the tone knobs when a person picks one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    /// Rumble cut, de-mud, presence, gentle compression.
+    Clean,
+    /// Warmer and closer, with firmer levels.
+    Podcast,
+    /// Bright, dense and loud, like radio.
+    Broadcast,
+    /// For music under speech: rumble cut, slightly darker, gentle glue.
+    MusicBed,
+}
+
+impl Preset {
+    pub const ALL: [Self; 4] = [Self::Clean, Self::Podcast, Self::Broadcast, Self::MusicBed];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Clean => "Clean",
+            Self::Podcast => "Podcast",
+            Self::Broadcast => "Broadcast",
+            Self::MusicBed => "Music bed",
+        }
+    }
+}
+
+/// One stage of a preset's chain, in the order a person may rearrange.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Cleanup,
+    Equalizer,
+    Compressor,
+    Limiter,
+}
+
+impl Stage {
+    pub const ALL: [Self; 4] = [
+        Self::Cleanup,
+        Self::Equalizer,
+        Self::Compressor,
+        Self::Limiter,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cleanup => "Cleanup",
+            Self::Equalizer => "EQ",
+            Self::Compressor => "Compressor",
+            Self::Limiter => "Limiter",
+        }
+    }
+}
+
+/// A track's advanced sound: a preset whose stages run in `order`. Stages left out are off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effects {
+    pub preset: Preset,
+    pub order: Vec<Stage>,
+}
+
+impl Effects {
+    /// The preset with every stage in its usual order.
+    pub fn new(preset: Preset) -> Self {
+        Self {
+            preset,
+            order: Stage::ALL.to_vec(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), EditError> {
+        let unique = self
+            .order
+            .iter()
+            .enumerate()
+            .all(|(i, stage)| !self.order[..i].contains(stage));
+        if self.order.is_empty() || !unique {
+            return Err(EditError::Invalid(
+                "An effect chain needs one to four different stages.".into(),
+            ));
+        }
+        Ok(())
+    }
+}

@@ -24,10 +24,10 @@ pub use command::{BatchError, Command, CommandResult};
 pub use link::{ClipAt, FOOTAGE_SOUND};
 pub use performance::Performance;
 pub use scene::Scene;
-pub use tone::Tone;
+pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -300,6 +300,9 @@ pub struct Track {
     /// The track's sound, as a few simple knobs.
     #[serde(default)]
     pub tone: Tone,
+    /// An advanced preset and stage order used instead of the tone knobs (schema 14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effects: Option<Effects>,
     /// Sorted by start, never overlapping.
     #[serde(default)]
     pub clips: Vec<Clip>,
@@ -318,6 +321,7 @@ impl Track {
                 TrackKind::Narration | TrackKind::Recording => Tone::VOICE,
                 TrackKind::Video | TrackKind::Music => Tone::default(),
             },
+            effects: None,
             clips: Vec::new(),
         }
     }
@@ -372,6 +376,12 @@ impl Track {
         }
         command::check_gain(self.gain_db)?;
         self.tone.validate()?;
+        if let Some(effects) = &self.effects {
+            if self.kind.media() != Media::Audio {
+                return invalid("Effects are only available on sound tracks.");
+            }
+            effects.validate()?;
+        }
         if self.kind != TrackKind::Narration && self.clips.iter().any(|c| c.performance.is_some()) {
             return invalid("Only narration clips have a performance.");
         }
@@ -700,7 +710,8 @@ impl Project {
             project.migrate_lanes();
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
-        // 10 caption corrections, 11 the caption style, 12 clip labels and colours and 13 camera moves; older
+        // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
+        // moves and 14 track effect presets; older
         // projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;

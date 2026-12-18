@@ -54,6 +54,12 @@ pub enum Command {
         track: Uuid,
         tone: Tone,
     },
+    /// Picks a sound track's advanced preset and stage order; `None` returns to the tone knobs.
+    TrackEffects {
+        track: Uuid,
+        #[serde(default)]
+        effects: Option<crate::Effects>,
+    },
     ReplaceClip {
         track: Uuid,
         clip: Uuid,
@@ -363,6 +369,22 @@ impl Project {
         Ok(())
     }
 
+    fn set_effects(
+        &mut self,
+        track: Uuid,
+        effects: Option<crate::Effects>,
+    ) -> Result<(), EditError> {
+        let lane = self.track_mut(track)?;
+        if lane.kind.media() != Media::Audio {
+            return invalid("Effects are only available on sound tracks.");
+        }
+        if let Some(effects) = &effects {
+            effects.validate()?;
+        }
+        lane.effects = effects;
+        Ok(())
+    }
+
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         self.check_chosen_id(&command)?;
         let mut result = CommandResult::default();
@@ -399,6 +421,7 @@ impl Project {
             }
             Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
             Command::Tone { track, tone } => self.set_tone(track, tone)?,
+            Command::TrackEffects { track, effects } => self.set_effects(track, effects)?,
             Command::ReplaceClip {
                 track,
                 clip,

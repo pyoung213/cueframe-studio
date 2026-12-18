@@ -491,6 +491,16 @@ store only those values. `cueframe_audio::tone::voice_chain` turns them into the
 for air, an RMS compressor whose threshold, ratio and make-up follow evenness, and a −1 dBFS
 limiter. Each knob moves its band by about ±3 dB; the chain itself is never shown.
 
+**Presets, on demand.** A sound track may instead carry `effects` (schema 14): a `Preset` (Clean,
+Podcast, Broadcast, Music bed) and the order of its four stages (cleanup, EQ, compressor,
+limiter), any of which can be left out. The track inspector's **Sound** row picks one (Tone knobs
+or No effects stay the default) and **Chain order…** opens the stages to reorder or switch off.
+The shared `track_effects` command refuses an empty order, a repeated stage or a video track, so a
+bad chain never replaces the sound already playing. `cueframe_audio::tone::preset_chain` builds
+the chain from the preset's fixed settings in that order; `mixer::track_chain` picks it (or the
+tone chain) when a mix is built, off the audio thread, and live playback and WAV export share
+that mix.
+
 ## Performance
 
 A narration clip can carry a `Performance`: an ordered list of text passages, each with an
