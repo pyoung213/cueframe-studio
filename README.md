@@ -42,6 +42,10 @@ In Narration, save each speaker’s lines and choose **Generate script**. New ta
 at the playhead in script order. Retry a failed line or cancel it to let later lines
 through. Existing takes stay playable until their replacements succeed.
 
+Select a dialogue clip to adjust its pause in 100 ms steps. A negative pause lets the
+next speaker interrupt. **Listen** plays the edit in context. For a different-length
+retake, keep later lines in place or ripple them by the duration change.
+
 ## Run it
 
 ```bash

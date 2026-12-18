@@ -27,7 +27,7 @@ pub mod suggest;
 mod tone;
 pub mod transition;
 
-pub use cast::{Speaker, Turn};
+pub use cast::{Speaker, Turn, TurnTiming};
 pub use command::{BatchError, Command, CommandResult};
 pub use link::{ClipAt, FOOTAGE_SOUND};
 pub use performance::Performance;

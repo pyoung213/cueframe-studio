@@ -1536,12 +1536,39 @@ fn dialogue_replacements_are_atomic_and_cuts_keep_one_link() {
         duration_us: Some(duration),
         sound: None,
     };
-    project.render_turn(first, audio(S), S).unwrap();
-    project.render_turn(last, audio(S), 2 * S).unwrap();
+    project
+        .render_turn(first, audio(S), S, TurnTiming::Keep)
+        .unwrap();
+    project
+        .render_turn(last, audio(S), 2 * S, TurnTiming::Keep)
+        .unwrap();
     let before = project.clone();
-    assert!(project.render_turn(first, audio(2 * S), 0).is_err());
+    assert!(
+        project
+            .render_turn(first, audio(2 * S), 0, TurnTiming::Keep)
+            .is_err()
+    );
     assert_eq!(project, before);
-    project.render_turn(first, audio(S), 0).unwrap();
+    project
+        .render_turn(first, audio(S), 0, TurnTiming::Keep)
+        .unwrap();
+    let mut ripple = project.clone();
+    ripple
+        .render_turn(first, audio(2 * S), 0, TurnTiming::Ripple)
+        .unwrap();
+    assert_eq!(ripple.turn_clip(last).unwrap().1.start_us, 3 * S);
+    ripple
+        .render_turn(first, audio(S), 0, TurnTiming::Ripple)
+        .unwrap();
+    assert_eq!(ripple.turn_clip(last).unwrap().1.start_us, 2 * S);
+    assert!(
+        ripple
+            .apply(Command::SetTurnGap {
+                turn: last,
+                gap_us: -100_000
+            })
+            .is_err()
+    );
     let (track, clip) = project.turn_clip(first).unwrap();
     assert_eq!(clip.start_us, S);
     project.split_clip(track, clip.id, S + S / 2).unwrap();

@@ -272,7 +272,69 @@ impl Project {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TurnTiming {
+    Keep,
+    Ripple,
+}
+
 impl Project {
+    fn turn_index(&self, turn: Uuid) -> Result<usize, EditError> {
+        self.turns
+            .iter()
+            .position(|line| line.id == turn)
+            .ok_or_else(|| EditError::Invalid("Missing script turn.".into()))
+    }
+
+    pub fn turn_gap(&self, turn: Uuid) -> Option<i64> {
+        let index = self.turn_index(turn).ok()?;
+        let previous = self.turns.get(index.checked_sub(1)?)?;
+        let (_, before) = self.turn_clip(previous.id)?;
+        let (_, current) = self.turn_clip(turn)?;
+        Some(current.start_us as i64 - before.end_us() as i64)
+    }
+
+    pub(crate) fn set_turn_gap(&mut self, turn: Uuid, gap_us: i64) -> Result<(), EditError> {
+        let index = self.turn_index(turn)?;
+        let Some(current) = self.turn_gap(turn) else {
+            return invalid("Generate this line and the preceding line first.");
+        };
+        let previous = self
+            .turn_clip(self.turns[index - 1].id)
+            .ok_or_else(|| EditError::Invalid("Missing earlier line.".into()))?
+            .1;
+        if i128::from(gap_us) < -i128::from(previous.duration_us) {
+            return invalid("An interruption cannot start before the previous line.");
+        }
+        let mut next = self.clone();
+        next.shift_turns(index, i128::from(gap_us) - i128::from(current))?;
+        next.validate()?;
+        *self = next;
+        Ok(())
+    }
+
+    fn shift_turns(&mut self, index: usize, delta: i128) -> Result<(), EditError> {
+        let turns: HashSet<_> = self.turns[index..].iter().map(|turn| turn.id).collect();
+        for lane in &mut self.tracks {
+            for clip in &mut lane.clips {
+                if clip.turn_id.is_some_and(|id| turns.contains(&id)) {
+                    if clip.link.is_some() {
+                        return invalid("Unlink the dialogue clip before shifting it.");
+                    }
+                    clip.start_us =
+                        u64::try_from(i128::from(clip.start_us) + delta).map_err(|_| {
+                            EditError::Invalid(
+                                "The pause would move dialogue outside the timeline.".into(),
+                            )
+                        })?;
+                    clip.validate()?;
+                }
+            }
+            lane.clips.sort_by_key(|clip| clip.start_us);
+        }
+        Ok(())
+    }
+
     pub fn turn_clip(&self, turn: Uuid) -> Option<(Uuid, &crate::Clip)> {
         self.tracks.iter().find_map(|lane| {
             lane.clips
@@ -287,6 +349,7 @@ impl Project {
         turn_id: Uuid,
         asset: crate::Asset,
         start: crate::Micros,
+        timing: TurnTiming,
     ) -> Result<crate::Micros, EditError> {
         let Some(turn) = self.turns.iter().find(|turn| turn.id == turn_id) else {
             return invalid("This turn is missing.");
@@ -310,6 +373,13 @@ impl Project {
         take.voice_id = Some(voice_id);
         next.add_asset(asset)?;
         let target = if let Some((track, old)) = self.turn_clip(turn_id) {
+            if timing == TurnTiming::Ripple {
+                let index = self.turn_index(turn_id)?;
+                next.shift_turns(
+                    index + 1,
+                    i128::from(take.duration_us) - i128::from(old.duration_us),
+                )?;
+            }
             if old.speaker_id == take.speaker_id {
                 Some((track, old.id))
             } else {
@@ -332,6 +402,7 @@ impl Project {
             return invalid("This turn overlaps a clip on the speaker lane.");
         }
         let end = placed.end_us();
+        next.validate()?;
         *self = next;
         Ok(end)
     }

@@ -2,7 +2,7 @@ use crate::{
     engine::{self, GenerateError, Profile},
     style,
 };
-use cueframe_core::{Clip, Micros, Project, Turn};
+use cueframe_core::{Clip, Micros, Project, Turn, TurnTiming};
 use iced::{
     Element, Task,
     widget::{button, row, text},
@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub enum Message {
     Generate,
     Retry(Uuid),
+    Timing(Uuid, TurnTiming),
     Cancel(Uuid),
     Queued(Uuid, Uuid, Result<String, GenerateError>),
     Finished(Uuid, Uuid, Result<Arc<Vec<u8>>, String>),
@@ -34,6 +35,8 @@ struct Job {
     voice: Option<String>,
     original: Option<(Uuid, Clip)>,
     state: State,
+    timing: Option<TurnTiming>,
+    decision: Option<String>,
 }
 
 impl Job {
@@ -46,6 +49,8 @@ impl Job {
                 .turn_clip(turn.id)
                 .map(|(track, clip)| (track, clip.clone())),
             state: State::Queued,
+            timing: None,
+            decision: None,
         }
     }
 
@@ -129,8 +134,15 @@ impl Queue {
                     return self.start(project, voices, turn);
                 }
             }
+            Message::Timing(id, timing) => {
+                if let Some(job) = self.jobs.get_mut(&id) {
+                    job.timing = Some(timing);
+                    job.decision = None;
+                }
+            }
             Message::Cancel(id) => {
                 if let Some(job) = self.jobs.get_mut(&id) {
+                    job.decision = None;
                     job.request = Uuid::new_v4();
                     if let State::Speaking(generation, handle) =
                         std::mem::replace(&mut job.state, State::Cancelled)
@@ -199,16 +211,41 @@ impl Queue {
                 continue;
             }
             if !job.current(project, turn) {
+                job.decision = None;
                 job.request = Uuid::new_v4();
                 job.state =
                     State::Failed("Changed during generation. Retry to use current edits.".into());
             }
             return match &job.state {
-                State::Buffered(bytes) => Some((turn.id, self.cursor, bytes.clone())),
+                State::Buffered(bytes) if job.decision.is_none() => {
+                    Some((turn.id, self.cursor, bytes.clone()))
+                }
                 _ => None,
             };
         }
         None
+    }
+
+    pub fn follow_ripple(&mut self, before: &Project, after: &Project) {
+        for (id, job) in &mut self.jobs {
+            if let Some((_, original)) = &mut job.original
+                && let Some((_, prior)) = before.turn_clip(*id)
+                && original == prior
+                && let Some((_, shifted)) = after.turn_clip(*id)
+            {
+                original.start_us = shifted.start_us;
+            }
+        }
+    }
+
+    pub fn timing(&self, id: Uuid) -> Option<TurnTiming> {
+        self.jobs.get(&id)?.timing
+    }
+
+    pub fn choose(&mut self, id: Uuid, note: String) {
+        if let Some(job) = self.jobs.get_mut(&id) {
+            job.decision = Some(note);
+        }
     }
 
     pub fn placed(&mut self, id: Uuid, result: Result<Micros, String>) {
@@ -226,7 +263,11 @@ impl Queue {
     }
 
     pub fn label(&self, id: Uuid) -> Option<&str> {
-        Some(match &self.jobs.get(&id)?.state {
+        let job = self.jobs.get(&id)?;
+        if job.decision.is_some() {
+            return Some("Choose timing");
+        }
+        Some(match &job.state {
             State::Queued => "Queued",
             State::Speaking(..) => "Generating…",
             State::Buffered(_) => "Waiting for earlier turn",
@@ -258,6 +299,22 @@ impl Queue {
                     .style(style::ghost)
                     .on_press(Message::Cancel(turn)),
             );
+        }
+        if let Some(note) = self.jobs.get(&turn).and_then(|job| job.decision.as_ref()) {
+            let choose = |label, timing| {
+                button(text(label).size(12))
+                    .style(style::ghost)
+                    .on_press(Message::Timing(turn, timing))
+            };
+            return iced::widget::column![
+                text(note).size(12),
+                row![
+                    choose("Keep timing", TurnTiming::Keep),
+                    choose("Ripple", TurnTiming::Ripple)
+                ],
+                actions
+            ]
+            .into();
         }
         actions.into()
     }

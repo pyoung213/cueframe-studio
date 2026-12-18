@@ -13,6 +13,10 @@ pub enum Command {
         speaker_id: Uuid,
         performance: Performance,
     },
+    SetTurnGap {
+        turn: Uuid,
+        gap_us: i64,
+    },
     ReorderTurn {
         turn: Uuid,
         index: usize,
@@ -581,6 +585,7 @@ impl Project {
                 speaker_id,
                 performance,
             } => self.edit_turn(turn, speaker_id, performance)?,
+            Command::SetTurnGap { turn, gap_us } => self.set_turn_gap(turn, gap_us)?,
             Command::ReorderTurn { turn, index } => self.reorder_turn(turn, index)?,
             Command::SetSpeaker { speaker } => {
                 let id = speaker.id;

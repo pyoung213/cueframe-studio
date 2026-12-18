@@ -50,6 +50,12 @@ anywhere but the project list, as Space plays.
   accepted take as one undo step. Failed placements remove the new WAV. Schema 22 adds an
   optional turn ID to narration clips, absent on older projects. Only the original clip
   retains the link through splits and copies.
+  The inspector sends `set_turn_gap` with a signed microsecond gap. Core shifts that
+  turn and subsequent script clips together, allowing overlaps across speakers.
+  A changed take length pauses the queue for Keep timing or Ripple. Ripple shifts
+  only later script clips. Lane collisions leave the prior take and buffered audio
+  available. The session records each timing decision as one undoable edit.
+
 - **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
   code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
   at the playhead. The take is reviewed before anything changes: play it with or without cleanup

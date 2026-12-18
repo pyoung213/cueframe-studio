@@ -799,6 +799,52 @@ mod tests {
     }
 
     #[test]
+    fn dialogue_interruption_moves_later_lines_and_undo_restores_them() {
+        use cueframe_core::{Asset, AssetKind, Performance, Speaker, TurnTiming};
+        let mut project = Project::new("Interview");
+        let host = Speaker::new("Host".into(), Some("a".into()));
+        let guest = Speaker::new("Guest".into(), Some("b".into()));
+        project.set_speaker(host.clone()).unwrap();
+        project.set_speaker(guest.clone()).unwrap();
+        for (speaker, start) in [(host.id, 0), (guest.id, 2 * S), (host.id, 4 * S)] {
+            let id = project
+                .add_turn(speaker, Performance::from_text("Line"))
+                .unwrap();
+            let asset = Asset {
+                id: Uuid::new_v4(),
+                name: "Line".into(),
+                file: "take.wav".into(),
+                kind: AssetKind::Audio,
+                duration_us: Some(S),
+                sound: None,
+            };
+            project
+                .render_turn(id, asset, start, TurnTiming::Keep)
+                .unwrap();
+        }
+        let turn = project.turns[1].id;
+        let last = project.turns[2].id;
+        let mut session = Session::in_memory(project.clone());
+        session
+            .apply(
+                None,
+                Command::SetTurnGap {
+                    turn,
+                    gap_us: -200_000,
+                },
+            )
+            .unwrap();
+        assert_eq!(session.project().turn_gap(turn), Some(-200_000));
+        assert_eq!(session.project().turn_gap(last), Some(1_000_000));
+        assert_eq!(
+            session.project().turn_clip(last).unwrap().1.start_us,
+            2_800_000
+        );
+        session.undo(Actor::Person).unwrap();
+        assert_eq!(session.project(), &project);
+    }
+
+    #[test]
     fn an_edit_from_before_an_undo_is_refused() {
         let (mut session, track, _) = session(counted);
         let seen = session.revision();

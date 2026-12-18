@@ -293,6 +293,8 @@ enum Message {
     FocusTool(Option<FocusTool>),
     FocusDrawn(cueframe_core::camera::Focus),
     EditNarration,
+    TurnGap(Uuid, i64),
+    ListenTurn(Uuid),
     Export,
     ExportTo(Option<PathBuf>),
     Exported(Result<PathBuf, String>),
@@ -764,6 +766,19 @@ impl Studio {
                         track,
                         muted: !lane.muted,
                     });
+                }
+            }
+            Message::TurnGap(turn, gap_us) => {
+                self.command(Command::SetTurnGap { turn, gap_us });
+            }
+            Message::ListenTurn(turn) => {
+                if let Some((_, clip)) = self.shown().turn_clip(turn) {
+                    let start = clip.start_us.saturating_sub(1_500_000);
+                    let end = clip.end_us() + 500_000;
+                    self.stop();
+                    self.seek(start);
+                    self.preview_until = Some(end);
+                    self.play();
                 }
             }
             Message::EditNarration => {
@@ -3093,29 +3108,76 @@ impl Studio {
         );
         while let Some((turn, start, bytes)) = self.dialogue.next(self.session.project()) {
             let result = self.store_turn(turn, start, &bytes);
-            self.dialogue.placed(turn, result);
+            if let Some(result) = result.transpose() {
+                self.dialogue.placed(turn, result);
+            } else {
+                break;
+            }
         }
         task.map(|message| Message::Narration(narration::Message::Dialogue(message)))
     }
 
-    fn store_turn(&mut self, turn: Uuid, start: Micros, bytes: &[u8]) -> Result<Micros, String> {
+    fn store_turn(
+        &mut self,
+        turn: Uuid,
+        start: Micros,
+        bytes: &[u8],
+    ) -> Result<Option<Micros>, String> {
         if self.reviewing() {
             return Err("Leave draft review and retry this line.".into());
         }
         let (asset, pcm) = store::add_wav(self.session.dir(), "Dialogue", bytes)?;
         let path = store::media_path(self.session.dir(), &asset);
         let id = asset.id;
-        match self
-            .session
-            .edit(None, |project| project.render_turn(turn, asset, start))
+        let timing = self.dialogue.timing(turn);
+        if timing.is_none()
+            && let Some((_, old)) = self.session.project().turn_clip(turn)
+            && old.duration_us != pcm.duration_us()
         {
+            let mut trial = self.session.project().clone();
+            let warning = if trial
+                .render_turn(turn, asset.clone(), start, cueframe_core::TurnTiming::Keep)
+                .is_err()
+            {
+                "Keeping timing conflicts with another clip. "
+            } else {
+                ""
+            };
+            let note = format!(
+                "{warning}Ripple moves later lines by {:+.2} s.",
+                (pcm.duration_us() as f64 - old.duration_us as f64) / 1_000_000.
+            );
+            self.dialogue.choose(turn, note);
+            let _ = std::fs::remove_file(path);
+            return Ok(None);
+        }
+        let prior = (timing == Some(cueframe_core::TurnTiming::Ripple))
+            .then(|| self.session.project().clone());
+        match self.session.edit(None, |project| {
+            project.render_turn(
+                turn,
+                asset,
+                start,
+                timing.unwrap_or(cueframe_core::TurnTiming::Keep),
+            )
+        }) {
             Ok(end) => {
+                if let Some(before) = prior {
+                    self.dialogue.follow_ripple(&before, self.session.project());
+                }
                 self.audio.insert(id, Arc::new(pcm));
                 self.restart();
-                Ok(end)
+                Ok(Some(end))
             }
             Err(error) => {
                 let _ = std::fs::remove_file(path);
+                if timing.is_some() {
+                    self.dialogue.choose(
+                        turn,
+                        format!("{error} Change timing or cancel to keep the old take."),
+                    );
+                    return Ok(None);
+                }
                 Err(error.to_string())
             }
         }
@@ -4371,6 +4433,30 @@ impl Studio {
         .spacing(14);
         if track.kind.media() == Media::Audio {
             parts = parts.push(clip_sound(clip));
+        }
+        if let Some(turn) = clip.turn_id
+            && let Some(gap) = self.shown().turn_gap(turn)
+        {
+            let change = |title, delta| {
+                button(text(title).size(12))
+                    .style(style::ghost)
+                    .on_press(Message::TurnGap(turn, gap + delta))
+            };
+            let kind = if gap < 0 { "Overlap" } else { "Pause" };
+            parts = parts.push(
+                column![
+                    style::label(format!("{kind} · {} ms before this line", gap.abs() / 1000)),
+                    row![
+                        change("−100 ms", -100_000),
+                        change("+100 ms", 100_000),
+                        button(text("Listen").size(12))
+                            .style(style::ghost)
+                            .on_press(Message::ListenTurn(turn))
+                    ],
+                    style::label("Later lines move with this one.")
+                ]
+                .spacing(4),
+            );
         }
         parts = parts.push(speed_row(track.id, clip));
         if track.kind == TrackKind::Video {
