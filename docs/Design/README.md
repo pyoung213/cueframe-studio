@@ -2,9 +2,39 @@
 
 **Hybrid is the approved direction.** Use Story for everyday editing, Canvas for focused sample selection and Studio’s inspector only when something needs adjusting. The screens below use sample data. The [roadmap](../Roadmap.md) owns scope. See [the application status](../../README.md) for implemented behavior.
 
+## Desktop build · sample project
+
+These are captures of the Rust desktop app with After Dark and synthetic demo narration. Open any image at full size. The names are sample profiles from separate runs.
+
+[![After Dark with timed Story text and a single timeline](desktop-editor.png)](desktop-editor.png)
+
+| Task | Sample screen | What to try |
+| --- | --- | --- |
+| Find a line | [Track inspector](desktop-track.png) | Click a word in The quiet dock. Select Ryan to adjust the track at the same playhead position. |
+| Hear a voice | [Library](desktop-library.png) · [Playback](desktop-playback.png) | Choose Voices and play a row. Stop ends playback. Use the row menu for management. |
+| Select audio | [Trim](desktop-trim.png) | Choose New voice, import a clip, drag a handle and loop the selection. |
+| Check the words | [Corrected transcript](desktop-transcript.png) | Transcribe the selection. Edit the words to match the recording and name the voice. |
+| Compare takes | [Preview](desktop-preview.png) · [Previous take playing](desktop-compare.png) | Listen to the test line, change pitch and regenerate. Compare the two takes before saving. |
+| Assign | [Library](desktop-library.png) | In Narration, browse for a voice and choose Use voice. Return to Editor. |
+
+[Before the Story pass](desktop-before.png) shows the earlier editor with the same sample project.
+
+### Verification · December 18, 2026
+
+An isolated macOS test build drove desktop messages with a copy of After Dark, a fresh Voicebox database and two synthetic Ryan lines. Screenshots came from the app window. Tests used cached local models.
+
+- Checked 1280 × 800 and 1440 × 900. Seeking to a timed word, opening the track inspector and visiting Voices preserved position and track selection on return.
+- Imported WAV, trimmed, transcribed with Whisper, edited text, generated a preview, changed pitch, regenerated, played the prior take, saved and picked the profile in Narration. Four generation requests matched the initial preview, regeneration, library play and a second candidate. Stopping a pending library preview suppressed late playback.
+- Confirmed discard after the second preview. The engine deleted the audition, the project JSON matched byte for byte and restarting listed only the saved profile.
+- Started once with a missing engine path, verified failure and restarted the engine with its installed path. Escape returned from Settings. Library playback reached Stop. Switched to Editor during recognition and returned to the same trimmed sample and editable transcript.
+- Whisper appended repeated words on one run. Corrected sample text is shown above. A regression check covers the warning and preserves the words. Tests simulate offline recognition, retry, duplicate requests and interrupted model downloads.
+- Coverage excludes a fresh machine download, physical network loss, microphone input, subjective audio quality, native window capture, full keyboard traversal and other operating systems.
+
+## Design concepts
+
 Open [prototype.html](prototype.html) locally in a desktop browser. No install or server is needed. Start in Hybrid. Choose Edit, New voice or Dialogue. The review bar and workflow switcher are for comparison. They do not prescribe permanent app navigation.
 
-## Hybrid
+### Hybrid concept
 
 [![Story editor with speaker lanes](hybrid-editor.svg)](hybrid-editor.svg)
 

@@ -411,6 +411,8 @@ mod tests {
         for value in [1, 2, 3] {
             let _ = line.generate(voice.clone());
             let request = line.job.as_ref().unwrap().0;
+            let _ = line.generate(voice.clone());
+            assert_eq!(line.job.as_ref().unwrap().0, request);
             let _ = line.edit(
                 Edit::Finished(stale, Ok((vec![0], vec![]))),
                 &voice,

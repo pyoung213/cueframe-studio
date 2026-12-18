@@ -1063,6 +1063,23 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_offline_recognition_reuses_the_selection_once() {
+        let mut flow = sample_flow();
+        let sample = flow.sample.clone();
+        let first = flow.request.unwrap();
+        flow.receive_words(first, Err("offline".into()));
+        let _ = flow.update(Message::Retry);
+        let retry = flow.request.unwrap();
+        assert_ne!(first, retry);
+        let _ = flow.update(Message::Retry);
+        assert_eq!(flow.request, Some(retry));
+        assert_eq!(flow.sample, sample);
+        flow.receive_words(first, Ok("Late response".into()));
+        flow.receive_words(retry, Ok("North Shore".into()));
+        assert_eq!(flow.transcript_text(), "North Shore");
+    }
+
+    #[test]
     fn cancelling_discard_keeps_the_sample() {
         let mut flow = sample_flow();
         let range = flow.sample_range.clone();
