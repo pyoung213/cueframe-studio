@@ -284,22 +284,30 @@ pub async fn download(model_name: String) -> Result<(), String> {
     send(request).await.map(drop)
 }
 
-/// Whether the model is on disk yet.
-pub async fn downloaded(model_name: String) -> Result<bool, String> {
-    #[derive(Deserialize)]
-    struct Status {
-        model_name: String,
-        downloaded: bool,
-    }
+#[derive(Deserialize)]
+struct ModelStatus {
+    model_name: String,
+    downloaded: bool,
+    #[serde(default)]
+    downloading: bool,
+    #[serde(default)]
+    loaded: bool,
+}
+
+async fn model_status(name: &str) -> Result<ModelStatus, String> {
     #[derive(Deserialize)]
     struct List {
-        models: Vec<Status>,
+        models: Vec<ModelStatus>,
     }
     let list: List = get("/models/status").await?;
-    Ok(list
-        .models
-        .iter()
-        .any(|m| m.model_name == model_name && m.downloaded))
+    list.models
+        .into_iter()
+        .find(|model| model.model_name == name)
+        .ok_or_else(|| format!("The voice engine does not list {name}."))
+}
+
+pub async fn downloaded(model_name: String) -> Result<bool, String> {
+    Ok(model_status(&model_name).await?.downloaded)
 }
 
 fn file_part(path: &Path) -> Result<reqwest::multipart::Part, String> {
@@ -313,22 +321,96 @@ fn file_part(path: &Path) -> Result<reqwest::multipart::Part, String> {
     Ok(reqwest::multipart::Part::bytes(bytes).file_name(name))
 }
 
-/// What was said in a recording.
-pub async fn transcribe(path: PathBuf) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct Transcript {
-        text: String,
+enum Transcription {
+    Ready(String),
+    Downloading(String),
+}
+
+fn transcription_reply(status: reqwest::StatusCode, body: &str) -> Result<Transcription, String> {
+    let reply: Value = serde_json::from_str(body)
+        .map_err(|_| "The voice engine returned an unreadable transcript.")?;
+    if status == reqwest::StatusCode::ACCEPTED {
+        let detail = &reply["detail"];
+        if detail["downloading"] == true
+            && let Some(name) = detail["model_name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+        {
+            return Ok(Transcription::Downloading(name.to_owned()));
+        }
+        return Err(reason(status, body));
     }
-    let form = reqwest::multipart::Form::new().part("file", file_part(&path)?);
+    reply["text"]
+        .as_str()
+        .map(|text| Transcription::Ready(text.trim().to_owned()))
+        .ok_or_else(|| "The voice engine returned no transcript. Retry or type the words.".into())
+}
+
+async fn request_transcript(name: &str, bytes: Vec<u8>) -> Result<Transcription, String> {
+    let part = reqwest::multipart::Part::bytes(bytes).file_name(name.to_owned());
     let request = reqwest::Client::new()
         .post(format!("{BASE}/transcribe"))
-        .multipart(form);
-    let transcript: Transcript = send(request)
-        .await?
-        .json()
+        .multipart(reqwest::multipart::Form::new().part("file", part));
+    let response = send(request).await?;
+    let status = response.status();
+    transcription_reply(status, &response.text().await.map_err(|e| e.to_string())?)
+}
+
+async fn wait_for_recognizer(name: &str) -> Result<(), String> {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let model = model_status(name).await?;
+        if model.loaded || model.downloaded {
+            return Ok(());
+        }
+        if !model.downloading {
+            return Err(format!(
+                "The {name} download stopped. Check your connection and retry the transcript."
+            ));
+        }
+    }
+}
+
+/// The first upload can start a model download. Resubmit the same audio only once.
+pub async fn transcribe(path: PathBuf) -> Result<String, String> {
+    let name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("sample.wav");
+    let bytes =
+        std::fs::read(&path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let model = match request_transcript(name, bytes.clone()).await? {
+        Transcription::Ready(text) => return Ok(text),
+        Transcription::Downloading(model) => model,
+    };
+    tokio::time::timeout(Duration::from_secs(600), wait_for_recognizer(&model))
         .await
-        .map_err(|e| e.to_string())?;
-    Ok(transcript.text.trim().to_owned())
+        .map_err(|_| {
+            format!("{model} is still downloading. Retry the transcript when it finishes.")
+        })??;
+    match request_transcript(name, bytes).await? {
+        Transcription::Ready(text) => Ok(text),
+        Transcription::Downloading(_) => {
+            Err("Speech recognition is still starting. Retry the transcript shortly.".into())
+        }
+    }
+}
+
+#[test]
+fn first_transcription_can_start_a_download_instead_of_returning_text() {
+    use reqwest::StatusCode;
+    let pending =
+        r#"{"detail":{"downloading":true,"model_name":"whisper-base","message":"Please wait"}} "#;
+    assert!(
+        matches!(transcription_reply(StatusCode::ACCEPTED,pending),Ok(Transcription::Downloading(name)) if name=="whisper-base")
+    );
+    assert!(
+        matches!(transcription_reply(StatusCode::OK,r#"{"text":" North Shore "}"#),Ok(Transcription::Ready(text)) if text=="North Shore")
+    );
+    assert!(
+        transcription_reply(StatusCode::ACCEPTED, r#"{"detail":"Busy"}"#)
+            .is_err_and(|message| message == "Busy")
+    );
 }
 
 /// The words heard in a recording, each with its time in the file.

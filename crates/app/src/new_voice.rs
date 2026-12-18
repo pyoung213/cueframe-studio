@@ -816,7 +816,7 @@ impl Flow {
     fn check_view(&self, ready: bool) -> Element<'_, Message> {
         let idle = self.busy == Busy::Idle && ready;
         let status = match self.busy {
-            Busy::Transcribing => "Writing down what the recording says…",
+            Busy::Transcribing => "Transcribing… The first run may download a speech model.",
             Busy::Fixing => "Fixing the transcript…",
             Busy::Creating => "Making the voice…",
             Busy::Idle | Busy::Discarding | Busy::Keeping | Busy::Cancelling => {

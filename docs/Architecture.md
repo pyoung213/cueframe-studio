@@ -822,6 +822,10 @@ correct misheard words and punctuation while keeping every spoken word, fillers 
 because the transcript must match the recording for cloning. Voicebox's own refinement prompt
 removes fillers and is meant for dictation, not samples.
 
+When `POST /transcribe` returns HTTP 202 for a model download, Studio polls
+`/models/status` for that model for up to ten minutes and resubmits the original
+audio once when ready. A failed download leaves the sample available for retry.
+
 `POST /transcribe` sends plain-text requests to a hosted deployment when
 `CUEFRAME_TRANSCRIBE_MODEL` names one (`services/hosted_transcribe.py`, on the LLM's endpoint and
 key, prompted to keep fillers); otherwise, and for timed transcripts, it uses Whisper.

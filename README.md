@@ -84,6 +84,8 @@ The [mobile prototype](crates/mobile/README.md) edits a copy of project.json.
 It supports scene selection, 100 ms trims and draft review. It is source-only
 and has not yet been tested on a device.
 
+On first use, voice sample transcription waits up to ten minutes for the local engine to download its speech model, then retries the same recording automatically.
+
 ## Run it
 
 ```bash
