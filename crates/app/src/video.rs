@@ -278,6 +278,42 @@ pub fn decode_picture(
     })
 }
 
+/// Encodes RGBA pixels as PNG.
+pub fn png(frame: &Frame) -> Result<Vec<u8>, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut encoder = Command::new(tool("ffmpeg"))
+        .args(["-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s"])
+        .arg(format!("{}x{}", frame.width, frame.height))
+        .args([
+            "-i",
+            "pipe:0",
+            "-frames:v",
+            "1",
+            "-c:v",
+            "png",
+            "-f",
+            "image2pipe",
+            "pipe:1",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Cueframe needs ffmpeg to make pictures ({e})."))?;
+    let mut stdin = encoder.stdin.take().ok_or("ffmpeg did not start.")?;
+    let rgba = frame.rgba.clone();
+    let writer = std::thread::spawn(move || stdin.write_all(&rgba));
+    let output = encoder.wait_with_output().map_err(|e| e.to_string())?;
+    let written = writer
+        .join()
+        .map_err(|_| "ffmpeg input failed.".to_owned())?;
+    if !output.status.success() || written.is_err() || output.stdout.is_empty() {
+        return Err("Could not encode the picture.".into());
+    }
+    Ok(output.stdout)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

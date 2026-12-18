@@ -13,9 +13,12 @@ const MAX_RANGE_US: Micros = 30 * 60 * 1_000_000;
 const MAX_CLIPS: usize = 500;
 
 /// What the person is looking at in the editor.
+#[derive(Default)]
 pub struct View {
     pub selected: Option<ClipAt>,
     pub playhead_us: Micros,
+    /// Frame times of the project's videos, as read so far.
+    pub videos: std::collections::HashMap<Uuid, std::sync::Arc<crate::video::VideoInfo>>,
 }
 
 pub fn tools(handle: &Value) -> Vec<Value> {
@@ -259,7 +262,7 @@ mod tests {
                 track: narration,
                 clip,
             }),
-            playhead_us: 0,
+            ..View::default()
         };
         let revision = session.revision();
         let pinned = json!({ "revision": revision });
@@ -302,10 +305,7 @@ mod tests {
             })
             .unwrap();
         let session = Session::in_memory(project);
-        let view = View {
-            selected: None,
-            playhead_us: 0,
-        };
+        let view = View::default();
         let missing = json!({ "scene": Uuid::nil() });
         let Err(ToolError(message)) = call("get_scene", &missing, &session, &view).unwrap() else {
             panic!("an unknown scene must fail");

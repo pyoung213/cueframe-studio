@@ -697,6 +697,7 @@ impl Studio {
                         clip: at.clip,
                     }),
                     playhead_us: self.playhead,
+                    videos: self.videos.clone(),
                 };
                 let revision = self.session.revision();
                 let answer = self

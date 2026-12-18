@@ -22,6 +22,7 @@ pub use work::Start;
 
 mod edit;
 mod inspect;
+mod look;
 mod work;
 
 const PROTOCOL: &str = "2025-06-18";
@@ -229,6 +230,7 @@ fn tools() -> Value {
     tools.extend(inspect::tools(&handle));
     tools.extend(edit::tools(&handle));
     tools.extend(work::tools(&handle));
+    tools.extend(look::tools(&handle));
     Value::Array(tools)
 }
 
@@ -260,11 +262,24 @@ impl Agents {
                 let name = message["params"]["name"].as_str().unwrap_or_default();
                 let arguments = &message["params"]["arguments"];
                 match self.call(connection, name, arguments, session, view) {
-                    Ok(value) => json!({
-                        "content": [{ "type": "text", "text": value.to_string() }],
-                        "structuredContent": value,
-                        "isError": false
-                    }),
+                    Ok(mut value) => {
+                        // Pictures travel as MCP image content, not inside the JSON.
+                        let images = value
+                            .as_object_mut()
+                            .and_then(|o| o.remove("_images"))
+                            .and_then(|v| v.as_array().cloned())
+                            .unwrap_or_default();
+                        let mut content =
+                            vec![json!({ "type": "text", "text": value.to_string() })];
+                        content.extend(images.into_iter().map(|image| {
+                            json!({ "type": "image", "data": image["data"], "mimeType": image["mimeType"] })
+                        }));
+                        json!({
+                            "content": content,
+                            "structuredContent": value,
+                            "isError": false
+                        })
+                    }
                     Err(ToolError(message)) => json!({
                         "content": [{ "type": "text", "text": message }],
                         "isError": true
@@ -325,6 +340,9 @@ impl Agents {
                 if let Some(answer) = inspect::call(other, arguments, session, view) {
                     return answer;
                 }
+                if let Some(answer) = look::call(other, arguments, session, view) {
+                    return answer;
+                }
                 if let Some(answer) = self.job_tool(other, arguments, session) {
                     return answer;
                 }
@@ -370,10 +388,9 @@ mod tests {
     use super::*;
     use cueframe_core::Project;
 
-    const VIEW: View = View {
-        selected: None,
-        playhead_us: 0,
-    };
+    fn view() -> View {
+        View::default()
+    }
 
     fn call(
         agents: &mut Agents,
@@ -385,7 +402,7 @@ mod tests {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": name, "arguments": args } });
         agents
-            .respond(connection, &message, session, &VIEW)
+            .respond(connection, &message, session, &view())
             .unwrap()["result"]
             .clone()
     }
@@ -396,14 +413,14 @@ mod tests {
         let mut agents = Agents::default();
         let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": { "protocolVersion": PROTOCOL } });
-        let answer = agents.respond(1, &init, &mut session, &VIEW).unwrap();
+        let answer = agents.respond(1, &init, &mut session, &view()).unwrap();
         assert_eq!(answer["result"]["capabilities"]["tools"], json!({}));
         let listed = agents
             .respond(
                 1,
                 &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
                 &mut session,
-                &VIEW,
+                &view(),
             )
             .unwrap();
         assert!(listed["result"]["tools"].as_array().unwrap().len() >= 2);
@@ -413,7 +430,7 @@ mod tests {
                     1,
                     &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
                     &mut session,
-                    &VIEW
+                    &view()
                 )
                 .is_none()
         );
@@ -607,6 +624,155 @@ mod tests {
         assert!(dir.join(&file).is_file());
         let exports: Vec<_> = std::fs::read_dir(dir.join("exports")).unwrap().collect();
         assert_eq!(exports.len(), 1, "no staging files left");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn frames_and_sheets_locate_a_draft_change_and_refuse_unknown_revisions() {
+        use crate::session::Actor;
+        use cueframe_core::{Asset, AssetKind, Clip, Command, Media};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("cueframe-mcp-look-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/video/vfr-red-green.mp4");
+        std::fs::copy(&fixture, dir.join("media").join("v.mp4")).unwrap();
+        let mut project = Project::new("Look");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Video,
+                file: "v.mp4".into(),
+                duration_us: Some(1_000_000),
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        let clip = project
+            .insert_clip(track, Media::Video, Clip::new(asset, 0, 0, 1_000_000))
+            .unwrap();
+        let mut session = Session::new(dir.clone(), project);
+        let view = View {
+            videos: HashMap::from([(asset, Arc::new(crate::video::probe(&fixture).unwrap()))]),
+            ..View::default()
+        };
+        let mut agents = Agents::default();
+        let message = |name: &str, args: Value| {
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": args } })
+        };
+        let mut ask = |session: &mut Session, name: &str, args: Value| {
+            agents
+                .respond(1, &message(name, args), session, &view)
+                .unwrap()["result"]
+                .clone()
+        };
+        let handle = ask(&mut session, "connect", json!({}))["structuredContent"]["handle"].clone();
+        let draft = ask(&mut session, "create_draft", json!({ "handle": handle }))
+            ["structuredContent"]["draft"]
+            .clone();
+        let draft_id = Uuid::parse_str(draft.as_str().unwrap()).unwrap();
+        // The draft cuts the second half of the shot.
+        session
+            .edit_draft(
+                Actor::Agent,
+                draft_id,
+                None,
+                vec![Command::Trim {
+                    track,
+                    clip,
+                    start_us: 0,
+                    end_us: 500_000,
+                }],
+            )
+            .unwrap();
+        let times = json!([250_000, 750_000, 1_200_000]);
+        let live_revision = session.revision();
+        let live = ask(
+            &mut session,
+            "get_frames",
+            json!({ "handle": handle, "revision": live_revision, "times_us": times, "width": 64 }),
+        );
+        assert_eq!(live["isError"], json!(false), "{live}");
+        let images: Vec<_> = live["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|c| c["type"] == "image")
+            .collect();
+        assert_eq!(images.len(), 3);
+        assert_eq!(images[0]["mimeType"], "image/png");
+        // PNG files open with 89 50 4E 47.
+        assert!(
+            images[0]["data"]
+                .as_str()
+                .unwrap()
+                .starts_with("iVBORw0KGgo")
+        );
+        let draft_frames = ask(
+            &mut session,
+            "get_frames",
+            json!({ "handle": handle, "revision": 2, "draft": draft, "times_us": times, "width": 64 }),
+        );
+        let hashes = |answer: &Value| -> Vec<String> {
+            answer["structuredContent"]["frames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| f["hash"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let (a, b) = (hashes(&live), hashes(&draft_frames));
+        let changed: Vec<u64> = live["structuredContent"]["frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(a.iter().zip(&b))
+            .filter(|(_, (x, y))| x != y)
+            .map(|(f, _)| f["t_us"].as_u64().unwrap())
+            .collect();
+        assert_eq!(
+            changed,
+            vec![750_000],
+            "only the trimmed second half differs"
+        );
+
+        // A contact sheet stays within its bounds and samples evenly.
+        let sheet = ask(
+            &mut session,
+            "get_contact_sheet",
+            json!({ "handle": handle, "revision": live_revision, "count": 99, "cell_width": 9999 }),
+        );
+        let sheet = &sheet["structuredContent"];
+        assert_eq!(sheet["cells"].as_array().unwrap().len(), look::MAX_CELLS);
+        assert!(sheet["width"].as_u64().unwrap() <= 6 * u64::from(look::MAX_CELL_WIDTH) + 10);
+        assert_eq!(sheet["cells"][0]["t_us"], json!(1_000_000 / 48));
+
+        // Unknown revisions and too many frames are refused.
+        for (name, args) in [
+            (
+                "get_frames",
+                json!({ "handle": handle, "revision": 99, "times_us": [0] }),
+            ),
+            (
+                "get_frames",
+                json!({ "handle": handle, "revision": 2, "draft": Uuid::new_v4(), "times_us": [0] }),
+            ),
+            (
+                "get_frames",
+                json!({ "handle": handle, "revision": live_revision, "times_us": vec![0; 17] }),
+            ),
+            ("get_contact_sheet", json!({ "handle": handle })),
+        ] {
+            assert_eq!(
+                ask(&mut session, name, args)["isError"],
+                json!(true),
+                "{name}"
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

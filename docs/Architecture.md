@@ -187,6 +187,15 @@ neither changes anything. `undo`, `redo`, `promote_draft`, `save_checkpoint` and
 `list_checkpoints` only read. The top bar shows each pending agent draft with Accept and
 Discard; a draft forked before later live changes is marked outdated and cannot be accepted.
 
+**Looking at frames.** `mcp/look.rs` gives agents `get_frames` (up to 16 times, 16:9 up to
+640 px wide) and `get_contact_sheet` (up to 24 cells of at most 320 px, six columns, each sampled
+at the middle of its slice of a scene, a range or the whole timeline). Both compose through
+`compose.rs`, exactly as preview and export do, and send PNGs (encoded by `ffmpeg`) as MCP image
+content beside JSON listing each frame's time, shot and an FNV-1a hash of its pixels, so a client
+can compare live and draft frames and find a change without decoding images. Both require the
+revision the client read, live or the named draft's, and refuse any other. They run on the UI
+thread, bounded by those limits.
+
 **Jobs.** `jobs.rs` keeps agent jobs for the open project (the last 50), each with an ID, a kind,
 progress in thousandths written by its worker, and a final state: done with a result, failed
 with an error, or canceled. `export_audio` (Edit) starts one: the mix renders off the UI thread
