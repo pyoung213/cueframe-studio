@@ -89,6 +89,17 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Agents (MCP).** `mcp.rs` listens on `127.0.0.1` at a random port and writes the port, a fresh
+random token and its PID to `mcp.json` in the user's config folder with owner-only permissions;
+the file is removed on quit. `cueframe mcp` (crates/cli/src/mcp.rs) is the stdio server an MCP
+client starts: it reads that file, sends the token as its first line and, once accepted, pipes
+newline-delimited JSON-RPC both ways. Studio answers `initialize`, `ping`, `tools/list` and
+`tools/call` on the UI thread against the session, so agents and the editor share one project
+and one revision. `connect` (optionally with the expected `project_id`) returns a handle bound
+to that connection and the project opened in this session; a handle from another connection,
+after a disconnect, or from before another project was opened is refused with a message to call
+`connect` again. Responses carry IDs, titles and revisions, never tokens or file paths.
+
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.

@@ -17,7 +17,8 @@ own repository and keeps working. Nothing here is released yet.
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
 | `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, runs audio through the tone chain, so the voice server uses the Rust rules instead of copying them |
 | `voicebox/` | Voicebox 0.7.1's Python backend only, run headless as the voice engine (TTS, cloning, transcription); its React, web and Tauri apps are deleted. Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take |
-| Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording narration onto the timeline, MCP. See the [roadmap](docs/Roadmap.md) |
+| MCP | `cueframe mcp` connects an MCP client to the running Studio: `connect` returns a handle bound to the open project and `get_revision` reads its revision. See [Agents](#agents) |
+| Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording narration onto the timeline. See the [roadmap](docs/Roadmap.md) |
 
 ## Run it
 
@@ -42,6 +43,22 @@ it if it is already running.
 | `cargo x test` | Every Rust test plus the voice engine's Cueframe tests |
 
 Every command and flag is in [docs/commands.md](docs/commands.md).
+
+### Agents
+
+Studio serves MCP while it is open. `cargo x setup` (or `cargo x app`) builds the `cueframe`
+tool; register it with your MCP client as a stdio server, for example in Claude Code:
+
+```bash
+claude mcp add cueframe -- "$PWD/target/debug/cueframe" mcp
+```
+
+Start Studio first. The adapter finds it through a connection file only your user can read
+(`~/Library/Application Support/Cueframe Studio/mcp.json` on macOS, `%APPDATA%\Cueframe Studio`
+on Windows, `$XDG_CONFIG_HOME/cueframe-studio` elsewhere; `CUEFRAME_MCP_FILE` overrides it),
+which holds a random localhost port and a token that changes on every launch. Agents call
+`connect` first; its handle stops working when the connection closes or you open another
+project.
 
 ### Language model
 

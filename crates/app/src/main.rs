@@ -5,6 +5,7 @@
 mod audition;
 mod engine;
 mod knob;
+mod mcp;
 mod media;
 mod mixer;
 mod narration;
@@ -98,6 +99,7 @@ type Imported = Result<(cueframe_core::Asset, Option<Arc<Pcm>>), String>;
 
 struct Studio {
     session: session::Session,
+    agents: mcp::Agents,
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -157,6 +159,7 @@ enum Message {
     SaveCheckpoint,
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
+    Agent(mcp::Event),
     Dismiss,
     Close,
 }
@@ -176,6 +179,7 @@ impl Studio {
         };
         let mut studio = Self {
             session: session::Session::new(dir, project),
+            agents: mcp::Agents::default(),
             audio: mixer::Audio::new(),
             loading: HashSet::new(),
             page: Page::Editor,
@@ -209,6 +213,7 @@ impl Studio {
             window::close_requests().map(|_| Message::Close),
             keyboard::listen().map(Message::Key),
             self.voices.subscription().map(Message::Voices),
+            Subscription::run(mcp::listen).map(Message::Agent),
         ];
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
@@ -513,10 +518,27 @@ impl Studio {
             },
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
+            Message::Agent(event) => return self.agent(event),
             Message::Close => {
                 engine::stop();
+                mcp::forget();
                 return iced::exit();
             }
+        }
+        Task::none()
+    }
+
+    fn agent(&mut self, event: mcp::Event) -> Task<Message> {
+        match event {
+            mcp::Event::Request {
+                connection,
+                message,
+                reply,
+            } => {
+                let _ = reply.send(self.agents.respond(connection, &message, &self.session));
+            }
+            mcp::Event::Closed(connection) => self.agents.closed(connection),
+            mcp::Event::Failed(error) => self.notice = Some(error),
         }
         Task::none()
     }

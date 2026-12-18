@@ -63,6 +63,8 @@ pub struct Session {
     dir: PathBuf,
     project: Project,
     revision: u64,
+    /// Counts projects opened in this session, so handles to an earlier one can be refused.
+    opened: u64,
     history: Vec<Project>,
     future: Vec<Project>,
     /// The project before a slider or knob drag began.
@@ -83,6 +85,7 @@ impl Session {
             dir,
             project,
             revision: 1,
+            opened: 1,
             history: Vec::new(),
             future: Vec::new(),
             gesture: None,
@@ -102,6 +105,10 @@ impl Session {
     }
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn opened(&self) -> u64 {
+        self.opened
     }
 
     pub fn saved(&self) -> &Result<(), String> {
@@ -125,6 +132,7 @@ impl Session {
     pub fn open(&mut self, dir: PathBuf, project: Project) {
         self.dir = dir;
         self.project = project;
+        self.opened += 1;
         self.history.clear();
         self.future.clear();
         self.gesture = None;

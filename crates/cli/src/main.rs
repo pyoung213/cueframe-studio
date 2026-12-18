@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::process::ExitCode;
 
+mod mcp;
 mod render;
 mod tone;
 
@@ -98,13 +99,22 @@ fn run(command: &str, input: &str) -> Result<Value, String> {
         }
         "tone-render" => tone::run(serde_json::from_str(input).map_err(parse_error)?),
         other => Err(format!(
-            "Unknown command {other:?}. Use performance-edit, performance-compile, narration-render, tone or tone-render."
+            "Unknown command {other:?}. Use performance-edit, performance-compile, narration-render, tone, tone-render or mcp."
         )),
     }
 }
 
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
+    if command == "mcp" {
+        return match mcp::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut input = String::new();
     let result = std::io::stdin()
         .read_to_string(&mut input)

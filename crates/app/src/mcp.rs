@@ -1,0 +1,440 @@
+//! Agents reach the running Studio through MCP. Studio listens on a random localhost port and
+//! writes the port and a fresh token to a file only this user can read; the `cueframe mcp`
+//! adapter, started by the MCP client, reads that file, proves it has the token and then pipes
+//! MCP JSON-RPC lines both ways. Tools run on the UI thread against the one session, so agents
+//! and the editor never disagree about the project.
+//!
+//! An agent first calls `connect`, which returns a handle bound to the open project. Every other
+//! tool takes that handle. Closing the connection or opening another project invalidates it.
+
+use crate::session::Session;
+use iced::futures::{SinkExt, Stream};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::time::Duration;
+use uuid::Uuid;
+
+const PROTOCOL: &str = "2025-06-18";
+const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// What the listener hands to the UI thread.
+#[derive(Clone, Debug)]
+pub enum Event {
+    Request {
+        connection: u64,
+        message: Value,
+        reply: mpsc::Sender<Option<Value>>,
+    },
+    Closed(u64),
+    Failed(String),
+}
+
+/// Where Studio announces its MCP port and token. `CUEFRAME_MCP_FILE` overrides it; the
+/// `cueframe` adapter looks in the same place.
+pub fn connection_file() -> PathBuf {
+    if let Some(file) = std::env::var_os("CUEFRAME_MCP_FILE") {
+        return PathBuf::from(file);
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map_or_else(|| PathBuf::from("."), PathBuf::from);
+    let dir = if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Cueframe Studio")
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA")
+            .map_or(home, PathBuf::from)
+            .join("Cueframe Studio")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map_or_else(|| home.join(".config"), PathBuf::from)
+            .join("cueframe-studio")
+    };
+    dir.join("mcp.json")
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)?.write_all(bytes)
+}
+
+/// Removes the connection file when Studio quits, so adapters fail fast instead of hanging.
+pub fn forget() {
+    let _ = std::fs::remove_file(connection_file());
+}
+
+/// Listens for adapters for as long as Studio runs.
+pub fn listen() -> impl Stream<Item = Event> {
+    iced::stream::channel(32, async |mut sender| {
+        let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        let started = TcpListener::bind("127.0.0.1:0").and_then(|listener| {
+            let port = listener.local_addr()?.port();
+            let file = json!({ "port": port, "token": token, "pid": std::process::id() });
+            write_private(&connection_file(), file.to_string().as_bytes())?;
+            Ok(listener)
+        });
+        match started {
+            Ok(listener) => {
+                let events = sender.clone();
+                std::thread::spawn(move || accept(&listener, &token, &events));
+            }
+            Err(error) => {
+                let _ = sender
+                    .send(Event::Failed(format!("Agents cannot connect: {error}")))
+                    .await;
+            }
+        }
+        std::future::pending::<()>().await;
+    })
+}
+
+fn accept(
+    listener: &TcpListener,
+    token: &str,
+    events: &iced::futures::channel::mpsc::Sender<Event>,
+) {
+    for (connection, stream) in (1_u64..).zip(listener.incoming()) {
+        let Ok(stream) = stream else { continue };
+        let (token, events) = (token.to_owned(), events.clone());
+        std::thread::spawn(move || {
+            serve(connection, stream, &token, events.clone());
+            let _ =
+                iced::futures::executor::block_on(events.clone().send(Event::Closed(connection)));
+        });
+    }
+}
+
+fn serve(
+    connection: u64,
+    stream: TcpStream,
+    token: &str,
+    mut events: iced::futures::channel::mpsc::Sender<Event>,
+) {
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let mut lines = BufReader::new(stream).lines();
+    let hello: Option<Value> = lines
+        .next()
+        .and_then(Result::ok)
+        .and_then(|line| serde_json::from_str(&line).ok());
+    if hello.as_ref().and_then(|h| h["token"].as_str()) != Some(token) {
+        let _ = writeln!(writer, "{}", json!({ "ok": false }));
+        return;
+    }
+    if writeln!(writer, "{}", json!({ "ok": true })).is_err() {
+        return;
+    }
+    for line in lines {
+        let Ok(line) = line else { return };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Ok(message) => {
+                let (reply, answer) = mpsc::channel();
+                let request = Event::Request {
+                    connection,
+                    message,
+                    reply,
+                };
+                if iced::futures::executor::block_on(events.send(request)).is_err() {
+                    return;
+                }
+                answer.recv_timeout(REPLY_TIMEOUT).unwrap_or_else(|_| {
+                    Some(error(
+                        Value::Null,
+                        -32603,
+                        "Cueframe Studio did not answer.",
+                    ))
+                })
+            }
+            Err(e) => Some(error(Value::Null, -32700, &format!("Not JSON: {e}"))),
+        };
+        if let Some(reply) = reply
+            && writeln!(writer, "{reply}").is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn error(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+/// A handle an agent got from `connect`: valid for one connection and one opened project.
+struct Handle {
+    connection: u64,
+    project: Uuid,
+    opened: u64,
+}
+
+/// Agent connections and their handles. Lives on the UI thread beside the session.
+#[derive(Default)]
+pub struct Agents {
+    handles: HashMap<Uuid, Handle>,
+}
+
+/// A tool failure, reported to the agent as an error result it can act on.
+struct ToolError(String);
+
+impl From<String> for ToolError {
+    fn from(message: String) -> Self {
+        Self(message)
+    }
+}
+
+fn tools() -> Value {
+    let handle = json!({
+        "type": "object",
+        "properties": { "handle": { "type": "string", "description": "From connect." } },
+        "required": ["handle"],
+        "additionalProperties": false
+    });
+    json!([
+        {
+            "name": "connect",
+            "description": "Start working with the project open in Cueframe Studio. Returns a handle for every other tool, the project's ID and title, and its current revision. Pass project_id to make sure you are editing the project you expect.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "project_id": { "type": "string", "description": "Fail unless this project is the one open." } },
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "get_revision",
+            "description": "The open project's current revision. Every change, undo and redo makes a new one.",
+            "inputSchema": handle
+        }
+    ])
+}
+
+impl Agents {
+    pub fn closed(&mut self, connection: u64) {
+        self.handles.retain(|_, h| h.connection != connection);
+    }
+
+    /// Answers one JSON-RPC message, or nothing for a notification.
+    pub fn respond(
+        &mut self,
+        connection: u64,
+        message: &Value,
+        session: &Session,
+    ) -> Option<Value> {
+        let id = message.get("id").cloned()?;
+        let method = message["method"].as_str().unwrap_or_default();
+        let result = match method {
+            "initialize" => json!({
+                "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "cueframe-studio", "version": env!("CARGO_PKG_VERSION") },
+                "instructions": "Call connect first. It returns a handle bound to the project open in Cueframe Studio; pass it to every other tool. If a tool says the handle is no longer valid, the person opened another project or your connection restarted: call connect again and re-read before editing."
+            }),
+            "ping" => json!({}),
+            "tools/list" => json!({ "tools": tools() }),
+            "tools/call" => {
+                let name = message["params"]["name"].as_str().unwrap_or_default();
+                let arguments = &message["params"]["arguments"];
+                match self.call(connection, name, arguments, session) {
+                    Ok(value) => json!({
+                        "content": [{ "type": "text", "text": value.to_string() }],
+                        "structuredContent": value,
+                        "isError": false
+                    }),
+                    Err(ToolError(message)) => json!({
+                        "content": [{ "type": "text", "text": message }],
+                        "isError": true
+                    }),
+                }
+            }
+            other => return Some(error(id, -32601, &format!("No method {other}."))),
+        };
+        Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+
+    fn call(
+        &mut self,
+        connection: u64,
+        name: &str,
+        arguments: &Value,
+        session: &Session,
+    ) -> Result<Value, ToolError> {
+        let project = session.project();
+        match name {
+            "connect" => {
+                if let Some(expected) = arguments["project_id"].as_str()
+                    && expected != project.id.to_string()
+                {
+                    return Err(format!(
+                        "Studio has \"{}\" ({}) open, not {expected}.",
+                        project.title, project.id
+                    )
+                    .into());
+                }
+                let handle = Uuid::new_v4();
+                self.handles.insert(
+                    handle,
+                    Handle {
+                        connection,
+                        project: project.id,
+                        opened: session.opened(),
+                    },
+                );
+                Ok(json!({
+                    "handle": handle,
+                    "project": { "id": project.id, "title": project.title },
+                    "revision": session.revision(),
+                }))
+            }
+            "get_revision" => {
+                self.check(connection, arguments, session)?;
+                Ok(json!({ "revision": session.revision(), "project_id": project.id }))
+            }
+            other => {
+                Err(format!("No tool {other}. Call tools/list to see what is available.").into())
+            }
+        }
+    }
+
+    fn check(
+        &self,
+        connection: u64,
+        arguments: &Value,
+        session: &Session,
+    ) -> Result<(), ToolError> {
+        let stale = || {
+            ToolError(
+                "This handle is no longer valid: the connection restarted or another project was opened. Call connect again."
+                    .into(),
+            )
+        };
+        let id = arguments["handle"]
+            .as_str()
+            .and_then(|h| Uuid::parse_str(h).ok())
+            .ok_or_else(|| ToolError("Pass the handle that connect returned.".into()))?;
+        let handle = self.handles.get(&id).ok_or_else(stale)?;
+        if handle.connection != connection
+            || handle.project != session.project().id
+            || handle.opened != session.opened()
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cueframe_core::Project;
+
+    fn call(
+        agents: &mut Agents,
+        connection: u64,
+        session: &Session,
+        name: &str,
+        args: Value,
+    ) -> Value {
+        let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": args } });
+        agents.respond(connection, &message, session).unwrap()["result"].clone()
+    }
+
+    #[test]
+    fn a_client_lists_tools_and_reads_the_revision_through_a_handle() {
+        let session = Session::new(PathBuf::new(), Project::new("Agents"));
+        let mut agents = Agents::default();
+        let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
+            "params": { "protocolVersion": PROTOCOL } });
+        let answer = agents.respond(1, &init, &session).unwrap();
+        assert_eq!(answer["result"]["capabilities"]["tools"], json!({}));
+        let listed = agents
+            .respond(
+                1,
+                &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+                &session,
+            )
+            .unwrap();
+        assert!(listed["result"]["tools"].as_array().unwrap().len() >= 2);
+        assert!(
+            agents
+                .respond(
+                    1,
+                    &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+                    &session
+                )
+                .is_none()
+        );
+
+        let connected = call(&mut agents, 1, &session, "connect", json!({}));
+        let handle = connected["structuredContent"]["handle"].clone();
+        let revision = call(
+            &mut agents,
+            1,
+            &session,
+            "get_revision",
+            json!({ "handle": handle }),
+        );
+        assert_eq!(
+            revision["structuredContent"]["revision"],
+            json!(session.revision())
+        );
+    }
+
+    #[test]
+    fn closing_or_switching_projects_invalidates_handles() {
+        let mut session = Session::new(PathBuf::new(), Project::new("First"));
+        let mut agents = Agents::default();
+        let handle =
+            call(&mut agents, 1, &session, "connect", json!({}))["structuredContent"]["handle"]
+                .clone();
+        // Another connection cannot borrow it.
+        assert_eq!(
+            call(
+                &mut agents,
+                2,
+                &session,
+                "get_revision",
+                json!({ "handle": handle })
+            )["isError"],
+            json!(true)
+        );
+
+        session.open(PathBuf::new(), Project::new("Second"));
+        let after_switch = call(
+            &mut agents,
+            1,
+            &session,
+            "get_revision",
+            json!({ "handle": handle }),
+        );
+        assert_eq!(after_switch["isError"], json!(true));
+
+        let fresh =
+            call(&mut agents, 1, &session, "connect", json!({}))["structuredContent"]["handle"]
+                .clone();
+        agents.closed(1);
+        assert_eq!(
+            call(
+                &mut agents,
+                1,
+                &session,
+                "get_revision",
+                json!({ "handle": fresh })
+            )["isError"],
+            json!(true)
+        );
+        let text = serde_json::to_string(&after_switch).unwrap();
+        assert!(!text.contains("token") && !text.contains('/'));
+    }
+}
