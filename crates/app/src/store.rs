@@ -140,13 +140,20 @@ fn extension(path: &Path) -> String {
 
 /// Copies a file into the media folder and describes it. Audio is decoded and video probed
 /// before anything is copied, which also proves the file can be used; a refused file leaves no
-/// trace in the project.
-pub fn import(dir: &Path, source: &Path) -> Result<(Asset, Option<Pcm>), String> {
+/// trace in the project. A video with sound comes back as two assets, its sound first, so the
+/// library holds the sound before the video that names it.
+pub fn import(dir: &Path, source: &Path) -> Result<Vec<(Asset, Option<Pcm>)>, String> {
     let ext = extension(source);
     let ext_str = ext.as_str();
+    let mut sound = None;
     let (kind, pcm, duration_us) = if VIDEO.contains(&ext_str) {
         match crate::video::probe(source) {
-            Ok(info) => (AssetKind::Video, None, Some(info.duration_us)),
+            Ok(info) => {
+                if info.has_audio {
+                    sound = Some(extract_sound(dir, source)?);
+                }
+                (AssetKind::Video, None, Some(info.duration_us))
+            }
             Err(error) if AUDIO.contains(&ext_str) => {
                 let pcm = media::decode(source).map_err(|_| error)?;
                 let length = pcm.duration_us();
@@ -168,22 +175,61 @@ pub fn import(dir: &Path, source: &Path) -> Result<(Asset, Option<Pcm>), String>
     };
     let id = Uuid::new_v4();
     let file = format!("{}.{ext}", id.simple());
-    std::fs::create_dir_all(media_dir(dir)).map_err(|e| e.to_string())?;
-    std::fs::copy(source, media_dir(dir).join(&file))
-        .map_err(|e| format!("Could not copy {}: {e}", source.display()))?;
-    let name = source
+    let copied = std::fs::create_dir_all(media_dir(dir))
+        .and_then(|()| std::fs::copy(source, media_dir(dir).join(&file)))
+        .map_err(|e| format!("Could not copy {}: {e}", source.display()));
+    if let Err(error) = copied {
+        if let Some((sound, _)) = &sound {
+            let _ = std::fs::remove_file(media_dir(dir).join(&sound.file));
+        }
+        return Err(error);
+    }
+    let name: String = source
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("Media")
         .chars()
         .take(200)
         .collect();
+    let mut assets = Vec::new();
+    let sound_id = sound.map(|(mut asset, pcm)| {
+        asset.name = format!("{name} sound").chars().take(200).collect();
+        let id = asset.id;
+        assets.push((asset, Some(pcm)));
+        id
+    });
+    assets.push((
+        Asset {
+            id,
+            name,
+            kind,
+            file,
+            duration_us,
+            sound: sound_id,
+        },
+        pcm,
+    ));
+    Ok(assets)
+}
+
+/// Extracts a video's sound into the media folder as its own audio asset.
+fn extract_sound(dir: &Path, source: &Path) -> Result<(Asset, Pcm), String> {
+    let id = Uuid::new_v4();
+    let file = format!("{}.wav", id.simple());
+    let path = media_dir(dir).join(&file);
+    std::fs::create_dir_all(media_dir(dir)).map_err(|e| e.to_string())?;
+    let pcm = crate::video::extract_sound(source, &path)
+        .and_then(|()| media::decode(&path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&path);
+        })?;
     let asset = Asset {
         id,
-        name,
-        kind,
+        name: String::new(),
+        kind: AssetKind::Audio,
         file,
-        duration_us,
+        duration_us: Some(pcm.duration_us()),
+        sound: None,
     };
     Ok((asset, pcm))
 }
@@ -206,6 +252,7 @@ pub fn add_wav(dir: &Path, name: &str, bytes: &[u8]) -> Result<(Asset, Pcm), Str
         kind: AssetKind::Audio,
         file,
         duration_us: Some(pcm.duration_us()),
+        sound: None,
     };
     Ok((asset, pcm))
 }
@@ -317,6 +364,7 @@ mod tests {
                 kind: AssetKind::Audio,
                 file: "a.wav".into(),
                 duration_us: Some(1_000_000),
+                sound: None,
             })
             .unwrap();
         (dir, project)
@@ -384,16 +432,44 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cueframe-video-{}", Uuid::new_v4()));
         let fixture =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/vfr-red-green.mp4");
-        let (asset, pcm) = import(&dir, &fixture).unwrap();
+        let imported = import(&dir, &fixture).unwrap();
+        let [(asset, pcm)] = imported.as_slice() else {
+            panic!("a silent video is one asset");
+        };
         assert_eq!(
-            (asset.kind, asset.duration_us),
-            (AssetKind::Video, Some(1_000_000))
+            (asset.kind, asset.duration_us, asset.sound),
+            (AssetKind::Video, Some(1_000_000), None)
         );
         assert!(pcm.is_none());
         let broken = dir.join("broken.mp4");
         std::fs::write(&broken, b"not a video").unwrap();
         assert!(import(&dir, &broken).is_err());
         assert_eq!(std::fs::read_dir(media_dir(&dir)).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn video_with_sound_imports_its_sound_as_a_linked_library_asset() {
+        let dir = std::env::temp_dir().join(format!("cueframe-video-{}", Uuid::new_v4()));
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/blue-with-tone.mp4");
+        let imported = import(&dir, &fixture).unwrap();
+        let [(sound, pcm), (video, none)] = imported.as_slice() else {
+            panic!("a video with sound is two assets");
+        };
+        assert_eq!(sound.kind, AssetKind::Audio);
+        assert_eq!(video.sound, Some(sound.id));
+        assert!(none.is_none());
+        let pcm = pcm.as_ref().unwrap();
+        assert!(pcm.duration_us().abs_diff(1_000_000) < 50_000);
+        assert!(pcm.peaks.iter().any(|p| *p > 0.05), "the tone was heard");
+        let video = video.id;
+        let mut project = Project::new("Footage");
+        for (asset, _) in imported {
+            project.add_asset(asset).unwrap();
+        }
+        assert_eq!(project.place_footage(video, 0).unwrap().len(), 2);
+        assert_eq!(std::fs::read_dir(media_dir(&dir)).unwrap().count(), 2);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

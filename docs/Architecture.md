@@ -105,6 +105,13 @@ probes before copying, so a corrupt or picture-less file leaves nothing behind; 
 only sound imports as audio. The preview decodes the frame under the playhead off the UI thread,
 one decode at a time, and skips requests that the playhead has already moved past.
 
+**Footage sound.** A video with sound imports as two library assets: its first sound stream,
+extracted by `ffmpeg` to a 48 kHz float WAV, and the video, whose `sound` names that audio asset
+(schema 8). `Project::place_footage` puts the picture on the first Video track and, when there is
+sound, the sound on a "Footage sound" music lane at the same time and source offset, linked to
+the picture, so linked move, trim, split and delete keep them in sync. Silent footage gets only
+the picture; no audio is invented. Either both clips land or neither does.
+
 **Agents (MCP).** `mcp.rs` listens on `127.0.0.1` at a random port and writes the port, a fresh
 random token and its PID to `mcp.json` in the user's config folder with owner-only permissions;
 the file is removed on quit. `cueframe mcp` (crates/cli/src/mcp.rs) is the stdio server an MCP

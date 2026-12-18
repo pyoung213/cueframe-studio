@@ -134,6 +134,32 @@ pub fn probe(path: &Path) -> Result<VideoInfo, String> {
     })
 }
 
+/// Writes a video's first sound stream to `dest` as a 48 kHz stereo float WAV.
+pub fn extract_sound(path: &Path, dest: &Path) -> Result<(), String> {
+    let arg = |s: &'static str| std::ffi::OsStr::new(s);
+    run(
+        "ffmpeg",
+        &[
+            arg("-v"),
+            arg("error"),
+            arg("-y"),
+            arg("-i"),
+            path.as_os_str(),
+            arg("-map"),
+            arg("0:a:0"),
+            arg("-vn"),
+            arg("-ac"),
+            arg("2"),
+            arg("-ar"),
+            arg("48000"),
+            arg("-c:a"),
+            arg("pcm_f32le"),
+            dest.as_os_str(),
+        ],
+    )
+    .map(|_| ())
+}
+
 /// Decodes the frame showing at `at_us` in the source, scaled to at most `max_width` pixels wide.
 pub fn frame_at(
     path: &Path,

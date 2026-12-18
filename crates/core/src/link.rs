@@ -17,7 +17,64 @@ fn shift(at: Micros, by: i128) -> Result<Micros, EditError> {
         .map_err(|_| EditError::Invalid("A linked clip would start before zero.".into()))
 }
 
+/// The lane footage sound goes on when it has none yet.
+pub const FOOTAGE_SOUND: &str = "Footage sound";
+
 impl Project {
+    /// Puts a video on the first Video track at `start_us` and, when it has sound, that sound on
+    /// the "Footage sound" music lane (created if missing) at the same time and source offset,
+    /// linked to the picture. Silent footage gets no sound clip. Either both land or neither.
+    pub fn place_footage(
+        &mut self,
+        asset: Uuid,
+        start_us: Micros,
+    ) -> Result<Vec<ClipAt>, EditError> {
+        let video = self
+            .asset(asset)
+            .filter(|a| a.kind == crate::AssetKind::Video)
+            .ok_or_else(|| EditError::Invalid("Choose a video from the library.".into()))?
+            .clone();
+        let length = video
+            .duration_us
+            .ok_or_else(|| EditError::Invalid("A video needs its length.".into()))?;
+        let picture_track = self
+            .tracks
+            .iter()
+            .find(|t| t.kind == crate::TrackKind::Video)
+            .map(|t| t.id)
+            .ok_or_else(|| EditError::Invalid("Add a Video track first.".into()))?;
+        let mut draft = self.clone();
+        let picture = draft.insert_clip(
+            picture_track,
+            crate::Media::Video,
+            crate::Clip::new(asset, start_us, 0, length),
+        )?;
+        let mut placed = vec![ClipAt {
+            track: picture_track,
+            clip: picture,
+        }];
+        if let Some(sound) = video.sound.and_then(|id| draft.asset(id).cloned()) {
+            let lane = match draft
+                .tracks
+                .iter()
+                .find(|t| t.kind == crate::TrackKind::Music && t.name == FOOTAGE_SOUND)
+            {
+                Some(lane) => lane.id,
+                None => draft.add_track(crate::TrackKind::Music, FOOTAGE_SOUND)?,
+            };
+            let heard = sound.duration_us.unwrap_or(length).min(length);
+            let clip = draft.insert_clip(
+                lane,
+                crate::Media::Audio,
+                crate::Clip::new(sound.id, start_us, 0, heard),
+            )?;
+            placed.push(ClipAt { track: lane, clip });
+            draft.link_clips(&placed)?;
+        }
+        *self = draft;
+        Ok(placed)
+    }
+
     /// The clip and every clip linked to it, the given clip first.
     pub fn linked(&self, track: Uuid, clip: Uuid) -> Result<Vec<ClipAt>, EditError> {
         let lane = self.track(track)?;

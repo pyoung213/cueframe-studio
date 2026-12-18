@@ -97,7 +97,7 @@ struct Playing {
     from: Micros,
 }
 
-type Imported = Result<(cueframe_core::Asset, Option<Arc<Pcm>>), String>;
+type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
 struct Studio {
     session: session::Session,
@@ -384,10 +384,12 @@ impl Studio {
                 let mut decoded = Vec::new();
                 self.edit(|project| {
                     for result in results {
-                        let added = result.and_then(|(asset, pcm)| {
-                            let id = asset.id;
-                            project.add_asset(asset).map_err(|e| e.to_string())?;
-                            decoded.extend(pcm.map(|pcm| (id, pcm)));
+                        let added = result.and_then(|assets| {
+                            for (asset, pcm) in assets {
+                                let id = asset.id;
+                                project.add_asset(asset).map_err(|e| e.to_string())?;
+                                decoded.extend(pcm.map(|pcm| (id, pcm)));
+                            }
                             Ok(())
                         });
                         failed = added.err().or(failed.take());
@@ -702,7 +704,12 @@ impl Studio {
                     paths
                         .iter()
                         .map(|path| {
-                            store::import(&dir, path).map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
+                            store::import(&dir, path).map(|assets| {
+                                assets
+                                    .into_iter()
+                                    .map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
+                                    .collect()
+                            })
                         })
                         .collect()
                 })
@@ -1026,6 +1033,16 @@ impl Studio {
         };
         let len = found.duration_us.unwrap_or(IMAGE_US);
         let start = self.free_start(track, self.playhead, len);
+        if found.kind == AssetKind::Video {
+            if let Some(placed) = self.edit(|p| p.place_footage(asset, start)) {
+                self.selected = placed.first().map(|at| ClipRef {
+                    track: at.track,
+                    clip: at.clip,
+                });
+                self.page = Page::Editor;
+            }
+            return;
+        }
         let media = found.kind.media();
         if let Some(clip) =
             self.edit(|p| p.insert_clip(track, media, Clip::new(asset, start, 0, len)))

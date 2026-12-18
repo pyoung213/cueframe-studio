@@ -298,6 +298,7 @@ mod tests {
                 kind: cueframe_core::AssetKind::Audio,
                 file: "secret-name.wav".into(),
                 duration_us: Some(S),
+                sound: None,
             })
             .unwrap();
         let session = Session::in_memory(project);

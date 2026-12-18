@@ -14,13 +14,13 @@ mod tone;
 
 pub use cast::{Speaker, Turn};
 pub use command::{BatchError, Command, CommandResult};
-pub use link::ClipAt;
+pub use link::{ClipAt, FOOTAGE_SOUND};
 pub use performance::Performance;
 pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 7;
+pub const SCHEMA_VERSION: u32 = 8;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -127,6 +127,9 @@ pub struct Asset {
     /// Length of the source. Images have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub duration_us: Option<Micros>,
+    /// A video's own sound, extracted to an audio asset at import. Schema 8 added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sound: Option<Uuid>,
 }
 
 impl Asset {
@@ -561,6 +564,17 @@ impl Project {
             if !ids.insert(asset.id) {
                 return invalid("Media ids must be unique.");
             }
+            let sound_ok = asset.sound.is_none_or(|sound| {
+                asset.kind == AssetKind::Video
+                    && self
+                        .asset(sound)
+                        .is_some_and(|s| s.kind == AssetKind::Audio)
+            });
+            if !sound_ok {
+                return invalid(
+                    "Only a video can have sound, and it must be audio in the library.",
+                );
+            }
         }
         for track in &self.tracks {
             track.validate()?;
@@ -611,7 +625,8 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes, 6 clip links and 7 video assets; older projects have none.
+        // Schema 5 added scenes, 6 clip links, 7 video assets and 8 their sound; older projects
+        // have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

@@ -175,6 +175,7 @@ fn media_must_stay_inside_the_project() {
         kind: AssetKind::Audio,
         file: file.into(),
         duration_us: Some(S),
+        sound: None,
     };
     assert!(project.add_asset(asset("../escape.wav")).is_err());
     assert!(project.add_asset(asset("/etc/passwd")).is_err());
@@ -424,6 +425,7 @@ fn mix_commands_and_incompatible_replacements_are_atomic() {
             kind: AssetKind::Image,
             file: "still.png".into(),
             duration_us: None,
+            sound: None,
         })
         .unwrap();
     project
@@ -483,6 +485,7 @@ fn mix_commands_and_incompatible_replacements_are_atomic() {
             kind: AssetKind::Audio,
             file: "new.wav".into(),
             duration_us: Some(S),
+            sound: None,
         })
         .unwrap();
     project
@@ -907,4 +910,70 @@ fn a_duplicated_scene_has_new_ids_and_pushes_later_scenes_back() {
     assert_eq!(narration[1].start_us, 7 * S);
     assert!(!original.contains(&narration[1].id));
     project.validate().unwrap();
+}
+
+fn footage(project: &mut Project, with_sound: bool) -> Uuid {
+    let sound = with_sound.then(|| {
+        let id = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id,
+                name: "Take sound".into(),
+                kind: AssetKind::Audio,
+                file: "take.wav".into(),
+                duration_us: Some(2 * S),
+                sound: None,
+            })
+            .unwrap();
+        id
+    });
+    let id = Uuid::new_v4();
+    project
+        .add_asset(Asset {
+            id,
+            name: "Take".into(),
+            kind: AssetKind::Video,
+            file: "take.mp4".into(),
+            duration_us: Some(2 * S),
+            sound,
+        })
+        .unwrap();
+    id
+}
+
+#[test]
+fn footage_lands_with_its_sound_linked_and_a_collision_places_neither() {
+    let mut project = Project::new("Footage");
+    let silent = footage(&mut project, false);
+    let placed = project.place_footage(silent, 0).unwrap();
+    assert_eq!(placed.len(), 1);
+    assert!(!project.tracks.iter().any(|t| t.name == FOOTAGE_SOUND));
+
+    let take = footage(&mut project, true);
+    let placed = project.place_footage(take, 3 * S).unwrap();
+    assert_eq!(placed.len(), 2);
+    let clips: Vec<&Clip> = placed
+        .iter()
+        .map(|at| {
+            let lane = project.track(at.track).unwrap();
+            &lane.clips[lane.clip_index(at.clip).unwrap()]
+        })
+        .collect();
+    assert_eq!(clips[0].start_us, clips[1].start_us);
+    assert_eq!(clips[0].source_in_us, clips[1].source_in_us);
+    assert!(clips[0].link.is_some() && clips[0].link == clips[1].link);
+
+    // The sound lane is now busy at 6 s, so placing there must change nothing at all.
+    let lane = placed[1].track;
+    project
+        .insert_clip(lane, Media::Audio, Clip::new(Uuid::new_v4(), 6 * S, 0, S))
+        .unwrap();
+    let before = project.clone();
+    assert!(project.place_footage(take, 6 * S).is_err());
+    assert_eq!(project, before);
+
+    // A video's sound must be audio in the library.
+    let mut bad = project.clone();
+    bad.assets.iter_mut().find(|a| a.id == take).unwrap().sound = Some(silent);
+    assert!(bad.validate().is_err());
 }
