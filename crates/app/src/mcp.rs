@@ -479,4 +479,134 @@ mod tests {
         let text = serde_json::to_string(&after_switch).unwrap();
         assert!(!text.contains("token") && !text.contains('/'));
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_client_fetches_a_real_draft_preview_and_only_edit_publishes_exports() {
+        use crate::session::Access;
+        use cueframe_core::{Asset, AssetKind, Clip, Media};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("cueframe-mcp-render-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/video/vfr-red-green.mp4");
+        std::fs::copy(&fixture, dir.join("media").join("v.mp4")).unwrap();
+        let mut project = Project::new("Renders");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Video,
+                file: "v.mp4".into(),
+                duration_us: Some(1_000_000),
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        project
+            .insert_clip(track, Media::Video, Clip::new(asset, 0, 0, 1_000_000))
+            .unwrap();
+        let mut session = Session::new(dir.clone(), project);
+        let videos = HashMap::from([(asset, Arc::new(crate::video::probe(&fixture).unwrap()))]);
+        let audio = crate::mixer::Audio::new();
+        let mut agents = Agents::default();
+        let handle = call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]
+            ["handle"]
+            .clone();
+        let tool = |agents: &mut Agents, session: &mut Session, name: &str, extra: Value| {
+            let mut args = json!({ "handle": handle });
+            for (key, value) in extra.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            call(agents, 1, session, name, args)
+        };
+        let finish = |agents: &mut Agents, session: &Session| {
+            for start in agents.take_starts() {
+                let job = start.job;
+                let rendered = start.run(session.project(), &dir, &videos, &audio);
+                agents.publish(job, rendered, session);
+            }
+        };
+
+        let draft = tool(&mut agents, &mut session, "create_draft", json!({}))["structuredContent"]
+            ["draft"]
+            .clone();
+        session.set_access(Access::Review);
+        // Review may look at a draft but may not publish, and no tool takes a destination.
+        let preview = tool(
+            &mut agents,
+            &mut session,
+            "render_preview",
+            json!({ "start_us": 250_000, "end_us": 750_000, "draft": draft, "width": 64 }),
+        );
+        assert_eq!(preview["isError"], json!(false), "{preview}");
+        let job = preview["structuredContent"]["job"].clone();
+        let refused = tool(&mut agents, &mut session, "export_video", json!({}));
+        assert_eq!(refused["isError"], json!(true));
+        let elsewhere = tool(
+            &mut agents,
+            &mut session,
+            "render_preview",
+            json!({ "start_us": 0, "end_us": 1, "path": "/tmp/out.webm" }),
+        );
+        assert_eq!(elsewhere["isError"], json!(true));
+        let unknown = tool(
+            &mut agents,
+            &mut session,
+            "render_preview",
+            json!({ "start_us": 0, "end_us": 1, "draft": Uuid::new_v4() }),
+        );
+        assert_eq!(unknown["isError"], json!(true));
+        finish(&mut agents, &session);
+        let fetched = tool(
+            &mut agents,
+            &mut session,
+            "fetch_render",
+            json!({ "job": job }),
+        );
+        let fetched = &fetched["structuredContent"];
+        assert!(fetched["mime"].is_string(), "{fetched}");
+        assert_eq!(fetched["mime"], "video/webm");
+        assert!(
+            fetched["file"]
+                .as_str()
+                .unwrap()
+                .starts_with("cache/previews/")
+        );
+        // WebM files open with the EBML magic 1A 45 DF A3.
+        assert!(fetched["base64"].as_str().unwrap().starts_with("GkXfo"));
+
+        // Edit may publish a final export into exports/.
+        session.set_access(Access::Edit);
+        let export = tool(
+            &mut agents,
+            &mut session,
+            "export_video",
+            json!({ "key": "final" }),
+        );
+        let export_job = export["structuredContent"]["job"].clone();
+        finish(&mut agents, &session);
+        let done = tool(
+            &mut agents,
+            &mut session,
+            "get_job",
+            json!({ "job": export_job }),
+        );
+        let file = done["structuredContent"]["result"]["file"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{done}"))
+            .to_owned();
+        assert!(
+            file.starts_with("exports/")
+                && std::path::Path::new(&file)
+                    .extension()
+                    .is_some_and(|e| e == "webm"),
+            "{done}"
+        );
+        assert!(dir.join(&file).is_file());
+        let exports: Vec<_> = std::fs::read_dir(dir.join("exports")).unwrap().collect();
+        assert_eq!(exports.len(), 1, "no staging files left");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

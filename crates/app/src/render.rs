@@ -64,36 +64,57 @@ pub fn with_context(
     )
 }
 
-/// Renders a short draft of a range for review: widened by `context_us`, at `size`, into the
-/// project's disposable `cache/previews` folder, never beside final exports. Pass a draft's
-/// project to preview a proposal without touching the live timeline.
-#[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))] // Agents request previews through MCP next (#40).
+/// A short draft render of one range, for review.
+pub struct Preview {
+    pub range: (Micros, Micros),
+    /// Added before and after, clamped to the project's edges.
+    pub context_us: Micros,
+    pub size: (u32, u32),
+    /// Hear only this track.
+    pub solo: Option<Uuid>,
+    /// A `WebM` with picture, or only the sound as WAV.
+    pub picture: bool,
+}
+
+/// Where previews go: the project's disposable cache, never beside final exports.
+pub fn previews_dir(dir: &Path) -> PathBuf {
+    dir.join("cache").join("previews")
+}
+
+/// Renders a preview to `path`. Pass a draft's project to preview a proposal without touching
+/// the live timeline.
 pub fn preview_range(
     project: &Project,
     dir: &Path,
-    videos: &HashMap<Uuid, Arc<VideoInfo>>,
-    audio: &mixer::Audio,
-    range: (Micros, Micros),
-    context_us: Micros,
-    size: (u32, u32),
+    (videos, audio): (&HashMap<Uuid, Arc<VideoInfo>>, &mixer::Audio),
+    preview: &Preview,
+    path: &Path,
     progress: &Progress,
-) -> Result<PathBuf, String> {
-    let range = with_context(project, range, context_us);
+) -> Result<(), String> {
+    let range = with_context(project, preview.range, preview.context_us);
     if range.1 <= range.0 {
         return Err("That range is empty.".into());
     }
-    let path = dir
-        .join("cache")
-        .join("previews")
-        .join(format!("{}.webm", Uuid::new_v4().simple()));
-    let settings = Settings {
-        size,
-        range: Some(range),
-        ..Settings::default()
-    };
-    export_video(project, dir, videos, audio, &path, &settings, progress)?;
-    Ok(path)
+    if preview.picture {
+        let settings = Settings {
+            size: preview.size,
+            range: Some(range),
+            solo: preview.solo,
+            ..Settings::default()
+        };
+        return export_video(project, dir, videos, audio, path, &settings, progress);
+    }
+    let wav = mixer::mix_wav(project, audio, preview.solo, range, progress)?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let part = part_of(path);
+    std::fs::write(&part, wav)
+        .and_then(|()| std::fs::rename(&part, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            format!("Could not write the preview: {e}")
+        })
 }
 
 fn part_of(path: &Path) -> PathBuf {
@@ -398,18 +419,24 @@ mod tests {
             .id;
         videos.insert(picture, Arc::new(video::probe(&fixture).unwrap()));
         let progress = Progress::default();
-        let path = preview_range(
+        let preview = |range, context_us, picture| Preview {
+            range,
+            context_us,
+            size: (64, 36),
+            solo: None,
+            picture,
+        };
+        let path = previews_dir(&dir).join("a.webm");
+        let sources = (&videos, &audio);
+        preview_range(
             &project,
             &dir,
-            &videos,
-            &audio,
-            (S / 2, 7 * S / 10),
-            0,
-            (64, 36),
+            sources,
+            &preview((S / 2, 7 * S / 10), 0, true),
+            &path,
             &progress,
         )
         .unwrap();
-        assert!(path.starts_with(dir.join("cache").join("previews")));
         assert!(
             !dir.join("exports").exists(),
             "previews stay out of exports"
@@ -418,17 +445,11 @@ mod tests {
         let streams = about["streams"].as_array().unwrap();
         let picture_stream = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
         assert_eq!(picture_stream["nb_read_frames"], "6");
-        let sound = streams.iter().find(|s| s["codec_type"] == "audio").unwrap();
-        let length: f64 = sound["duration"].as_str().map_or_else(
-            || {
-                about["format"]["duration"]
-                    .as_str()
-                    .unwrap()
-                    .parse()
-                    .unwrap()
-            },
-            |d| d.parse().unwrap(),
-        );
+        let length: f64 = about["format"]["duration"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
         assert!((length - 0.2).abs() < 0.05, "{length}");
         // The very first frame is the green one at 0.5 s, not red from before the range.
         let first = Command::new(video::tool("ffmpeg"))
@@ -450,28 +471,38 @@ mod tests {
             .stdout;
         assert!(first[1] > 150 && first[0] < 100, "{first:?}");
         // Context clamps at the start of the project.
-        let wide = preview_range(
+        let wide = previews_dir(&dir).join("b.webm");
+        preview_range(
             &project,
             &dir,
-            &videos,
-            &audio,
-            (S / 10, S / 5),
-            S / 2,
-            (64, 36),
+            sources,
+            &preview((S / 10, S / 5), S / 2, true),
+            &wide,
             &progress,
         )
         .unwrap();
         assert_eq!(probe(&wide)["streams"][0]["nb_read_frames"], "21");
+        // Sound only: a WAV of exactly the range.
+        let sound = previews_dir(&dir).join("c.wav");
+        preview_range(
+            &project,
+            &dir,
+            sources,
+            &preview((S / 2, 7 * S / 10), 0, false),
+            &sound,
+            &progress,
+        )
+        .unwrap();
+        let pcm = crate::media::decode(&sound).unwrap();
+        assert!(pcm.duration_us().abs_diff(S / 5) < 1_000);
         project.tracks.iter_mut().for_each(|t| t.clips.clear());
         assert!(
             preview_range(
                 &project,
                 &dir,
-                &videos,
-                &audio,
-                (0, S),
-                0,
-                (64, 36),
+                sources,
+                &preview((0, S), 0, true),
+                &wide,
                 &progress
             )
             .is_err()

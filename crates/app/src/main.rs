@@ -653,7 +653,9 @@ impl Studio {
                 }
             }
             Message::Agent(event) => return self.agent(event),
-            Message::JobRendered(job, rendered) => self.publish(job, rendered),
+            Message::JobRendered(job, rendered) => {
+                self.agents.publish(job, rendered, &self.session);
+            }
             Message::AgentAccess(access) => self.session.set_access(access),
             Message::AcceptDraft(id) => {
                 match self.session.promote_draft(session::Actor::Person, id) {
@@ -721,55 +723,19 @@ impl Studio {
 
     /// Renders an agent's export off the UI thread into its staging file.
     fn render_job(&self, start: mcp::Start) -> Task<Message> {
-        let project = self.session.project().clone();
+        let live = self.session.project().clone();
         let audio = self.audio.clone();
-        let mcp::Start {
-            job,
-            progress,
-            staging,
-        } = start;
+        let videos = self.videos.clone();
+        let dir = self.session.dir().to_path_buf();
+        let job = start.job;
         Task::perform(
             async move {
-                tokio::task::spawn_blocking(move || {
-                    mixer::export(&project, &audio, &staging, None, &progress).map(|()| staging)
-                })
-                .await
-                .map_err(|e| e.to_string())?
+                tokio::task::spawn_blocking(move || start.run(&live, &dir, &videos, &audio))
+                    .await
+                    .map_err(|e| e.to_string())?
             },
             move |rendered| Message::JobRendered(job, rendered),
         )
-    }
-
-    /// Publishes a finished job's file, unless it was canceled, agents lost Edit access or
-    /// another project was opened meanwhile. Otherwise its staging file is removed.
-    fn publish(&mut self, id: Uuid, rendered: Result<PathBuf, String>) {
-        let jobs = self.agents.jobs_mut();
-        let Some(job) = jobs.get(id) else { return };
-        let outcome = rendered.and_then(|staging| {
-            let checked = if job.progress.canceled() {
-                Err("Canceled.".to_owned())
-            } else if job.project != self.session.project().id {
-                Err("Another project was opened before the job finished.".to_owned())
-            } else {
-                self.session
-                    .allow(session::Actor::Agent, session::Access::Edit)
-                    .map_err(|e| e.to_string())
-            };
-            let name = format!(
-                "{}-{}.wav",
-                self.session.project().title.replace(['/', '\\', ':'], "-"),
-                &id.simple().to_string()[..8]
-            );
-            let published = checked.and_then(|()| {
-                std::fs::rename(&staging, store::exports_dir(self.session.dir()).join(&name))
-                    .map_err(|e| format!("Could not save the export: {e}"))
-            });
-            if published.is_err() {
-                let _ = std::fs::remove_file(&staging);
-            }
-            published.map(|()| serde_json::json!({ "file": format!("exports/{name}") }))
-        });
-        jobs.finish(id, outcome);
     }
 
     fn import(&self) -> Task<Message> {

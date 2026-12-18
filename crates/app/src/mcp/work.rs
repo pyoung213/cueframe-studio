@@ -1,10 +1,13 @@
-//! Job tools: start an export, check on it, list jobs and cancel one. Jobs belong to the open
-//! project, not to a connection, so a client that reconnects can pick up where it left off.
+//! Job tools: start an export or a preview, check on it, fetch what it made, list jobs and cancel
+//! one. Jobs belong to the open project, not to a connection, so a client that reconnects can pick
+//! up where it left off. Files only ever go to the project's exports folder (final exports, which
+//! need Edit) or its preview cache; no tool takes a destination.
 
 use super::{Agents, ToolError, inspect::uuid};
 use crate::jobs::Progress;
 use crate::session::{Access, Actor, Session};
 use crate::store;
+use cueframe_core::{Micros, Project, TrackKind};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,9 +17,57 @@ use uuid::Uuid;
 pub struct Start {
     pub job: Uuid,
     pub progress: Arc<Progress>,
-    /// Where the worker writes; never visible as a finished file.
+    /// Where the worker writes: a hidden staging file for exports, the preview itself otherwise.
     pub staging: PathBuf,
+    pub work: Work,
 }
+
+impl Start {
+    /// Does the work, off the UI thread. `live` is the timeline as the job starts.
+    pub fn run(
+        self,
+        live: &Project,
+        dir: &std::path::Path,
+        videos: &std::collections::HashMap<Uuid, Arc<crate::video::VideoInfo>>,
+        audio: &crate::mixer::Audio,
+    ) -> Result<PathBuf, String> {
+        match self.work {
+            Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
+            Work::Video => crate::render::export_video(
+                live,
+                dir,
+                videos,
+                audio,
+                &self.staging,
+                &crate::render::Settings::default(),
+                &self.progress,
+            ),
+            Work::Preview(project, preview) => crate::render::preview_range(
+                &project,
+                dir,
+                (videos, audio),
+                &preview,
+                &self.staging,
+                &self.progress,
+            ),
+        }
+        .map(|()| self.staging)
+    }
+}
+
+pub enum Work {
+    /// The live mix as WAV, published to exports.
+    Audio,
+    /// The live timeline as `WebM`, published to exports.
+    Video,
+    /// A range of the live timeline or of a draft, as of when it was asked for.
+    Preview(Box<Project>, crate::render::Preview),
+}
+
+/// The most a client can fetch in one answer.
+const FETCH_LIMIT: u64 = 8 * 1024 * 1024;
+const MAX_CONTEXT_US: Micros = 10_000_000;
+const MAX_PREVIEW_US: Micros = 120_000_000;
 
 pub fn tools(handle: &Value) -> Vec<Value> {
     let with = |properties: Value, required: &[&str]| {
@@ -34,6 +85,23 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "export_audio",
             "description": "Render the live mix to a WAV in the project's exports folder as a job. Needs Edit. Pass a key you choose: starting again with the same key returns the same job instead of rendering twice.",
             "inputSchema": with(json!({ "key": { "type": "string", "maxLength": 100 } }), &[]) }),
+        json!({ "name": "export_video",
+            "description": "Render the live timeline to a WebM (VP9 video, Opus sound) in the project's exports folder as a job. Needs Edit. Destinations can't be chosen. Pass a key you choose to make starting twice return the same job.",
+            "inputSchema": with(json!({ "key": { "type": "string", "maxLength": 100 } }), &[]) }),
+        json!({ "name": "render_preview",
+            "description": "Render a short, low-resolution preview of a range as a job, from the live timeline or a draft, into the project's preview cache (never exports). Review is enough. format is video (WebM) or wav; track isolates one audio track's sound; context_us (at most 10 s) is added on both sides and clamped to the project; width is 64–960 pixels; the range may be at most 120 s.",
+            "inputSchema": with(json!({
+                "start_us": { "type": "integer", "minimum": 0 },
+                "end_us": { "type": "integer", "minimum": 0 },
+                "context_us": { "type": "integer", "minimum": 0 },
+                "draft": { "type": "string" },
+                "track": { "type": "string" },
+                "format": { "type": "string", "enum": ["video", "wav"] },
+                "width": { "type": "integer", "minimum": 64, "maximum": 960 }
+            }), &["start_us", "end_us"]) }),
+        json!({ "name": "fetch_render",
+            "description": "The file a finished export or preview job made, base64-encoded with its type and size. Up to 8 MiB; render a smaller preview for longer ranges.",
+            "inputSchema": with(job.clone(), &["job"]) }),
         json!({ "name": "get_job", "description": "A job's state (running, done, failed, canceled), progress from 0 to 1, and its result or error.",
             "inputSchema": with(job.clone(), &["job"]) }),
         json!({ "name": "list_jobs", "description": "Jobs started for the open project, finished ones included.",
@@ -52,27 +120,44 @@ impl Agents {
         session: &Session,
     ) -> Option<Result<Value, ToolError>> {
         let project = session.project().id;
+        if matches!(name, "export_audio" | "export_video" | "render_preview")
+            && ["path", "destination", "output", "file", "folder"]
+                .iter()
+                .any(|key| arguments.get(*key).is_some())
+        {
+            return Some(Err(ToolError(
+                "Exports go to the project's exports folder and previews to its cache; a destination can't be chosen.".into(),
+            )));
+        }
         Some(match name {
-            "export_audio" => (|| {
+            "export_audio" | "export_video" => (|| {
                 session
                     .allow(Actor::Agent, Access::Edit)
                     .map_err(|e| ToolError(e.to_string()))?;
                 let key = arguments["key"]
                     .as_str()
                     .map(|k| k.chars().take(100).collect());
-                let (job, new) = self.jobs.start("export_audio", key, project);
+                let (kind, extension, work) = if name == "export_video" {
+                    ("export_video", "webm", Work::Video)
+                } else {
+                    ("export_audio", "wav", Work::Audio)
+                };
+                let (job, new) = self.jobs.start(kind, key, project);
                 let answer = job.json();
                 if new {
                     let staging = store::exports_dir(session.dir())
-                        .join(format!(".{}.wav.part", job.id.simple()));
+                        .join(format!(".{}.{extension}.part", job.id.simple()));
                     self.starts.push(Start {
                         job: job.id,
                         progress: job.progress.clone(),
                         staging,
+                        work,
                     });
                 }
                 Ok(answer)
             })(),
+            "render_preview" => self.render_preview(arguments, session),
+            "fetch_render" => uuid(arguments, "job").and_then(|id| fetch(&self.jobs, id, session)),
             "get_job" => uuid(arguments, "job").and_then(|id| {
                 self.jobs
                     .get(id)
@@ -100,6 +185,128 @@ impl Agents {
         })
     }
 
+    fn render_preview(&mut self, arguments: &Value, session: &Session) -> Result<Value, ToolError> {
+        session
+            .allow(Actor::Agent, Access::Review)
+            .map_err(|e| ToolError(e.to_string()))?;
+        let number = |key: &str| arguments[key].as_u64();
+        let (Some(start), Some(end)) = (number("start_us"), number("end_us")) else {
+            return Err(ToolError("Give start_us and end_us.".into()));
+        };
+        if end <= start || end - start > MAX_PREVIEW_US {
+            return Err(ToolError(
+                "end_us must come after start_us, at most 120 s later.".into(),
+            ));
+        }
+        let context_us = number("context_us").unwrap_or(0).min(MAX_CONTEXT_US);
+        let width = (number("width").unwrap_or(480).clamp(64, 960) as u32) & !1;
+        let height = ((width * 9 / 16) & !1).max(2);
+        let snapshot = match arguments["draft"].as_str() {
+            Some(_) => {
+                let id = uuid(arguments, "draft")?;
+                session
+                    .draft(id)
+                    .map(|draft| draft.project.clone())
+                    .ok_or_else(|| ToolError(format!("No draft {id}.")))?
+            }
+            None => session.project().clone(),
+        };
+        let solo = match arguments["track"].as_str() {
+            Some(_) => {
+                let id = uuid(arguments, "track")?;
+                let track = snapshot
+                    .track(id)
+                    .map_err(|_| ToolError(format!("No track {id}.")))?;
+                if track.kind == TrackKind::Video {
+                    return Err(ToolError(
+                        "Isolate a sound track, not a Video track.".into(),
+                    ));
+                }
+                Some(id)
+            }
+            None => None,
+        };
+        let picture = arguments["format"].as_str() != Some("wav");
+        let (job, _) = self
+            .jobs
+            .start("render_preview", None, session.project().id);
+        let answer = job.json();
+        let file = format!(
+            "{}.{}",
+            job.id.simple(),
+            if picture { "webm" } else { "wav" }
+        );
+        self.starts.push(Start {
+            job: job.id,
+            progress: job.progress.clone(),
+            staging: crate::render::previews_dir(session.dir()).join(file),
+            work: Work::Preview(
+                Box::new(snapshot),
+                crate::render::Preview {
+                    range: (start, end),
+                    context_us,
+                    size: (width, height),
+                    solo,
+                    picture,
+                },
+            ),
+        });
+        Ok(answer)
+    }
+
+    /// Publishes a finished job's file, unless it was canceled, agents lost Edit access or
+    /// another project was opened meanwhile; otherwise its staging file is removed. Previews stay
+    /// in the preview cache and need no Edit access.
+    pub fn publish(&mut self, id: Uuid, rendered: Result<PathBuf, String>, session: &Session) {
+        let Some(job) = self.jobs.get(id) else { return };
+        let current = job.project == session.project().id;
+        if job.kind == "render_preview" {
+            let outcome = rendered.and_then(|path| {
+                if job.progress.canceled() || !current {
+                    let _ = std::fs::remove_file(&path);
+                    return Err("Canceled.".to_owned());
+                }
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                Ok(json!({ "file": format!("cache/previews/{name}") }))
+            });
+            self.jobs.finish(id, outcome);
+            return;
+        }
+        let extension = if job.kind == "export_video" {
+            "webm"
+        } else {
+            "wav"
+        };
+        let outcome = rendered.and_then(|staging| {
+            let checked = if job.progress.canceled() {
+                Err("Canceled.".to_owned())
+            } else if !current {
+                Err("Another project was opened before the job finished.".to_owned())
+            } else {
+                session
+                    .allow(Actor::Agent, Access::Edit)
+                    .map_err(|e| e.to_string())
+            };
+            let name = format!(
+                "{}-{}.{extension}",
+                session.project().title.replace(['/', '\\', ':'], "-"),
+                &id.simple().to_string()[..8]
+            );
+            let published = checked.and_then(|()| {
+                std::fs::rename(&staging, store::exports_dir(session.dir()).join(&name))
+                    .map_err(|e| format!("Could not save the export: {e}"))
+            });
+            if published.is_err() {
+                let _ = std::fs::remove_file(&staging);
+            }
+            published.map(|()| json!({ "file": format!("exports/{name}") }))
+        });
+        self.jobs.finish(id, outcome);
+    }
+
     /// Jobs answered tools asked for, for the UI thread to start.
     pub fn take_starts(&mut self) -> Vec<Start> {
         std::mem::take(&mut self.starts)
@@ -107,5 +314,78 @@ impl Agents {
 
     pub fn jobs_mut(&mut self) -> &mut crate::jobs::Jobs {
         &mut self.jobs
+    }
+}
+
+/// Reads the file a finished job made, from inside the project only.
+fn fetch(jobs: &crate::jobs::Jobs, id: Uuid, session: &Session) -> Result<Value, ToolError> {
+    let job = jobs
+        .get(id)
+        .filter(|job| job.project == session.project().id)
+        .ok_or_else(|| ToolError(format!("No job {id}. list_jobs shows this project's jobs.")))?;
+    let answer = job.json();
+    if let Some(error) = answer["error"].as_str() {
+        return Err(ToolError(format!("That job failed: {error}")));
+    }
+    let file = answer["result"]["file"]
+        .as_str()
+        .filter(|file| {
+            (file.starts_with("exports/") || file.starts_with("cache/previews/"))
+                && !file.contains("..")
+        })
+        .ok_or_else(|| ToolError("That job has no finished file.".into()))?;
+    let path = session.dir().join(file);
+    let size = std::fs::metadata(&path)
+        .map_err(|_| ToolError("That file is gone.".into()))?
+        .len();
+    if size > FETCH_LIMIT {
+        return Err(ToolError(format!(
+            "{file} is {size} bytes, over the 8 MiB limit. Render a shorter or smaller preview."
+        )));
+    }
+    let bytes = std::fs::read(&path).map_err(|e| ToolError(e.to_string()))?;
+    let mime = if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("webm"))
+    {
+        "video/webm"
+    } else {
+        "audio/wav"
+    };
+    Ok(json!({ "file": file, "mime": mime, "size": size, "base64": base64(&bytes) }))
+}
+
+/// Standard base64 with padding.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, b)| n | u32::from(*b) << (16 - 8 * i));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(char::from(ALPHABET[(n >> (18 - 6 * i) & 63) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_the_standard_alphabet_and_padding() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(base64(&[0xff, 0xfe, 0x00]), "//4A");
     }
 }

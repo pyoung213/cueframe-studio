@@ -197,7 +197,13 @@ jobs never publish partial media. `get_job`, `list_jobs` and `cancel_job` (Sugge
 connection. A start with the same `key` as a running or finished job returns that job instead of
 rendering again, so a client that reconnects and retries does not duplicate work. Opening
 another project cancels running jobs. The person's own export also writes `<file>.part` and
-renames it when complete.
+renames it when complete. `export_video` (Edit) does the same for a WebM of the live timeline.
+`render_preview` needs only Review: it snapshots the live timeline or a named draft as asked and
+renders up to 120 s (plus at most 10 s of clamped context) at 64–960 px wide, as WebM or WAV,
+optionally hearing one isolated track, into `cache/previews/` — never `exports/`, so it publishes
+nothing. `fetch_render` returns a finished job's file as base64 (up to 8 MiB) from those two
+folders only. No job tool takes a destination; one passed anyway is refused. Running and
+publishing live in `mcp/work.rs` (`Start::run`, `Agents::publish`), used by the app and its tests.
 
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
