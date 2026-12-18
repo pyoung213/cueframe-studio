@@ -139,6 +139,9 @@ struct Studio {
     thumbs: thumbs::Thumbs,
     /// Waveforms read from the peak cache, drawn until the sound itself is decoded.
     cached_peaks: HashMap<Uuid, Arc<[f32]>>,
+    /// The latest sound check of the whole mix, and whether one is running.
+    sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
+    checking_sound: bool,
     /// The visible part of the timeline, in timeline pixels.
     timeline_view: (f32, f32),
 }
@@ -186,11 +189,14 @@ enum Message {
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
     Agent(mcp::Event),
-    JobRendered(Uuid, Result<PathBuf, String>),
+    JobRendered(Uuid, Result<mcp::Output, String>),
     AgentAccess(session::Access),
     AcceptDraft(Uuid),
     DiscardDraft(Uuid),
     Take(take::Message),
+    CheckSound,
+    SoundChecked(Result<cueframe_audio::analysis::Report, String>),
+    Seek(Micros),
     TimelineScrolled(scrollable::Viewport),
     Thumb(thumbs::Key, Result<Arc<video::Frame>, String>),
     Dismiss,
@@ -239,6 +245,8 @@ impl Studio {
             take: None,
             thumbs: thumbs::Thumbs::default(),
             cached_peaks: HashMap::new(),
+            sound_check: None,
+            checking_sound: false,
             timeline_view: (0.0, 1600.0),
         };
         let load = studio.load_audio();
@@ -634,6 +642,30 @@ impl Studio {
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
+            Message::CheckSound => {
+                self.checking_sound = true;
+                let project = self.session.project().clone();
+                let audio = self.audio.clone();
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let range = (0, project.duration_us());
+                            let progress = jobs::Progress::default();
+                            mixer::mix_frames(&project, &audio, None, range, &progress).map(
+                                |frames| cueframe_audio::analysis::analyze(&frames, media::RATE),
+                            )
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    Message::SoundChecked,
+                );
+            }
+            Message::SoundChecked(report) => {
+                self.checking_sound = false;
+                self.sound_check = Some(report);
+            }
+            Message::Seek(at) => self.seek(at),
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
                 self.timeline_view = (left, left + viewport.bounds().width);
@@ -1883,6 +1915,7 @@ impl Studio {
                     style::label(
                         "Select a clip for volume and fades, or a lane name for track settings."
                     ),
+                    self.sound_check_view(),
                 ]
                 .spacing(14)
             }
@@ -1893,6 +1926,60 @@ impl Studio {
             .padding(18)
             .style(style::panel)
             .into()
+    }
+
+    /// The whole mix's loudness, peak, clipping and pauses, each time a button that seeks there.
+    fn sound_check_view(&self) -> Element<'_, Message> {
+        let mut panel = column![
+            row![
+                text("Sound check").size(14).font(style::BOLD),
+                Space::new().width(Length::Fill),
+                button(
+                    text(if self.checking_sound {
+                        "Checking…"
+                    } else {
+                        "Check"
+                    })
+                    .size(12)
+                )
+                .style(style::ghost)
+                .on_press_maybe((!self.checking_sound).then_some(Message::CheckSound)),
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6);
+        match &self.sound_check {
+            None => {}
+            Some(Err(error)) => panel = panel.push(style::label(error.as_str())),
+            Some(Ok(report)) => {
+                let level = |value: Option<f32>, unit| {
+                    value.map_or_else(|| "silent".to_owned(), |v| format!("{v:.1} {unit}"))
+                };
+                panel = panel.push(style::label(format!(
+                    "Loudness {} · peak {}",
+                    level(report.integrated_lufs, "LUFS"),
+                    level(report.peak_dbfs, "dBFS")
+                )));
+                for (title, spans) in [("Clipping", &report.clipping), ("Pauses", &report.pauses)] {
+                    if spans.is_empty() {
+                        panel = panel.push(style::label(format!("{title}: none")));
+                        continue;
+                    }
+                    let times = spans.iter().take(6).fold(
+                        row![style::label(format!("{title}:"))].spacing(4),
+                        |times, span| {
+                            times.push(
+                                button(text(style::time(span.start_us)).size(12))
+                                    .style(style::ghost)
+                                    .on_press(Message::Seek(span.start_us)),
+                            )
+                        },
+                    );
+                    panel = panel.push(times.align_y(Alignment::Center));
+                }
+            }
+        }
+        panel.into()
     }
 
     fn link_row<'a>(

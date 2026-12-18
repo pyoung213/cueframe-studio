@@ -7,6 +7,7 @@ use dsp::{compressor, equalizer, limiter, utility};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod analysis;
 pub mod pitch;
 pub mod tone;
 

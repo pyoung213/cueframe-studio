@@ -187,6 +187,15 @@ neither changes anything. `undo`, `redo`, `promote_draft`, `save_checkpoint` and
 `list_checkpoints` only read. The top bar shows each pending agent draft with Accept and
 Discard; a draft forked before later live changes is marked outdated and cannot be accepted.
 
+**Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
+loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
+gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and
+pauses (10 ms windows under −50 dBFS RMS lasting at least 300 ms). Silence or nothing gives a valid
+report with no loudness or peak. The editor's **Sound check** in the project inspector mixes the
+whole timeline off the UI thread and lists the results with times that seek; agents run
+`analyze_audio` (Review) as a job over a scene, range or everything, live or in a draft, for the
+mix or one sound track, and get timeline times back. Neither touches playback.
+
 **Looking at frames.** `mcp/look.rs` gives agents `get_frames` (up to 16 times, 16:9 up to
 640 px wide) and `get_contact_sheet` (up to 24 cells of at most 320 px, six columns, each sampled
 at the middle of its slice of a scene, a range or the whole timeline). Both compose through

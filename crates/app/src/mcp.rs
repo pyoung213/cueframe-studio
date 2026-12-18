@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 use uuid::Uuid;
-pub use work::Start;
+pub use work::{Output, Start};
 
 mod edit;
 mod inspect;
@@ -774,5 +774,75 @@ mod tests {
             );
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sound_analysis_of_silence_is_a_valid_report_with_timeline_times() {
+        use crate::session::Access;
+        use cueframe_core::{Asset, AssetKind, Clip, Media};
+        let mut project = Project::new("Quiet");
+        let still = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: still,
+                name: "Still".into(),
+                kind: AssetKind::Image,
+                file: "s.png".into(),
+                duration_us: None,
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        project
+            .insert_clip(track, Media::Video, Clip::new(still, 0, 0, 2_000_000))
+            .unwrap();
+        let mut session = Session::in_memory(project);
+        session.set_access(Access::Review);
+        let mut agents = Agents::default();
+        let handle = call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]
+            ["handle"]
+            .clone();
+        let started = call(
+            &mut agents,
+            1,
+            &mut session,
+            "analyze_audio",
+            json!({ "handle": handle, "start_us": 500_000 }),
+        );
+        let job = started["structuredContent"]["job"].clone();
+        let video_track = call(
+            &mut agents,
+            1,
+            &mut session,
+            "analyze_audio",
+            json!({ "handle": handle, "track": track }),
+        );
+        assert_eq!(video_track["isError"], json!(true));
+        for start in agents.take_starts() {
+            let id = start.job;
+            let done = start.run(
+                session.project(),
+                std::path::Path::new(""),
+                &HashMap::new(),
+                &crate::mixer::Audio::new(),
+            );
+            agents.publish(id, done, &session);
+        }
+        let report = call(
+            &mut agents,
+            1,
+            &mut session,
+            "get_job",
+            json!({ "handle": handle, "job": job }),
+        );
+        let report = &report["structuredContent"]["result"];
+        assert_eq!(report["integrated_lufs"], Value::Null);
+        assert_eq!(report["peak_dbfs"], Value::Null);
+        assert_eq!(report["clipping"], json!([]));
+        assert_eq!(
+            report["pauses"],
+            json!([{ "start_us": 500_000, "end_us": 2_000_000 }]),
+            "times are on the timeline"
+        );
     }
 }

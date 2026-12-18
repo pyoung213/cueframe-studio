@@ -256,36 +256,45 @@ pub fn mix_wav(
     project: &Project,
     audio: &Audio,
     solo: Option<Uuid>,
-    (from_us, to_us): (Micros, Micros),
+    range: (Micros, Micros),
     progress: &crate::jobs::Progress,
 ) -> Result<Vec<u8>, String> {
+    let frames = mix_frames(project, audio, solo, range, progress)?;
+    if frames.is_empty() {
+        return Err("There is no sound on the timeline to export.".into());
+    }
+    let mut file = wav_header((frames.len() * 8) as u32);
+    for [l, r] in &frames {
+        file.extend_from_slice(&l.to_le_bytes());
+        file.extend_from_slice(&r.to_le_bytes());
+    }
+    Ok(file)
+}
+
+/// The mix of `from_us` to `to_us` as frames. Reports progress and stops when canceled.
+pub fn mix_frames(
+    project: &Project,
+    audio: &Audio,
+    solo: Option<Uuid>,
+    (from_us, to_us): (Micros, Micros),
+    progress: &crate::jobs::Progress,
+) -> Result<Vec<Frame>, String> {
     let mut mix = Mix::new(project, audio, from_us, solo);
     mix.end = mix.end.min(to_frames(to_us));
     let mut block = vec![[0.0; 2]; BLOCK];
-    let mut data = Vec::new();
-    let total = mix.end.saturating_sub(mix.pos).max(1) as f64;
-    let mut frames = 0_u64;
+    let total = mix.end.saturating_sub(mix.pos);
+    let mut frames = Vec::with_capacity(total as usize);
     loop {
         if progress.canceled() {
             return Err("Canceled.".into());
         }
         let n = mix.next_block(&mut block);
         if n == 0 {
-            break;
+            return Ok(frames);
         }
-        frames += n as u64;
-        progress.set(frames as f64 / total);
-        for [l, r] in &block[..n] {
-            data.extend_from_slice(&l.to_le_bytes());
-            data.extend_from_slice(&r.to_le_bytes());
-        }
+        frames.extend_from_slice(&block[..n]);
+        progress.set(frames.len() as f64 / total.max(1) as f64);
     }
-    if data.is_empty() {
-        return Err("There is no sound on the timeline to export.".into());
-    }
-    let mut file = wav_header(data.len() as u32);
-    file.extend_from_slice(&data);
-    Ok(file)
 }
 
 fn wav_header(data_len: u32) -> Vec<u8> {

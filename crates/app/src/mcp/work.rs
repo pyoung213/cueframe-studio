@@ -30,8 +30,14 @@ impl Start {
         dir: &std::path::Path,
         videos: &std::collections::HashMap<Uuid, Arc<crate::video::VideoInfo>>,
         audio: &crate::mixer::Audio,
-    ) -> Result<PathBuf, String> {
-        match self.work {
+    ) -> Result<Output, String> {
+        let file = match self.work {
+            Work::Analyze(project, range, solo) => {
+                let frames =
+                    crate::mixer::mix_frames(&project, audio, solo, range, &self.progress)?;
+                let report = cueframe_audio::analysis::analyze(&frames, crate::media::RATE);
+                return Ok(Output::Report(report_json(&report, range.0)));
+            }
             Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
             Work::Video => crate::render::export_video(
                 live,
@@ -50,9 +56,34 @@ impl Start {
                 &self.staging,
                 &self.progress,
             ),
-        }
-        .map(|()| self.staging)
+        };
+        file.map(|()| Output::File(self.staging))
     }
+}
+
+/// What a finished job made.
+#[derive(Clone, Debug)]
+pub enum Output {
+    File(PathBuf),
+    Report(Value),
+}
+
+/// A sound report with times on the timeline rather than from the start of the range.
+pub fn report_json(report: &cueframe_audio::analysis::Report, from_us: Micros) -> Value {
+    let shift = |spans: &[cueframe_audio::analysis::Span]| -> Vec<Value> {
+        spans
+            .iter()
+            .map(|s| json!({ "start_us": s.start_us + from_us, "end_us": s.end_us + from_us }))
+            .collect()
+    };
+    json!({
+        "start_us": from_us,
+        "end_us": from_us + report.duration_us,
+        "integrated_lufs": report.integrated_lufs,
+        "peak_dbfs": report.peak_dbfs,
+        "clipping": shift(&report.clipping),
+        "pauses": shift(&report.pauses),
+    })
 }
 
 pub enum Work {
@@ -62,6 +93,8 @@ pub enum Work {
     Video,
     /// A range of the live timeline or of a draft, as of when it was asked for.
     Preview(Box<Project>, crate::render::Preview),
+    /// Sound measurements of a range of the live timeline or a draft, one track or the mix.
+    Analyze(Box<Project>, (Micros, Micros), Option<Uuid>),
 }
 
 /// The most a client can fetch in one answer.
@@ -99,6 +132,15 @@ pub fn tools(handle: &Value) -> Vec<Value> {
                 "format": { "type": "string", "enum": ["video", "wav"] },
                 "width": { "type": "integer", "minimum": 64, "maximum": 960 }
             }), &["start_us", "end_us"]) }),
+        json!({ "name": "analyze_audio",
+            "description": "Measure the sound of the mix or one track over a scene, a range or the whole timeline, live or in a draft, as a job: integrated loudness (LUFS), sample peak (dBFS), clipped stretches and pauses of at least 300 ms, with timeline times. Review is enough.",
+            "inputSchema": with(json!({
+                "scene": { "type": "string" },
+                "start_us": { "type": "integer", "minimum": 0 },
+                "end_us": { "type": "integer", "minimum": 0 },
+                "draft": { "type": "string" },
+                "track": { "type": "string" }
+            }), &[]) }),
         json!({ "name": "fetch_render",
             "description": "The file a finished export or preview job made, base64-encoded with its type and size. Up to 8 MiB; render a smaller preview for longer ranges.",
             "inputSchema": with(job.clone(), &["job"]) }),
@@ -157,6 +199,7 @@ impl Agents {
                 Ok(answer)
             })(),
             "render_preview" => self.render_preview(arguments, session),
+            "analyze_audio" => self.analyze_audio(arguments, session),
             "fetch_render" => uuid(arguments, "job").and_then(|id| fetch(&self.jobs, id, session)),
             "get_job" => uuid(arguments, "job").and_then(|id| {
                 self.jobs
@@ -185,6 +228,41 @@ impl Agents {
         })
     }
 
+    fn analyze_audio(&mut self, arguments: &Value, session: &Session) -> Result<Value, ToolError> {
+        session
+            .allow(Actor::Agent, Access::Review)
+            .map_err(|e| ToolError(e.to_string()))?;
+        let snapshot = snapshot(arguments, session)?;
+        let (start, end) = if arguments["scene"].is_string() {
+            let id = uuid(arguments, "scene")?;
+            let scene = snapshot
+                .scene(id)
+                .map_err(|_| ToolError(format!("No scene {id}.")))?;
+            (scene.start_us, scene.end_us)
+        } else {
+            let end = snapshot.duration_us();
+            (
+                arguments["start_us"].as_u64().unwrap_or(0).min(end),
+                arguments["end_us"].as_u64().unwrap_or(end).min(end),
+            )
+        };
+        if end <= start {
+            return Err(ToolError(
+                "There is nothing to measure in that range.".into(),
+            ));
+        }
+        let solo = sound_track(arguments, &snapshot)?;
+        let (job, _) = self.jobs.start("analyze_audio", None, session.project().id);
+        let answer = job.json();
+        self.starts.push(Start {
+            job: job.id,
+            progress: job.progress.clone(),
+            staging: PathBuf::new(),
+            work: Work::Analyze(Box::new(snapshot), (start, end), solo),
+        });
+        Ok(answer)
+    }
+
     fn render_preview(&mut self, arguments: &Value, session: &Session) -> Result<Value, ToolError> {
         session
             .allow(Actor::Agent, Access::Review)
@@ -201,31 +279,8 @@ impl Agents {
         let context_us = number("context_us").unwrap_or(0).min(MAX_CONTEXT_US);
         let width = (number("width").unwrap_or(480).clamp(64, 960) as u32) & !1;
         let height = ((width * 9 / 16) & !1).max(2);
-        let snapshot = match arguments["draft"].as_str() {
-            Some(_) => {
-                let id = uuid(arguments, "draft")?;
-                session
-                    .draft(id)
-                    .map(|draft| draft.project.clone())
-                    .ok_or_else(|| ToolError(format!("No draft {id}.")))?
-            }
-            None => session.project().clone(),
-        };
-        let solo = match arguments["track"].as_str() {
-            Some(_) => {
-                let id = uuid(arguments, "track")?;
-                let track = snapshot
-                    .track(id)
-                    .map_err(|_| ToolError(format!("No track {id}.")))?;
-                if track.kind == TrackKind::Video {
-                    return Err(ToolError(
-                        "Isolate a sound track, not a Video track.".into(),
-                    ));
-                }
-                Some(id)
-            }
-            None => None,
-        };
+        let snapshot = snapshot(arguments, session)?;
+        let solo = sound_track(arguments, &snapshot)?;
         let picture = arguments["format"].as_str() != Some("wav");
         let (job, _) = self
             .jobs
@@ -257,9 +312,17 @@ impl Agents {
     /// Publishes a finished job's file, unless it was canceled, agents lost Edit access or
     /// another project was opened meanwhile; otherwise its staging file is removed. Previews stay
     /// in the preview cache and need no Edit access.
-    pub fn publish(&mut self, id: Uuid, rendered: Result<PathBuf, String>, session: &Session) {
+    pub fn publish(&mut self, id: Uuid, rendered: Result<Output, String>, session: &Session) {
         let Some(job) = self.jobs.get(id) else { return };
         let current = job.project == session.project().id;
+        let rendered = match rendered {
+            Ok(Output::Report(report)) => {
+                self.jobs.finish(id, Ok(report));
+                return;
+            }
+            Ok(Output::File(path)) => Ok(path),
+            Err(error) => Err(error),
+        };
         if job.kind == "render_preview" {
             let outcome = rendered.and_then(|path| {
                 if job.progress.canceled() || !current {
@@ -315,6 +378,35 @@ impl Agents {
     pub fn jobs_mut(&mut self) -> &mut crate::jobs::Jobs {
         &mut self.jobs
     }
+}
+
+/// The live project, or the draft the arguments name, as it is now.
+fn snapshot(arguments: &Value, session: &Session) -> Result<Project, ToolError> {
+    match arguments["draft"].as_str() {
+        Some(_) => {
+            let id = uuid(arguments, "draft")?;
+            session
+                .draft(id)
+                .map(|draft| draft.project.clone())
+                .ok_or_else(|| ToolError(format!("No draft {id}.")))
+        }
+        None => Ok(session.project().clone()),
+    }
+}
+
+/// The sound track the arguments isolate, if any.
+fn sound_track(arguments: &Value, project: &Project) -> Result<Option<Uuid>, ToolError> {
+    if arguments["track"].as_str().is_none() {
+        return Ok(None);
+    }
+    let id = uuid(arguments, "track")?;
+    let track = project
+        .track(id)
+        .map_err(|_| ToolError(format!("No track {id}.")))?;
+    if track.kind == TrackKind::Video {
+        return Err(ToolError("Choose a sound track, not a Video track.".into()));
+    }
+    Ok(Some(id))
 }
 
 /// Reads the file a finished job made, from inside the project only.
