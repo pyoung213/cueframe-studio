@@ -53,7 +53,7 @@ impl Project {
     }
 
     /// Puts a scene in start order, refusing overlap with any other scene.
-    fn place_scene(&mut self, scene: Scene) -> Result<(), EditError> {
+    pub(crate) fn place_scene(&mut self, scene: Scene) -> Result<(), EditError> {
         scene.validate()?;
         if self.scenes.len() >= MAX_SCENES {
             return invalid("A project holds up to 500 scenes.");

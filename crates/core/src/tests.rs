@@ -829,3 +829,82 @@ fn ripple_delete_refuses_to_leave_a_linked_lane_behind() {
     assert!(partial.is_err());
     assert_eq!(project, before);
 }
+
+/// Scenes A 0–2 s, B 2–6 s, C 6–7 s; a narration line inside B at 3–5 s and music 1–7 s
+/// crossing every scene edge. Returns the project and scene IDs.
+fn three_scenes() -> (Project, [Uuid; 3]) {
+    let mut project = Project::new("Story");
+    let narration = project.tracks[1].id;
+    let music = project.tracks[2].id;
+    project
+        .insert_clip(
+            narration,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 3 * S, 0, 2 * S),
+        )
+        .unwrap();
+    project
+        .insert_clip(music, Media::Audio, Clip::new(Uuid::new_v4(), S, 0, 6 * S))
+        .unwrap();
+    let a = scene(&mut project, "A", 0, 2 * S);
+    let b = scene(&mut project, "B", 2 * S, 6 * S);
+    let c = scene(&mut project, "C", 6 * S, 7 * S);
+    (project, [a, b, c])
+}
+
+#[test]
+fn moving_a_longer_scene_first_keeps_its_timing_and_what_follows() {
+    let (mut project, [a, b, c]) = three_scenes();
+    let line = project.tracks[1].clips[0].id;
+    project
+        .apply(Command::MoveScene { scene: b, index: 0 })
+        .unwrap();
+    let order: Vec<_> = project
+        .scenes
+        .iter()
+        .map(|s| (s.id, s.start_us, s.end_us))
+        .collect();
+    assert_eq!(
+        order,
+        vec![(b, 0, 4 * S), (a, 4 * S, 6 * S), (c, 6 * S, 7 * S)]
+    );
+    // The line keeps its ID and its place 1 s into scene B.
+    let narration = &project.tracks[1].clips;
+    assert_eq!((narration[0].id, narration[0].start_us), (line, S));
+    // Music pieces follow their scenes: B's part (source 1–5 s) first, then A's (source 0–1 s),
+    // and C's part is exactly where it was.
+    let music: Vec<_> = project.tracks[2]
+        .clips
+        .iter()
+        .map(|c| (c.start_us, c.source_in_us, c.duration_us))
+        .collect();
+    assert_eq!(music, vec![(0, S, 4 * S), (5 * S, 0, S), (6 * S, 5 * S, S)]);
+}
+
+#[test]
+fn a_duplicated_scene_has_new_ids_and_pushes_later_scenes_back() {
+    let (mut project, [_, b, c]) = three_scenes();
+    let original: Vec<_> = project
+        .tracks
+        .iter()
+        .flat_map(|t| &t.clips)
+        .map(|c| c.id)
+        .collect();
+    let copy = project
+        .apply(Command::DuplicateScene { scene: b, id: None })
+        .unwrap()
+        .created[0];
+    assert_eq!(
+        (
+            project.scene(copy).unwrap().start_us,
+            project.scene(copy).unwrap().end_us
+        ),
+        (6 * S, 10 * S)
+    );
+    assert_eq!(project.scene(c).unwrap().start_us, 10 * S);
+    let narration = &project.tracks[1].clips;
+    assert_eq!(narration.len(), 2);
+    assert_eq!(narration[1].start_us, 7 * S);
+    assert!(!original.contains(&narration[1].id));
+    project.validate().unwrap();
+}

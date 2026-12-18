@@ -129,6 +129,17 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    /// Moves a scene and its clips on every lane to a position in scene order.
+    MoveScene {
+        scene: Uuid,
+        index: usize,
+    },
+    /// Copies a scene and its clips right after it. Returns the copy's ID.
+    DuplicateScene {
+        scene: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Uuid>,
+    },
     /// Removes a time range from the named lanes, or every lane, and closes the gap.
     RippleDelete {
         start_us: Micros,
@@ -283,6 +294,7 @@ impl Project {
         | Command::AddTrack { id: Some(id), .. }
         | Command::AddTurn { id: Some(id), .. }
         | Command::AddScene { id: Some(id), .. }
+        | Command::DuplicateScene { id: Some(id), .. }
         | Command::SplitScene {
             right: Some(id), ..
         } = *command
@@ -419,6 +431,11 @@ impl Project {
             Command::RemoveScene { scene } => self.remove_scene(scene)?,
             Command::Link { clips } => result.created.push(self.link_clips(&clips)?),
             Command::Unlink { track, clip } => self.unlink(track, clip)?,
+            Command::MoveScene { scene, index } => self.move_scene(scene, index)?,
+            Command::DuplicateScene { scene, id } => {
+                let created = self.duplicate_scene(scene)?;
+                result.created.push(self.rename_created(created, id));
+            }
             Command::RippleDelete {
                 start_us,
                 end_us,

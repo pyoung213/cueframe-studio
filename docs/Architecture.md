@@ -161,6 +161,15 @@ halves of split linked clips are linked to each other. A range that would move a
 while its partner's lane is left out is refused. The session's Undo restores every lane and
 scene, gaps included.
 
+MoveScene and DuplicateScene carry a scene's content on every lane. **Split policy:** a clip
+crossing the scene's edge is split at that edge; the part inside travels with the scene and the
+outside parts stay, each at its own source offset. A move ripple-deletes the scene's range,
+then opens a gap of the same length before the scene now at `index` (or after the last one) and
+puts the content there, so internal timing is kept, scenes of unequal length simply trade
+places, and everything outside the span between the old and new place does not move. Clips
+lying wholly inside keep their IDs; split pieces get new ones. A duplicate inserts a copy with
+new clip, link and scene IDs right after the original and pushes later work back by its length.
+
 **Script editing.** Narration’s Script panel lists the ordered turns and their performance marks.
 Choose a speaker or type a new role, then use Add turn or Cmd/Ctrl+Enter to save without synthesis.
 Select a name to edit and reassign that turn. Switching speakers preserves the working words

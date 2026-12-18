@@ -128,3 +128,165 @@ impl Project {
         Ok(())
     }
 }
+
+/// Clips cut out of a time range, positioned relative to its start, per lane.
+struct Segment {
+    len: Micros,
+    lanes: Vec<(Uuid, Vec<Clip>)>,
+}
+
+/// The part of a clip inside `start..end`, positioned relative to `start`.
+fn inside(clip: &Clip, start: Micros, end: Micros) -> Option<Clip> {
+    let (s, e) = (clip.start_us.max(start), clip.end_us().min(end));
+    if e < s.saturating_add(MIN_CLIP_US) {
+        return None;
+    }
+    let mut piece = clip.clone();
+    piece.source_in_us = clip.source_in_us + (s - clip.start_us);
+    piece.start_us = s - start;
+    piece.duration_us = e - s;
+    piece.fade_in_us = if s == clip.start_us {
+        clip.fade_in_us.min(piece.duration_us)
+    } else {
+        0
+    };
+    piece.fade_out_us = if e == clip.end_us() {
+        clip.fade_out_us.min(piece.duration_us - piece.fade_in_us)
+    } else {
+        0
+    };
+    Some(piece)
+}
+
+/// A fresh link ID per original link, so new pieces never join the group they came from.
+fn relink(piece: &mut Clip, links: &mut HashMap<Uuid, Uuid>) {
+    if let Some(link) = piece.link {
+        piece.link = Some(*links.entry(link).or_insert_with(Uuid::new_v4));
+    }
+}
+
+impl Project {
+    /// Copies what every lane holds in `start..end`. A moved clip that lies wholly inside keeps
+    /// its ID and link; copies and pieces of crossing clips get new IDs and links.
+    fn extract(&self, start: Micros, end: Micros, copy: bool) -> Segment {
+        let mut links = HashMap::new();
+        let lanes = self
+            .tracks
+            .iter()
+            .map(|track| {
+                let pieces = track
+                    .clips
+                    .iter()
+                    .filter_map(|clip| {
+                        let mut piece = inside(clip, start, end)?;
+                        let whole = piece.duration_us == clip.duration_us;
+                        if copy || !whole {
+                            piece.id = Uuid::new_v4();
+                            relink(&mut piece, &mut links);
+                        }
+                        Some(piece)
+                    })
+                    .collect();
+                (track.id, pieces)
+            })
+            .collect();
+        Segment {
+            len: end - start,
+            lanes,
+        }
+    }
+
+    /// Opens a gap at `at` on every lane and puts the segment in it. A clip crossing `at` is
+    /// split there; its right part moves with everything after it.
+    fn insert_segment(&mut self, at: Micros, segment: Segment) -> Result<(), EditError> {
+        let mut links = HashMap::new();
+        for track in &mut self.tracks {
+            let clips = std::mem::take(&mut track.clips);
+            for clip in clips {
+                let mut pieces = Vec::new();
+                if clip.start_us < at && at < clip.end_us() {
+                    pieces.extend(inside(&clip, clip.start_us, at).map(|mut left| {
+                        left.id = clip.id;
+                        left.start_us = clip.start_us;
+                        left
+                    }));
+                    pieces.extend(inside(&clip, at, clip.end_us()).map(|mut right| {
+                        right.id = Uuid::new_v4();
+                        relink(&mut right, &mut links);
+                        right.start_us = at + segment.len;
+                        right
+                    }));
+                } else {
+                    let mut kept = clip;
+                    if kept.start_us >= at {
+                        kept.start_us += segment.len;
+                    }
+                    pieces.push(kept);
+                }
+                for piece in pieces {
+                    track.place(piece)?;
+                }
+            }
+        }
+        for (track, pieces) in segment.lanes {
+            let lane = self.track_mut(track)?;
+            for mut piece in pieces {
+                piece.start_us += at;
+                lane.place(piece)?;
+            }
+        }
+        for scene in &mut self.scenes {
+            if scene.start_us >= at {
+                scene.start_us += segment.len;
+                scene.end_us += segment.len;
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves a scene and everything inside it to a new place in scene order. Scenes after both
+    /// places are untouched; clips crossing a scene edge are split there.
+    pub(crate) fn move_scene(&mut self, id: Uuid, index: usize) -> Result<(), EditError> {
+        let scene = self.scene(id)?.clone();
+        if index >= self.scenes.len() {
+            return invalid("Choose a position in the scene list.");
+        }
+        let mut draft = self.clone();
+        let segment = draft.extract(scene.start_us, scene.end_us, false);
+        let len = segment.len;
+        draft.ripple_delete(scene.start_us, scene.end_us, None)?;
+        draft.scenes.retain(|s| s.id != id);
+        let at = match draft.scenes.get(index) {
+            Some(next) => next.start_us,
+            None => draft.scenes.last().map_or(scene.start_us, |s| s.end_us),
+        };
+        draft.insert_segment(at, segment)?;
+        draft.place_scene(crate::Scene {
+            start_us: at,
+            end_us: at + len,
+            ..scene
+        })?;
+        draft.validate()?;
+        *self = draft;
+        Ok(())
+    }
+
+    /// Copies a scene and its clips right after it, pushing later work back. Returns the copy.
+    pub(crate) fn duplicate_scene(&mut self, id: Uuid) -> Result<Uuid, EditError> {
+        let scene = self.scene(id)?.clone();
+        let mut draft = self.clone();
+        let segment = draft.extract(scene.start_us, scene.end_us, true);
+        draft.insert_segment(scene.end_us, segment)?;
+        let copy = crate::Scene {
+            id: Uuid::new_v4(),
+            name: format!("{} copy", scene.name).chars().take(100).collect(),
+            start_us: scene.end_us,
+            end_us: scene.end_us + (scene.end_us - scene.start_us),
+        };
+        let created = copy.id;
+        draft.place_scene(copy)?;
+        draft.validate()?;
+        *self = draft;
+        Ok(created)
+    }
+}
