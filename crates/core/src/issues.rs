@@ -36,6 +36,8 @@ pub enum Check {
     CaptionSpeed,
     /// A camera focus target no longer fits the cut's shape.
     Framing,
+    /// A dubbed cut's line still has its original words.
+    Untranslated,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -73,6 +75,7 @@ impl Project {
         self.cuts(&mut found);
         self.caption_speed(&mut found);
         self.framing(&mut found);
+        self.untranslated(&mut found);
         for finding in &mut found {
             if let Some(scene) = self.scene_at(finding.start_us) {
                 finding.scene = Some(scene.id);
@@ -317,6 +320,31 @@ impl Project {
                     value: 1.,
                     limit: 0.,
                     unit: "clips",
+                },
+            ));
+        }
+    }
+
+    /// Lines of a dubbed cut still in the original language, at their take if they have one.
+    fn untranslated(&self, found: &mut Vec<Finding>) {
+        let Some(language) = &self.dub else { return };
+        for turn in self.turns.iter().filter(|t| t.is_untranslated()) {
+            let at = self
+                .turn_clip(turn.id)
+                .map_or((0, 0), |(_, clip)| (clip.start_us, clip.end_us()));
+            found.push(Self::finding(
+                Check::Untranslated,
+                Severity::Warning,
+                at,
+                format!(
+                    "“{}” is not translated to {language} yet; its original take plays until it is.",
+                    turn.performance.plain_text().chars().take(60).collect::<String>()
+                ),
+                Measurement {
+                    name: "untranslated lines",
+                    value: 1.,
+                    limit: 0.,
+                    unit: "lines",
                 },
             ));
         }

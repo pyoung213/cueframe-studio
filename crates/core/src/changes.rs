@@ -457,6 +457,11 @@ fn project_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
             after.aspect.name().to_lowercase()
         ));
     }
+    if before.dub != after.dub
+        && let Some(language) = &after.dub
+    {
+        what.push(format!("Made the cut a {language} dub"));
+    }
     if before.caption_corrections != after.caption_corrections {
         what.push("Corrected caption wording".to_owned());
     }

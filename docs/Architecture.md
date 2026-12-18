@@ -176,6 +176,20 @@ Portrait" and reframes the copy, so the original composition stays as it was and
 the copy to it. Burned-in captions keep 10% side margins everywhere; tall frames keep 10% from the
 top and 18% from the bottom, clear of the controls phones lay over video.
 
+**Dubbed cuts.** `core::dub`. A cut can be made the version of its script in another language
+(schema 23: the project's `dub` language tag and each turn's `original` performance). Make dub,
+under Language in the project panel, forks the open cut as "<title> · ES" and applies the `dub`
+command to the copy: each line keeps its original words, and every take, with its word timings
+and captions, stays where it is. A line counts as translated once its words differ from the
+original; until then the edit check reports it as `untranslated`, the Narration page labels it
+and `render_turn` refuses it, so the original audio is never replaced by the same words in
+another voice. Translating a line and generating it replaces only that line's take (keep or
+ripple), and timing edits in the dub never touch the original cut. Voices are mapped per speaker in
+the dub's own cast; `dub_gaps` lists speakers with no voice, a voice missing from the library or one
+in another language (by primary language subtag), and untranslated lines. Agents read the same
+through `get_cast` (`dub`, and `original_text` and `translated` on each turn) and translate with
+`edit_turn`; they cannot apply `dub` themselves, since a dub is always a new cut the person makes.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.

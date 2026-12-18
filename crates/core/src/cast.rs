@@ -45,6 +45,9 @@ pub struct Turn {
     pub id: Uuid,
     pub speaker_id: Uuid,
     pub performance: Performance,
+    /// In a dubbed cut, the line as it was in the original language. Schema 23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<Performance>,
 }
 
 impl Project {
@@ -103,6 +106,7 @@ impl Project {
             id,
             speaker_id,
             performance,
+            original: None,
         });
         Ok(id)
     }
@@ -380,6 +384,11 @@ impl Project {
         };
         if asset.kind != crate::AssetKind::Audio {
             return invalid("Dialogue needs audio.");
+        }
+        if turn.is_untranslated() {
+            return invalid(
+                "Translate this line before speaking it; its original take stays until then.",
+            );
         }
         let mut next = self.clone();
         let mut take = crate::Clip::new(asset.id, start, 0, asset.duration_us.unwrap_or_default());

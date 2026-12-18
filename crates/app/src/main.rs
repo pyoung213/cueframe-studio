@@ -207,6 +207,7 @@ struct Studio {
     /// The open project's cuts, read when the Projects page opens.
     cuts: Vec<store::Cut>,
     cut_name: String,
+    dub_language: String,
     take: Option<take::Take>,
     thumbs: thumbs::Thumbs,
     /// Waveforms read from the peak cache, drawn until the sound itself is decoded.
@@ -343,6 +344,9 @@ enum Message {
     NewCut,
     /// Make a new cut framed for this shape from the open one.
     ShapeCut(cueframe_core::reframe::Aspect),
+    DubLanguage(String),
+    /// Make a new cut from the open one to translate into the typed language.
+    DubCut,
     OpenCut(Uuid),
     RemoveCut(Uuid),
     /// Show the draft (`true`) or the work it was forked from.
@@ -413,6 +417,7 @@ impl Studio {
             checkpoint_name: String::new(),
             cuts: Vec::new(),
             cut_name: String::new(),
+            dub_language: String::new(),
             take: None,
             thumbs: thumbs::Thumbs::default(),
             cached_peaks: HashMap::new(),
@@ -911,6 +916,8 @@ impl Studio {
             Message::CutName(_)
             | Message::NewCut
             | Message::ShapeCut(_)
+            | Message::DubLanguage(_)
+            | Message::DubCut
             | Message::OpenCut(_)
             | Message::RemoveCut(_) => {
                 return self.cut_message(message);
@@ -2531,6 +2538,40 @@ impl Studio {
         task
     }
 
+    /// Forks the open cut as the version in the typed language: lines keep their original words
+    /// and takes until each is translated and spoken again.
+    fn dub_cut(&mut self, dir: &std::path::Path) -> Task<Message> {
+        self.session.finish_gesture();
+        let language = self.dub_language.trim().to_owned();
+        let title: String = self.session.project().title.chars().take(80).collect();
+        let mut check = self.session.project().clone();
+        if let Err(error) = check.apply(Command::Dub {
+            language: language.clone(),
+        }) {
+            self.notice = Some(error.to_string());
+            return Task::none();
+        }
+        let name = format!("{title} · {}", language.to_uppercase());
+        let cut = match store::create_cut(dir, self.session.project(), &name) {
+            Ok(cut) => cut,
+            Err(error) => {
+                self.notice = Some(error);
+                return Task::none();
+            }
+        };
+        let task = self.switch(dir.to_path_buf(), cut);
+        self.cuts = store::cuts(dir);
+        if self.command(Command::Dub { language }).is_some() {
+            self.dub_language.clear();
+            self.notice = Some(
+                "Made a dub. Translate each line on the Narration page, then generate it; \
+                 untranslated lines keep their original take."
+                    .to_owned(),
+            );
+        }
+        task
+    }
+
     /// Alternate cuts: fork the open one under a new name, switch between them, remove one.
     fn cut_message(&mut self, message: Message) -> Task<Message> {
         let dir = self.session.dir().to_path_buf();
@@ -2550,6 +2591,8 @@ impl Studio {
                 }
             }
             Message::ShapeCut(aspect) => return self.shape_cut(&dir, aspect),
+            Message::DubLanguage(language) => self.dub_language = language,
+            Message::DubCut => return self.dub_cut(&dir),
             Message::OpenCut(id) => match store::open_cut(&dir, id) {
                 Ok(cut) => {
                     let task = self.switch(dir.clone(), cut);
@@ -4111,6 +4154,7 @@ impl Studio {
             )),
             style::label("Select a clip for volume and fades, or a lane name for track settings."),
             self.shape_view(),
+            self.dub_view(),
             self.sound_check_view(),
             self.edit_check_view(),
             self.suggestions_view(),
@@ -4217,6 +4261,62 @@ impl Studio {
             );
         }
         panel.into()
+    }
+
+    /// The cut's language: make a dub of it, or how far the dub's translation has come.
+    fn dub_view(&self) -> Element<'_, Message> {
+        let project = self.session.project();
+        let heading = text("Language").size(14).font(style::BOLD);
+        if let Some(language) = &project.dub {
+            let left = project.turns.iter().filter(|t| t.is_untranslated()).count();
+            let library: Vec<(&str, &str)> = self
+                .voices
+                .profiles
+                .iter()
+                .map(|p| (p.id.as_str(), p.language.as_str()))
+                .collect();
+            let voices = project
+                .dub_gaps(&library)
+                .iter()
+                .filter(|gap| !matches!(gap, cueframe_core::dub::Gap::Untranslated { .. }))
+                .count();
+            let lines = match left {
+                0 => "Every line is translated.".to_owned(),
+                1 => "1 line still has its original words and take.".to_owned(),
+                n => format!("{n} lines still have their original words and takes."),
+            };
+            let speakers = match voices {
+                0 => String::new(),
+                1 => format!(" 1 speaker needs a voice for {language}."),
+                n => format!(" {n} speakers need a voice for {language}."),
+            };
+            let status = format!("A {language} dub. {lines}{speakers}");
+            return column![heading, style::label(status)].spacing(8).into();
+        }
+        let language = self.dub_language.trim();
+        let ready = !project.turns.is_empty() && cueframe_core::dub::valid_language(language);
+        column![
+            heading,
+            row![
+                text_input("Language code: es, fr, pt-BR", &self.dub_language)
+                    .on_input(Message::DubLanguage)
+                    .on_submit_maybe(ready.then_some(Message::DubCut))
+                    .padding(6)
+                    .size(12),
+                button(text("Make dub").size(12))
+                    .style(style::ghost)
+                    .on_press_maybe(ready.then_some(Message::DubCut)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+            style::label(if project.turns.is_empty() {
+                "Write a script on the Narration page to dub it."
+            } else {
+                "Makes a new cut to translate; this one stays as it is."
+            }),
+        ]
+        .spacing(8)
+        .into()
     }
 
     /// The editorial check: each finding with its time, scene and measurement. Report only.

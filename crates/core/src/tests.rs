@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 22);
+    assert_eq!(SCHEMA_VERSION, 23);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -1635,4 +1635,151 @@ fn rendered_turns_follow_the_script_and_a_retry_replaces_only_its_line() {
     .unwrap();
     project.apply(sent).unwrap();
     assert_ne!(span(&project, reply).2, reply_asset);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn a_dub_keeps_original_takes_until_a_translated_line_replaces_its_own() {
+    use crate::dub::Gap;
+    use crate::issues::Check;
+    let mut original = Project::new("Exchange");
+    let (maya, theo) = (
+        Speaker::new("Maya".into(), Some("maya-en".into())),
+        Speaker::new("Theo".into(), Some("theo-en".into())),
+    );
+    original.set_speaker(maya.clone()).unwrap();
+    original.set_speaker(theo.clone()).unwrap();
+    let ask = original
+        .add_turn(maya.id, Performance::from_text("Ready?"))
+        .unwrap();
+    let reply = original
+        .add_turn(theo.id, Performance::from_text("Let's go."))
+        .unwrap();
+    let take = |turn, duration, timing| Command::RenderTurn {
+        turn,
+        asset: Asset {
+            id: Uuid::new_v4(),
+            kind: AssetKind::Audio,
+            name: "Dialogue".into(),
+            file: format!("{}.wav", Uuid::new_v4().simple()),
+            duration_us: Some(duration),
+            sound: None,
+        },
+        start_us: None,
+        timing,
+    };
+    original.apply(take(ask, S, TurnTiming::Keep)).unwrap();
+    original.apply(take(reply, S, TurnTiming::Keep)).unwrap();
+    let span = |project: &Project, turn| {
+        let (_, clip) = project.turn_clip(turn).unwrap();
+        (clip.start_us, clip.end_us(), clip.asset_id)
+    };
+
+    // The dub is a copy of the cut: same lines, same takes, nothing translated yet.
+    for bad in ["", "Spanish", "e", "es-", "es-x"] {
+        let mut dub = original.clone();
+        assert!(
+            dub.apply(Command::Dub {
+                language: bad.into()
+            })
+            .is_err(),
+            "{bad}"
+        );
+    }
+    let mut dub = original.clone();
+    dub.apply(Command::Dub {
+        language: "es".into(),
+    })
+    .unwrap();
+    assert!(
+        dub.apply(Command::Dub {
+            language: "fr".into()
+        })
+        .is_err()
+    );
+    let library = [("maya-en", "en"), ("maya-es", "es-MX")];
+    assert_eq!(
+        dub.dub_gaps(&library),
+        vec![
+            Gap::OtherLanguage {
+                speaker: maya.id,
+                voice: "maya-en".into(),
+                language: "en".into()
+            },
+            Gap::MissingVoice {
+                speaker: theo.id,
+                voice: "theo-en".into()
+            },
+            Gap::Untranslated { turn: ask },
+            Gap::Untranslated { turn: reply },
+        ]
+    );
+    let flagged = dub.issues(&[]);
+    assert_eq!(
+        flagged
+            .iter()
+            .filter(|f| f.check == Check::Untranslated)
+            .count(),
+        2
+    );
+    assert!(
+        original
+            .issues(&[])
+            .iter()
+            .all(|f| f.check != Check::Untranslated)
+    );
+
+    // An untranslated line is never re-spoken: its original take stays.
+    let before = span(&dub, ask);
+    assert!(dub.apply(take(ask, S, TurnTiming::Keep)).is_err());
+    assert_eq!(span(&dub, ask), before);
+
+    // Map a voice, translate one line and speak it longer, rippling only the dub.
+    let mut spanish = maya.clone();
+    spanish.voice_id = Some("maya-es".into());
+    dub.apply(Command::SetSpeaker { speaker: spanish }).unwrap();
+    dub.apply(Command::EditTurn {
+        turn: ask,
+        speaker_id: maya.id,
+        performance: Performance::from_text("¿Listos?"),
+    })
+    .unwrap();
+    dub.apply(take(ask, 3 * S / 2, TurnTiming::Ripple)).unwrap();
+    assert_eq!(span(&dub, ask).1, 3 * S / 2);
+    assert_eq!(span(&dub, reply).0, 3 * S / 2);
+    assert_eq!(
+        span(&dub, reply).2,
+        span(&original, reply).2,
+        "original audio kept"
+    );
+    assert_eq!(
+        span(&original, reply).0,
+        S,
+        "the original cut keeps its timing"
+    );
+    dub.apply(Command::SetTurnGap {
+        turn: reply,
+        gap_us: 200_000,
+    })
+    .unwrap();
+    assert_eq!(span(&dub, reply).0, 3 * S / 2 + 200_000);
+    assert_eq!(
+        dub.dub_gaps(&library),
+        vec![
+            Gap::MissingVoice {
+                speaker: theo.id,
+                voice: "theo-en".into()
+            },
+            Gap::Untranslated { turn: reply },
+        ]
+    );
+
+    // The dub survives saving, and an older file loads as an undubbed cut.
+    let saved = Project::from_json(&dub.to_json().unwrap()).unwrap();
+    assert_eq!(saved, dub);
+    let mut old = serde_json::to_value(&original).unwrap();
+    old["schema_version"] = 22.into();
+    let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated.dub, None);
+    assert!(migrated.turns.iter().all(|t| t.original.is_none()));
 }

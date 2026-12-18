@@ -82,7 +82,10 @@ impl Queue {
         let mut job = Job::new(project, turn);
         let id = turn.id;
         let request = job.request;
-        let task = if let Some(voice) = voices
+        let task = if turn.is_untranslated() {
+            job.state = State::Failed("Translate this line first; its original take stays.".into());
+            Task::none()
+        } else if let Some(voice) = voices
             .iter()
             .find(|voice| Some(&voice.id) == job.voice.as_ref())
         {
@@ -112,7 +115,7 @@ impl Queue {
                 }
                 let mut tasks = Vec::new();
                 for turn in &project.turns {
-                    if self.jobs.contains_key(&turn.id) {
+                    if self.jobs.contains_key(&turn.id) || turn.is_untranslated() {
                         continue;
                     }
                     if let Some((_, clip)) = project.turn_clip(turn.id)

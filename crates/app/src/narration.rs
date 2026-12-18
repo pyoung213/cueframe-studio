@@ -761,10 +761,19 @@ impl Narration {
                         ]
                         .align_y(Alignment::Center),
                         text(Script::new(&line.performance).text).size(14),
+                    ]
+                    .push(line.original.as_ref().map(|original| {
+                        style::label(if line.is_untranslated() {
+                            "Not translated yet · the original take plays".to_owned()
+                        } else {
+                            format!("Original: {}", original.plain_text())
+                        })
+                    }))
+                    .push(
                         queue
                             .controls(id, project.turn_clip(id).is_some())
-                            .map(Message::Dialogue)
-                    ]
+                            .map(Message::Dialogue),
+                    )
                     .spacing(6),
                 )
                 .padding(8)

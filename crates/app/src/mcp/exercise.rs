@@ -702,3 +702,97 @@ fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
     );
     client.finish(&preview["job"]);
 }
+
+#[test]
+fn an_agent_translates_one_line_of_a_dub_and_leaves_the_rest_in_the_original() {
+    use cueframe_core::{Command, Performance, Speaker};
+    let mut client = rough_cut();
+    client.view.voices = vec![crate::engine::Profile {
+        id: "v-es".into(),
+        name: "Lucía".into(),
+        language: "es".into(),
+        voice_type: "cloned".into(),
+    }];
+    let host = Speaker::new("Host".into(), Some("v-es".into()));
+    let guest = Speaker::new("Guest".into(), Some("v-en".into()));
+    let (hello, reply) = (Uuid::new_v4(), Uuid::new_v4());
+    let line = |speaker: &Speaker, text: &str, id| Command::AddTurn {
+        speaker_id: speaker.id,
+        performance: Performance::from_text(text),
+        id: Some(id),
+    };
+    // The person made the dub in the project panel; the agent works in it.
+    client
+        .session
+        .apply_batch(
+            crate::session::Actor::Person,
+            None,
+            vec![
+                Command::SetSpeaker {
+                    speaker: host.clone(),
+                },
+                Command::SetSpeaker {
+                    speaker: guest.clone(),
+                },
+                line(&host, "Welcome.", hello),
+                line(&guest, "Thanks.", reply),
+                Command::Dub {
+                    language: "es".into(),
+                },
+            ],
+        )
+        .unwrap();
+
+    let created = client.ok("create_draft", json!({}));
+    let (draft, first) = (created["draft"].clone(), created["draft_revision"].clone());
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(cast["dub"]["language"], "es");
+    let gaps = cast["dub"]["gaps"].as_array().unwrap();
+    assert_eq!(gaps[0]["kind"], "missing_voice", "{gaps:?}");
+    assert_eq!(gaps.len(), 3);
+    assert_eq!(cast["turns"][0]["translated"], false);
+
+    let refused = client.tool(
+        "generate_turns",
+        json!({ "draft": draft, "turns": [hello] }),
+    );
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("translate"), "{refused}");
+    let forked = client.tool(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": first,
+            "commands": [{ "command": "dub", "language": "fr" }] }),
+    );
+    assert!(forked.unwrap_err().contains("new cut"));
+
+    let edit = Command::EditTurn {
+        turn: hello,
+        speaker_id: host.id,
+        performance: Performance::from_text("Bienvenidos."),
+    };
+    client.ok(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": first, "commands": [edit] }),
+    );
+    let job = client.ok(
+        "generate_turns",
+        json!({ "draft": draft, "turns": [hello] }),
+    )["job"]
+        .clone();
+    let done = client.finish(&job)["result"].clone();
+    assert_eq!(done["placed"].as_array().unwrap().len(), 1, "{done}");
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(cast["turns"][0]["translated"], true);
+    assert_eq!(cast["turns"][0]["original_text"], "Welcome.");
+    assert!(cast["turns"][0]["take"].is_object());
+    assert_eq!(cast["turns"][1]["translated"], false);
+    assert_eq!(cast["dub"]["gaps"].as_array().unwrap().len(), 2);
+    let checked = client.ok("check_edit", json!({ "draft": draft }));
+    assert!(
+        checked["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["check"] == "untranslated")
+    );
+}

@@ -10,6 +10,7 @@ pub mod camera;
 pub mod captions;
 pub mod capture;
 mod direct;
+pub mod dub;
 pub use direct::Suggested;
 mod fit;
 pub use fit::FitPlan;
@@ -40,7 +41,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 22;
+pub const SCHEMA_VERSION: u32 = 23;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -487,6 +488,9 @@ pub struct Project {
     /// The shape the cut is made for. Schema 21; older cuts are landscape.
     #[serde(default, skip_serializing_if = "reframe::Aspect::is_landscape")]
     pub aspect: reframe::Aspect,
+    /// The language of a dubbed cut, such as "es" or "pt-BR". Schema 23.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dub: Option<String>,
 }
 
 impl Project {
@@ -511,6 +515,7 @@ impl Project {
             caption_style: captions::Style::default(),
             brand: brand::Brand::default(),
             aspect: reframe::Aspect::Landscape,
+            dub: None,
         }
     }
 

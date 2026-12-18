@@ -84,7 +84,7 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "description": "Suggested camera_focus commands for a picture clip from its recording's clicks: clicks close in time and place merged into one target, each move starting early enough to arrive by the first click and holding through the narration phrase spoken over it; no overlap with each other or existing moves. Nothing is applied: pass them to apply_edits (in a draft for review). A clip with no recorded clicks gets none and a reason, never invented targets.",
             "inputSchema": with(json!({ "track": { "type": "string" }, "clip": { "type": "string" }, "revision": revision["revision"] }), &["track", "clip"]) }),
         json!({ "name": "get_cast",
-            "description": "The cast and script, live or in a draft: speakers (ID, name, assigned voice and its name, delivery), turns in script order (ID, speaker, text, the gap before it and its rendered take on the timeline, if any), and the voices in the library that can be assigned (ID, name, language; never their samples). Edit with apply_edits set_speaker, add_turn, edit_turn, set_turn_gap and reorder_turn; render lines with generate_turns.",
+            "description": "The cast and script, live or in a draft: speakers (ID, name, assigned voice and its name, delivery), turns in script order (ID, speaker, text, the gap before it and its rendered take on the timeline, if any), and the voices in the library that can be assigned (ID, name, language; never their samples). Edit with apply_edits set_speaker, add_turn, edit_turn, set_turn_gap and reorder_turn; render lines with generate_turns. In a dubbed cut, dub gives the language and what is left (untranslated lines, speakers without a voice for it), and each turn has original_text and translated; a line is translated once edit_turn changes its words, and only then can it be generated.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
         json!({ "name": "check_edit",
             "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed. Pass draft to check a draft instead of live work.",
@@ -248,17 +248,30 @@ fn cast_json(project: &Project, voices: &[crate::engine::Profile]) -> Value {
             let take = project.turn_clip(turn.id).map(|(track, clip)| {
                 json!({ "track": track, "clip": clip.id, "start_us": clip.start_us, "end_us": clip.end_us() })
             });
-            json!({
+            let mut line = json!({
                 "id": turn.id, "speaker_id": turn.speaker_id, "text": turn.performance.plain_text(),
                 "performance": turn.performance, "gap_us": project.turn_gap(turn.id), "take": take,
-            })
+            });
+            if let Some(original) = &turn.original {
+                line["original_text"] = json!(original.plain_text());
+                line["translated"] = json!(!turn.is_untranslated());
+            }
+            line
         })
         .collect();
     let library: Vec<Value> = voices
         .iter()
         .map(|v| json!({ "id": v.id, "name": v.name, "language": v.language }))
         .collect();
-    json!({ "speakers": speakers, "turns": turns, "voices": library })
+    let mut answer = json!({ "speakers": speakers, "turns": turns, "voices": library });
+    if let Some(language) = &project.dub {
+        let known: Vec<(&str, &str)> = voices
+            .iter()
+            .map(|v| (v.id.as_str(), v.language.as_str()))
+            .collect();
+        answer["dub"] = json!({ "language": language, "gaps": project.dub_gaps(&known) });
+    }
+    answer
 }
 
 fn project_json(project: &Project) -> Value {
@@ -268,6 +281,7 @@ fn project_json(project: &Project) -> Value {
         "duration_us": project.duration_us(),
         "aspect": project.aspect,
         "canvas": project.aspect.canvas(),
+        "dub": project.dub,
         "tracks": project.tracks.iter().map(track_json).collect::<Vec<_>>(),
         "scenes": project.scenes.iter().map(scene_json).collect::<Vec<_>>(),
         "cast": project.cast.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>(),

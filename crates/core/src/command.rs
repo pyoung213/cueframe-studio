@@ -70,6 +70,11 @@ pub enum Command {
     /// Makes the cut for another output shape: full-frame pictures fill it around their focus
     /// targets and camera moves follow. `sources` gives picture sizes in pixels by asset; Studio
     /// fills in any it knows, and a missing one is taken to be the shape of the old canvas.
+    /// Makes this cut a dubbed version in `language` ("es", "pt-BR"): each script line keeps its
+    /// original words, and takes stay until a translated take replaces them.
+    Dub {
+        language: String,
+    },
     Reframe {
         aspect: crate::reframe::Aspect,
         #[serde(default)]
@@ -572,6 +577,7 @@ impl Project {
                 self.framing_adjusted(&command);
             }
             Command::Reframe { aspect, sources } => self.reframe(aspect, &sources)?,
+            Command::Dub { language } => self.make_dub(&language)?,
             Command::Fades {
                 track,
                 clip,

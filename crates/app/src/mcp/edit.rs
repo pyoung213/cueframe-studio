@@ -104,6 +104,11 @@ fn assignable(
             "Step {index}: use generate_turns to create dialogue media."
         )));
     }
+    if let Command::Dub { .. } = &command {
+        return Err(ToolError(format!(
+            "Step {index}: a dub is made as a new cut. Ask the person to use Make dub under Language in the project panel and open it; then translate its lines with edit_turn."
+        )));
+    }
     if let Command::SetSpeaker { speaker } = &command
         && let Some(voice) = &speaker.voice_id
         && !voices.iter().any(|v| &v.id == voice)

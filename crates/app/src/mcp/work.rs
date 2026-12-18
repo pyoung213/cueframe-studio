@@ -517,6 +517,12 @@ impl Agents {
         let mut lines = Vec::new();
         // Script order, each line once.
         for turn in target.turns.iter().filter(|t| asked.contains(&t.id)) {
+            if turn.is_untranslated() {
+                return Err(ToolError(format!(
+                    "Turn {} still has its original words; translate it with edit_turn first. Its original take stays until then.",
+                    turn.id
+                )));
+            }
             let speaker = target
                 .cast
                 .iter()
