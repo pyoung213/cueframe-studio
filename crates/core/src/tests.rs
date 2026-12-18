@@ -763,3 +763,69 @@ fn a_collision_on_one_linked_lane_refuses_the_whole_move() {
         1
     );
 }
+
+#[test]
+fn ripple_delete_closes_a_range_across_lanes_and_scenes() {
+    // Picture 2–12 s linked to sound 2–12 s (sound source starts 1 s in), music 13–15 s.
+    let (mut project, picture, sound) = linked_pair();
+    let music = project.tracks[2].id;
+    project
+        .insert_clip(
+            music,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 13 * S, 0, 2 * S),
+        )
+        .unwrap();
+    let intro = scene(&mut project, "Intro", 0, 5 * S);
+    let middle = scene(&mut project, "Middle", 5 * S, 7 * S);
+    let outro = scene(&mut project, "Outro", 7 * S, 16 * S);
+    let before = project.clone();
+    project
+        .apply(Command::RippleDelete {
+            start_us: 4 * S,
+            end_us: 7 * S,
+            tracks: None,
+        })
+        .unwrap();
+
+    let sound_clips = &project.track(sound.track).unwrap().clips;
+    let pictures = &project.track(picture.track).unwrap().clips;
+    assert_eq!((sound_clips.len(), pictures.len()), (2, 2));
+    // Left keeps its source; right resumes 3 s further into the source, right at the cut.
+    assert_eq!(
+        (sound_clips[0].start_us, sound_clips[0].duration_us),
+        (2 * S, 2 * S)
+    );
+    assert_eq!(
+        (sound_clips[1].start_us, sound_clips[1].source_in_us),
+        (4 * S, S + 5 * S)
+    );
+    assert_eq!(pictures[1].source_in_us + S, sound_clips[1].source_in_us);
+    assert_eq!(pictures[1].link, sound_clips[1].link);
+    assert_ne!(pictures[1].link, pictures[0].link);
+    assert_eq!(project.track(music).unwrap().clips[0].start_us, 10 * S);
+    // The middle scene lay wholly inside the range; the others shrink and move.
+    assert!(project.scene(middle).is_err());
+    assert_eq!(project.scene(intro).unwrap().end_us, 4 * S);
+    assert_eq!(
+        (
+            project.scene(outro).unwrap().start_us,
+            project.scene(outro).unwrap().end_us
+        ),
+        (4 * S, 13 * S)
+    );
+    assert_ne!(project, before);
+}
+
+#[test]
+fn ripple_delete_refuses_to_leave_a_linked_lane_behind() {
+    let (mut project, picture, _) = linked_pair();
+    let before = project.clone();
+    let partial = project.apply(Command::RippleDelete {
+        start_us: 4 * S,
+        end_us: 6 * S,
+        tracks: Some(vec![picture.track]),
+    });
+    assert!(partial.is_err());
+    assert_eq!(project, before);
+}

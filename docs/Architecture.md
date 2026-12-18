@@ -153,6 +153,14 @@ group. Each runs on a copy of the project, so a collision on any lane refuses it
 relative source offsets between picture and sound never drift. The clip inspector shows a link
 and offers Unlink.
 
+RippleDelete removes `start_us..end_us` from the named lanes (all lanes by default) and closes
+the gap: clips inside go, clips crossing an edge keep their outside parts at the same source
+offsets (pieces under 10 ms go with the range), and everything later moves earlier by the
+range's length. Scene edges move the same way and scenes left under 10 ms are removed. Right
+halves of split linked clips are linked to each other. A range that would move a linked clip
+while its partner's lane is left out is refused. The session's Undo restores every lane and
+scene, gaps included.
+
 **Script editing.** Narration’s Script panel lists the ordered turns and their performance marks.
 Choose a speaker or type a new role, then use Add turn or Cmd/Ctrl+Enter to save without synthesis.
 Select a name to edit and reassign that turn. Switching speakers preserves the working words

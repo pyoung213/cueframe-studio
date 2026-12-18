@@ -129,6 +129,13 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    /// Removes a time range from the named lanes, or every lane, and closes the gap.
+    RippleDelete {
+        start_us: Micros,
+        end_us: Micros,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tracks: Option<Vec<Uuid>>,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,6 +419,11 @@ impl Project {
             Command::RemoveScene { scene } => self.remove_scene(scene)?,
             Command::Link { clips } => result.created.push(self.link_clips(&clips)?),
             Command::Unlink { track, clip } => self.unlink(track, clip)?,
+            Command::RippleDelete {
+                start_us,
+                end_us,
+                tracks,
+            } => self.ripple_delete(start_us, end_us, tracks)?,
             _ => unreachable!("clip and track commands are handled by apply"),
         }
         Ok(result)

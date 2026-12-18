@@ -1,0 +1,130 @@
+//! Ripple delete: removes a time range from chosen lanes and closes the gap, so everything after
+//! it moves earlier by the range's length. Clips crossing an edge keep the parts outside the
+//! range at the same source offsets, and scenes shrink or move with the time they describe.
+use crate::{Clip, EditError, MIN_CLIP_US, Micros, Project, invalid};
+use std::collections::{HashMap, HashSet};
+use uuid::Uuid;
+
+/// Where a timeline position lands once `start..end` is removed.
+fn close(at: Micros, start: Micros, end: Micros) -> Micros {
+    if at <= start {
+        at
+    } else if at < end {
+        start
+    } else {
+        at - (end - start)
+    }
+}
+
+/// The parts of a clip outside `start..end`, already shifted into place. A piece shorter than
+/// the minimum clip length is dropped with the range.
+fn surviving(clip: &Clip, start: Micros, end: Micros) -> Vec<Clip> {
+    let (s, e) = (clip.start_us, clip.end_us());
+    if e <= start {
+        return vec![clip.clone()];
+    }
+    if s >= end {
+        let mut moved = clip.clone();
+        moved.start_us = s - (end - start);
+        return vec![moved];
+    }
+    let mut pieces = Vec::new();
+    if s < start {
+        let mut left = clip.clone();
+        left.duration_us = start - s;
+        left.fade_out_us = 0;
+        left.fade_in_us = left.fade_in_us.min(left.duration_us);
+        pieces.push(left);
+    }
+    if e > end {
+        let mut right = clip.clone();
+        if s < start {
+            right.id = Uuid::new_v4();
+        }
+        right.start_us = start;
+        right.source_in_us = clip.source_in_us + (end - s);
+        right.duration_us = e - end;
+        right.fade_in_us = 0;
+        right.fade_out_us = right.fade_out_us.min(right.duration_us);
+        pieces.push(right);
+    }
+    pieces.retain(|piece| piece.duration_us >= MIN_CLIP_US);
+    pieces
+}
+
+impl Project {
+    /// Removes `start_us..end_us` from the given lanes, or every lane when none are named.
+    pub(crate) fn ripple_delete(
+        &mut self,
+        start_us: Micros,
+        end_us: Micros,
+        tracks: Option<Vec<Uuid>>,
+    ) -> Result<(), EditError> {
+        if end_us < start_us + MIN_CLIP_US {
+            return invalid("Choose a range of at least 10 ms to remove.");
+        }
+        let lanes: HashSet<Uuid> = match tracks {
+            Some(ids) => {
+                for id in &ids {
+                    self.track(*id)?;
+                }
+                ids.into_iter().collect()
+            }
+            None => self.tracks.iter().map(|t| t.id).collect(),
+        };
+        self.check_links_ripple_together(&lanes, start_us)?;
+
+        let mut draft = self.clone();
+        // Right halves of split clips form their own link groups, one per original group.
+        let mut relinked: HashMap<Uuid, Uuid> = HashMap::new();
+        for track in draft.tracks.iter_mut().filter(|t| lanes.contains(&t.id)) {
+            let clips = std::mem::take(&mut track.clips);
+            for clip in &clips {
+                for mut piece in surviving(clip, start_us, end_us) {
+                    let split_right = piece.id != clip.id;
+                    if split_right && let Some(link) = piece.link {
+                        piece.link = Some(*relinked.entry(link).or_insert_with(Uuid::new_v4));
+                    }
+                    track.place(piece)?;
+                }
+            }
+        }
+        draft.scenes = std::mem::take(&mut draft.scenes)
+            .into_iter()
+            .filter_map(|mut scene| {
+                scene.start_us = close(scene.start_us, start_us, end_us);
+                scene.end_us = close(scene.end_us, start_us, end_us);
+                (scene.end_us >= scene.start_us + MIN_CLIP_US).then_some(scene)
+            })
+            .collect();
+        draft.validate()?;
+        *self = draft;
+        Ok(())
+    }
+
+    /// A ripple that moves one linked clip must move all of them, or picture and sound drift.
+    fn check_links_ripple_together(
+        &self,
+        lanes: &HashSet<Uuid>,
+        start_us: Micros,
+    ) -> Result<(), EditError> {
+        let moving: HashSet<Uuid> = self
+            .tracks
+            .iter()
+            .filter(|t| lanes.contains(&t.id))
+            .flat_map(|t| &t.clips)
+            .filter(|c| c.end_us() > start_us)
+            .filter_map(|c| c.link)
+            .collect();
+        let left_behind = self
+            .tracks
+            .iter()
+            .filter(|t| !lanes.contains(&t.id))
+            .flat_map(|t| &t.clips)
+            .any(|c| c.link.is_some_and(|link| moving.contains(&link)));
+        if left_behind {
+            return invalid("Include every lane with clips linked to the ones this range moves.");
+        }
+        Ok(())
+    }
+}

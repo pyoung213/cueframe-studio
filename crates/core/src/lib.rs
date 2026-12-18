@@ -8,6 +8,7 @@ mod cast;
 mod command;
 mod link;
 pub mod performance;
+mod ripple;
 mod scene;
 mod tone;
 
