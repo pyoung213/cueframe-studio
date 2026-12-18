@@ -7,7 +7,7 @@ use super::{Agents, ToolError, inspect::uuid};
 use crate::jobs::Progress;
 use crate::session::{Access, Actor, Session};
 use crate::store;
-use cueframe_core::{Micros, Project, TrackKind};
+use cueframe_core::{Micros, Project, TrackKind, TurnTiming};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -60,6 +60,17 @@ impl Start {
                     "commands": Project::cut_commands(&found),
                 })));
             }
+            Work::Speak {
+                draft,
+                timing,
+                lines,
+            } => {
+                return Ok(Output::Takes {
+                    draft,
+                    timing,
+                    takes: speak(lines, &self.progress),
+                });
+            }
             Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
             Work::Video => crate::render::export_video(
                 live,
@@ -91,6 +102,113 @@ impl Start {
 pub enum Output {
     File(PathBuf),
     Report(Value),
+    /// Spoken lines as WAV, or why each failed, for the UI thread to place.
+    Takes {
+        draft: Option<Uuid>,
+        timing: TurnTiming,
+        takes: Vec<(Uuid, Result<Vec<u8>, String>)>,
+    },
+}
+
+/// One script line to speak with the voice its speaker has.
+pub struct Line {
+    pub turn: Uuid,
+    pub voice: crate::engine::Profile,
+    pub performance: cueframe_core::Performance,
+}
+
+/// Speaks each line in script order through the voice engine, stopping early when canceled.
+fn speak(lines: Vec<Line>, progress: &Progress) -> Vec<(Uuid, Result<Vec<u8>, String>)> {
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        let reason = "The voice engine is not running in this process.";
+        return lines
+            .into_iter()
+            .map(|line| (line.turn, Err(reason.to_owned())))
+            .collect();
+    };
+    let count = lines.len().max(1) as f64;
+    let mut takes = Vec::new();
+    for (done, line) in lines.into_iter().enumerate() {
+        if progress.canceled() {
+            break;
+        }
+        let spoken = runtime.block_on(async {
+            let id = crate::engine::generate(line.voice, line.performance)
+                .await
+                .map_err(|error| match error {
+                    crate::engine::GenerateError::Failed(reason) => reason,
+                    crate::engine::GenerateError::Missing(_) => {
+                        "The speech model is not downloaded yet; generate a line in Studio first."
+                            .to_owned()
+                    }
+                })?;
+            crate::engine::wait_audio(id).await
+        });
+        takes.push((line.turn, spoken));
+        progress.set((done + 1) as f64 / count);
+    }
+    takes
+}
+
+/// Puts spoken lines on their speakers' lanes, live or in a draft, each as its own
+/// `render_turn` edit, and reports what was placed and what failed. Returns the decoded sound
+/// of every placed take for the mixer.
+fn place_takes(
+    session: &mut Session,
+    draft: Option<Uuid>,
+    timing: TurnTiming,
+    takes: Vec<(Uuid, Result<Vec<u8>, String>)>,
+) -> (Value, Vec<(Uuid, Arc<crate::media::Pcm>)>) {
+    let (mut placed, mut failed, mut decoded) = (Vec::new(), Vec::new(), Vec::new());
+    for (turn, spoken) in takes {
+        let stored = spoken.and_then(|bytes| store::add_wav(session.dir(), "Dialogue", &bytes));
+        let (asset, pcm) = match stored {
+            Ok(stored) => stored,
+            Err(reason) => {
+                failed.push(json!({ "turn": turn, "reason": reason }));
+                continue;
+            }
+        };
+        let file = store::media_path(session.dir(), &asset);
+        let id = asset.id;
+        let command = cueframe_core::Command::RenderTurn {
+            turn,
+            asset,
+            start_us: None,
+            timing,
+        };
+        let applied = match draft {
+            Some(draft) => session.edit_draft(Actor::Agent, draft, None, vec![command]),
+            None => session.apply_batch(Actor::Agent, None, vec![command]),
+        };
+        let project = draft.map_or(Some(session.project()), |d| {
+            session.draft(d).map(|d| &d.project)
+        });
+        match (applied, project.and_then(|p| p.turn_clip(turn))) {
+            (Ok(_), Some((track, clip))) => {
+                placed.push(json!({
+                    "turn": turn, "track": track, "clip": clip.id,
+                    "start_us": clip.start_us, "end_us": clip.end_us(),
+                }));
+                decoded.push((id, Arc::new(pcm)));
+            }
+            (result, _) => {
+                let _ = std::fs::remove_file(file);
+                let reason = result
+                    .err()
+                    .map_or("The take was not placed.".into(), |e| e.to_string());
+                failed.push(json!({ "turn": turn, "reason": reason }));
+            }
+        }
+    }
+    let revision = match draft {
+        Some(d) => session.draft(d).map(|d| d.revision),
+        None => Some(session.revision()),
+    };
+    (
+        json!({ "placed": placed, "failed": failed, "draft": draft, "revision": revision }),
+        decoded,
+    )
 }
 
 /// A sound report with times on the timeline rather than from the start of the range.
@@ -124,6 +242,12 @@ pub enum Work {
     Look(Box<Project>, (Micros, Micros), crate::visual::Settings),
     /// Cuts worth making in the live timeline or a draft.
     Suggest(Box<Project>),
+    /// Script lines to speak and place, live or in a draft.
+    Speak {
+        draft: Option<Uuid>,
+        timing: TurnTiming,
+        lines: Vec<Line>,
+    },
 }
 
 /// The most a client can fetch in one answer.
@@ -150,6 +274,13 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "export_video",
             "description": "Render the live timeline to a WebM (VP9 video, Opus sound) in the project's exports folder as a job. Needs Edit. Destinations can't be chosen. Pass a key you choose to make starting twice return the same job.",
             "inputSchema": with(json!({ "key": { "type": "string", "maxLength": 100 } }), &[]) }),
+        json!({ "name": "generate_turns",
+            "description": "Speak script lines with their speakers' voices and place each take on its speaker's lane, as a job: in a draft (Suggest is enough) or live (needs Edit). turns lists turn IDs from get_cast; a line that already has a take gets the new one in its place, so passing one turn retries that line. A first take goes right after the latest earlier line. timing keep (the default) leaves later lines where they are; ripple moves them by the change in length. Needs the voice engine and an assigned library voice for every speaker. get_job reports each placed take (turn, track, clip, start_us, end_us) and each failure with its reason.",
+            "inputSchema": with(json!({
+                "turns": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50 },
+                "draft": { "type": "string" },
+                "timing": { "type": "string", "enum": ["keep", "ripple"] }
+            }), &["turns"]) }),
         json!({ "name": "render_preview",
             "description": "Render a short, low-resolution preview of a range as a job, from the live timeline or a draft, into the project's preview cache (never exports). Review is enough. format is video (WebM) or wav; track isolates one audio track's sound; context_us (at most 10 s) is added on both sides and clamped to the project; width is 64–960 pixels; the range may be at most 120 s.",
             "inputSchema": with(json!({
@@ -207,6 +338,7 @@ impl Agents {
         name: &str,
         arguments: &Value,
         session: &Session,
+        view: &super::View,
     ) -> Option<Result<Value, ToolError>> {
         let project = session.project().id;
         if matches!(name, "export_audio" | "export_video" | "render_preview")
@@ -246,6 +378,7 @@ impl Agents {
                 Ok(answer)
             })(),
             "render_preview" => self.render_preview(arguments, session),
+            "generate_turns" => self.generate_turns(arguments, session, &view.voices),
             "export_captions" => export_captions(arguments, session),
             "analyze_audio" => self.analyze_audio(arguments, session),
             "analyze_video" => self.analyze_video(arguments, session),
@@ -337,6 +470,95 @@ impl Agents {
         Ok(answer)
     }
 
+    /// Queues script lines to speak; the UI thread runs the job and places what comes back.
+    fn generate_turns(
+        &mut self,
+        arguments: &Value,
+        session: &Session,
+        voices: &[crate::engine::Profile],
+    ) -> Result<Value, ToolError> {
+        let draft = match arguments["draft"].as_str() {
+            Some(_) => Some(uuid(arguments, "draft")?),
+            None => None,
+        };
+        session
+            .allow(
+                Actor::Agent,
+                if draft.is_some() {
+                    Access::Suggest
+                } else {
+                    Access::Edit
+                },
+            )
+            .map_err(|e| ToolError(e.to_string()))?;
+        let target = super::inspect::shown(arguments, session)?;
+        let timing = match arguments["timing"].as_str() {
+            None | Some("keep") => TurnTiming::Keep,
+            Some("ripple") => TurnTiming::Ripple,
+            Some(other) => {
+                return Err(ToolError(format!("timing is keep or ripple, not {other}.")));
+            }
+        };
+        let asked: Vec<Uuid> = arguments["turns"]
+            .as_array()
+            .filter(|list| (1..=50).contains(&list.len()))
+            .ok_or_else(|| ToolError("Pass turns as 1 to 50 turn IDs.".into()))?
+            .iter()
+            .map(|id| {
+                id.as_str()
+                    .and_then(|id| Uuid::parse_str(id).ok())
+                    .ok_or_else(|| ToolError(format!("{id} is not a turn ID.")))
+            })
+            .collect::<Result<_, _>>()?;
+        let mut lines = Vec::new();
+        // Script order, each line once.
+        for turn in target.turns.iter().filter(|t| asked.contains(&t.id)) {
+            let speaker = target
+                .cast
+                .iter()
+                .find(|s| s.id == turn.speaker_id)
+                .ok_or_else(|| ToolError(format!("Turn {} has no speaker.", turn.id)))?;
+            let voice = speaker
+                .voice_id
+                .as_ref()
+                .ok_or_else(|| ToolError(format!("Assign a voice to {} first.", speaker.name)))?;
+            let voice = voices.iter().find(|v| &v.id == voice).ok_or_else(|| {
+                ToolError(format!(
+                    "{}'s voice is not in the voice library, or the voice engine is not ready.",
+                    speaker.name
+                ))
+            })?;
+            lines.push(Line {
+                turn: turn.id,
+                voice: voice.clone(),
+                performance: turn.performance.clone(),
+            });
+        }
+        if let Some(missing) = asked
+            .iter()
+            .find(|id| !target.turns.iter().any(|t| t.id == **id))
+        {
+            return Err(ToolError(format!(
+                "No turn {missing}. get_cast lists the turns."
+            )));
+        }
+        let (job, _) = self
+            .jobs
+            .start("generate_turns", None, session.project().id);
+        let answer = job.json();
+        self.starts.push(Start {
+            job: job.id,
+            progress: job.progress.clone(),
+            staging: PathBuf::new(),
+            work: Work::Speak {
+                draft,
+                timing,
+                lines,
+            },
+        });
+        Ok(answer)
+    }
+
     fn render_preview(&mut self, arguments: &Value, session: &Session) -> Result<Value, ToolError> {
         session
             .allow(Actor::Agent, Access::Review)
@@ -387,13 +609,36 @@ impl Agents {
     /// Publishes a finished job's file, unless it was canceled, agents lost Edit access or
     /// another project was opened meanwhile; otherwise its staging file is removed. Previews stay
     /// in the preview cache and need no Edit access.
-    pub fn publish(&mut self, id: Uuid, rendered: Result<Output, String>, session: &Session) {
-        let Some(job) = self.jobs.get(id) else { return };
+    /// Finishes a job with what it made. Spoken lines are placed here, on the UI thread; their
+    /// decoded sound comes back for the mixer.
+    pub fn publish(
+        &mut self,
+        id: Uuid,
+        rendered: Result<Output, String>,
+        session: &mut Session,
+    ) -> Vec<(Uuid, Arc<crate::media::Pcm>)> {
+        let Some(job) = self.jobs.get(id) else {
+            return Vec::new();
+        };
         let current = job.project == session.project().id;
         let rendered = match rendered {
             Ok(Output::Report(report)) => {
                 self.jobs.finish(id, Ok(report));
-                return;
+                return Vec::new();
+            }
+            Ok(Output::Takes {
+                draft,
+                timing,
+                takes,
+            }) => {
+                if job.progress.canceled() || !current {
+                    self.jobs
+                        .finish(id, Err("Canceled; no takes were placed.".into()));
+                    return Vec::new();
+                }
+                let (report, decoded) = place_takes(session, draft, timing, takes);
+                self.jobs.finish(id, Ok(report));
+                return decoded;
             }
             Ok(Output::File(path)) => Ok(path),
             Err(error) => Err(error),
@@ -411,7 +656,7 @@ impl Agents {
                 Ok(json!({ "file": format!("cache/previews/{name}") }))
             });
             self.jobs.finish(id, outcome);
-            return;
+            return Vec::new();
         }
         let extension = if job.kind == "export_video" {
             "webm"
@@ -443,6 +688,7 @@ impl Agents {
             published.map(|()| json!({ "file": format!("exports/{name}") }))
         });
         self.jobs.finish(id, outcome);
+        Vec::new()
     }
 
     /// Jobs answered tools asked for, for the UI thread to start.

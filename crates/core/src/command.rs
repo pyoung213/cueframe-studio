@@ -148,6 +148,17 @@ pub enum Command {
     SetSpeaker {
         speaker: Speaker,
     },
+    /// Places a rendered take of a script line: `asset` joins the library and the take goes on
+    /// its speaker's lane, replacing the line's earlier take. A first take starts at `start_us`,
+    /// or right after the latest earlier line's take.
+    RenderTurn {
+        turn: Uuid,
+        asset: crate::Asset,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start_us: Option<Micros>,
+        #[serde(default)]
+        timing: crate::TurnTiming,
+    },
     AddTurn {
         speaker_id: Uuid,
         performance: Performance,
@@ -528,6 +539,7 @@ impl Project {
         Ok(())
     }
 
+    #[allow(clippy::too_many_lines)] // One arm per command.
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         self.check_chosen_id(&command)?;
         let mut result = CommandResult::default();
@@ -586,6 +598,15 @@ impl Project {
                 performance,
             } => self.edit_turn(turn, speaker_id, performance)?,
             Command::SetTurnGap { turn, gap_us } => self.set_turn_gap(turn, gap_us)?,
+            Command::RenderTurn {
+                turn,
+                asset,
+                start_us,
+                timing,
+            } => {
+                let start = start_us.map_or_else(|| self.turn_start(turn), Ok)?;
+                self.render_turn(turn, asset, start, timing)?;
+            }
             Command::ReorderTurn { turn, index } => self.reorder_turn(turn, index)?,
             Command::SetSpeaker { speaker } => {
                 let id = speaker.id;

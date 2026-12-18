@@ -1577,3 +1577,62 @@ fn dialogue_replacements_are_atomic_and_cuts_keep_one_link() {
         project
     );
 }
+
+#[test]
+fn rendered_turns_follow_the_script_and_a_retry_replaces_only_its_line() {
+    let mut project = Project::new("Exchange");
+    let (maya, theo) = (
+        Speaker::new("Maya".into(), Some("maya-voice".into())),
+        Speaker::new("Theo".into(), Some("theo-voice".into())),
+    );
+    project.set_speaker(maya.clone()).unwrap();
+    project.set_speaker(theo.clone()).unwrap();
+    let ask = project
+        .add_turn(maya.id, Performance::from_text("Ready?"))
+        .unwrap();
+    let reply = project
+        .add_turn(theo.id, Performance::from_text("Ready."))
+        .unwrap();
+    let take = |turn, duration, timing| Command::RenderTurn {
+        turn,
+        asset: Asset {
+            id: Uuid::new_v4(),
+            kind: AssetKind::Audio,
+            name: "Dialogue".into(),
+            file: format!("{}.wav", Uuid::new_v4().simple()),
+            duration_us: Some(duration),
+            sound: None,
+        },
+        start_us: None,
+        timing,
+    };
+    // The first line starts at 0 and the reply right after it.
+    assert_eq!(project.turn_start(ask).unwrap(), 0);
+    project.apply(take(ask, S, TurnTiming::Keep)).unwrap();
+    assert_eq!(project.turn_start(reply).unwrap(), S);
+    project.apply(take(reply, S, TurnTiming::Keep)).unwrap();
+    let span = |project: &Project, turn| {
+        let (_, clip) = project.turn_clip(turn).unwrap();
+        (clip.start_us, clip.end_us(), clip.asset_id)
+    };
+    let (_, _, reply_asset) = span(&project, reply);
+    // Retrying the question longer while keeping timing lets it overlap the reply, which is on
+    // its own speaker's lane and stays put.
+    project
+        .apply(take(ask, 3 * S / 2, TurnTiming::Keep))
+        .unwrap();
+    assert_eq!(span(&project, ask).1, 3 * S / 2);
+    assert_eq!(span(&project, reply), (S, 2 * S, reply_asset));
+    // Rippling moves the reply by the change in length and keeps its take.
+    project.apply(take(ask, 2 * S, TurnTiming::Ripple)).unwrap();
+    assert_eq!(span(&project, reply), (3 * S / 2, 5 * S / 2, reply_asset));
+    // Through JSON, as agents send it.
+    let sent: Command = serde_json::from_value(serde_json::json!({
+        "command": "render_turn", "turn": reply, "timing": "keep",
+        "asset": { "id": Uuid::new_v4(), "name": "Dialogue", "kind": "audio",
+                   "file": "x.wav", "duration_us": S },
+    }))
+    .unwrap();
+    project.apply(sent).unwrap();
+    assert_ne!(span(&project, reply).2, reply_asset);
+}

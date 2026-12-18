@@ -272,9 +272,13 @@ impl Project {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TurnTiming {
+    /// Later lines stay where they are; a longer take that would collide is refused.
+    #[default]
     Keep,
+    /// Later lines move by the change in length.
     Ripple,
 }
 
@@ -284,6 +288,18 @@ impl Project {
             .iter()
             .position(|line| line.id == turn)
             .ok_or_else(|| EditError::Invalid("Missing script turn.".into()))
+    }
+
+    /// Where a first take of `turn` goes: right after the latest-ending take of an earlier line
+    /// in the script, or the start when none has one.
+    pub fn turn_start(&self, turn: Uuid) -> Result<crate::Micros, EditError> {
+        let index = self.turn_index(turn)?;
+        Ok(self.turns[..index]
+            .iter()
+            .filter_map(|line| self.turn_clip(line.id))
+            .map(|(_, clip)| clip.end_us())
+            .max()
+            .unwrap_or(0))
     }
 
     pub fn turn_gap(&self, turn: Uuid) -> Option<i64> {

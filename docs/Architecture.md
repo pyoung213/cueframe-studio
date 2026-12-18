@@ -382,6 +382,19 @@ fractions, zoom, dimming and motion. Agents add a move with the `camera_focus` c
 start and end, so it can begin and end on a word from `get_captions`), which builds the same smooth
 move the editor draws and is checked by core like `set_camera`; `get_frames` on the draft shows it.
 
+**Dialogue for agents.** `get_cast` (Review, live or a `draft`) lists speakers with their voice's
+name, script turns in order with plain text, markup, pause and current take (lane, clip, start,
+end), and the library voices by ID, name and language only; reference samples and file paths
+never leave the engine. Agents write the script with the `set_speaker`, `add_turn`, `edit_turn`,
+`set_turn_gap` and `reorder_turn` commands; `set_speaker` with a voice the library does not have
+is refused. `generate_turns` (Suggest for a draft, Edit for live work) starts a job that speaks the
+chosen turns in script order through the voice engine; when it finishes, the UI thread stores each
+take and places it with one `render_turn` command per line, into the draft or as an undoable live
+edit. A first take starts after the latest earlier line; a retry replaces only its line's take,
+and `timing: "ripple"` moves later lines by the change in length (`keep`, the default, leaves them).
+Lines the engine fails report in `failed` without stopping the rest; a draft discarded or a project
+closed while the job ran places nothing.
+
 Editing tools (`mcp/edit.rs`) run as the agent through the session: `apply_edits` takes
 `expected_revision` and an ordered list of the same JSON commands `Project::apply` reads, on live
 work (Edit) or on a `draft` (Suggest), and answers with each step's created IDs. A stale revision

@@ -352,13 +352,13 @@ impl Agents {
                 if let Some(answer) = look::call(other, arguments, session, view) {
                     return answer;
                 }
-                if let Some(answer) = self.job_tool(other, arguments, session) {
+                if let Some(answer) = self.job_tool(other, arguments, session, view) {
                     return answer;
                 }
                 if let Some(answer) = self.request_tool(other, arguments, session) {
                     return answer;
                 }
-                edit::call(other, arguments, session, &view.videos).unwrap_or_else(|| {
+                edit::call(other, arguments, session, view).unwrap_or_else(|| {
                     Err(
                         format!("No tool {other}. Call tools/list to see what is available.")
                             .into(),
@@ -550,7 +550,7 @@ mod tests {
             }
             call(agents, 1, session, name, args)
         };
-        let finish = |agents: &mut Agents, session: &Session| {
+        let finish = |agents: &mut Agents, session: &mut Session| {
             for start in agents.take_starts() {
                 let job = start.job;
                 let rendered = start.run(session.project(), &dir, &videos, &audio);
@@ -587,7 +587,7 @@ mod tests {
             json!({ "start_us": 0, "end_us": 1, "draft": Uuid::new_v4() }),
         );
         assert_eq!(unknown["isError"], json!(true));
-        finish(&mut agents, &session);
+        finish(&mut agents, &mut session);
         let fetched = tool(
             &mut agents,
             &mut session,
@@ -615,7 +615,7 @@ mod tests {
             json!({ "key": "final" }),
         );
         let export_job = export["structuredContent"]["job"].clone();
-        finish(&mut agents, &session);
+        finish(&mut agents, &mut session);
         let done = tool(
             &mut agents,
             &mut session,
@@ -954,7 +954,7 @@ mod tests {
                 &HashMap::new(),
                 &crate::mixer::Audio::new(),
             );
-            agents.publish(id, done, &session);
+            agents.publish(id, done, &mut session);
         }
         let report = call(
             &mut agents,

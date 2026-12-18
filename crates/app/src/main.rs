@@ -1067,7 +1067,12 @@ impl Studio {
             }
             Message::Agent(event) => return self.agent(event),
             Message::JobRendered(job, rendered) => {
-                self.agents.publish(job, rendered, &self.session);
+                let revision = self.session.revision();
+                let spoken = self.agents.publish(job, rendered, &mut self.session);
+                self.audio.extend(spoken);
+                if self.session.revision() != revision {
+                    self.after_history();
+                }
             }
             Message::AgentAccess(access) => self.session.set_access(access),
             Message::AcceptDraft(_)
@@ -1101,6 +1106,7 @@ impl Studio {
                     }),
                     playhead_us: self.playhead,
                     videos: self.videos.clone(),
+                    voices: self.voices.profiles.clone(),
                 };
                 let revision = self.session.revision();
                 let answer = self

@@ -52,13 +52,35 @@ impl Client {
     fn settle(&mut self, job: &Value) -> Value {
         for start in self.agents.take_starts() {
             let id = start.job;
+            // The voice engine is a separate process; stand in for it with tones whose length
+            // follows the line, so a retry with other words gives a take of another length.
+            if let work::Work::Speak {
+                draft,
+                timing,
+                lines,
+            } = start.work
+            {
+                let takes = lines
+                    .iter()
+                    .map(|line| (line.turn, Ok(tone_wav(line.performance.plain_text().len()))))
+                    .collect();
+                let done = Ok(work::Output::Takes {
+                    draft,
+                    timing,
+                    takes,
+                });
+                let spoken = self.agents.publish(id, done, &mut self.session);
+                self.audio.extend(spoken);
+                continue;
+            }
             let done = start.run(
                 self.session.project(),
                 &self.dir,
                 &self.view.videos,
                 &self.audio,
             );
-            self.agents.publish(id, done, &self.session);
+            let spoken = self.agents.publish(id, done, &mut self.session);
+            self.audio.extend(spoken);
         }
         self.ok("get_job", json!({ "job": job }))
     }
@@ -83,6 +105,25 @@ impl Client {
             .map(|f| f["hash"].as_str().unwrap().to_owned())
             .collect()
     }
+}
+
+/// A 440 Hz tone as WAV bytes, a tenth of a second per character.
+fn tone_wav(characters: usize) -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: crate::media::RATE,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(&mut bytes, spec).unwrap();
+    let samples = characters as u32 * crate::media::RATE / 10;
+    for n in 0..samples {
+        let phase = n as f32 * 440.0 * std::f32::consts::TAU / crate::media::RATE as f32;
+        writer.write_sample((phase.sin() * 8000.0) as i16).unwrap();
+    }
+    writer.finalize().unwrap();
+    bytes.into_inner()
 }
 
 /// A project with `fixtures/video/rough-cut.mp4` placed as linked picture and sound, and a
@@ -539,4 +580,116 @@ fn recorded_clicks_follow_trims_and_say_what_is_missing() {
             .iter()
             .all(|t| t.clips.iter().all(|c| c.camera.is_empty()))
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
+    use cueframe_core::{Command, Performance, Speaker};
+    let mut client = rough_cut();
+    let voice = |id: &str, name: &str| crate::engine::Profile {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        language: "en".to_owned(),
+        voice_type: "cloned".to_owned(),
+    };
+    client.view.voices = vec![voice("v-ana", "Ana"), voice("v-ben", "Ben")];
+
+    let created = client.ok("create_draft", json!({}));
+    let (draft, first) = (created["draft"].clone(), created["draft_revision"].clone());
+    let (ana, ben) = (
+        Speaker::new("Ana".into(), Some("v-ana".into())),
+        Speaker::new("Ben".into(), Some("v-ben".into())),
+    );
+    let (hello, reply) = (Uuid::new_v4(), Uuid::new_v4());
+    let line = |speaker: &Speaker, text: &str, id| Command::AddTurn {
+        speaker_id: speaker.id,
+        performance: Performance::from_text(text),
+        id: Some(id),
+    };
+
+    // A voice the library does not have is refused before anything changes.
+    let mut stranger = ana.clone();
+    stranger.voice_id = Some("v-nobody".into());
+    let refused = client.tool(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": first,
+            "commands": [Command::SetSpeaker { speaker: stranger }] }),
+    );
+    assert!(refused.unwrap_err().contains("voice"));
+
+    let edits = json!([
+        Command::SetSpeaker {
+            speaker: ana.clone()
+        },
+        Command::SetSpeaker {
+            speaker: ben.clone()
+        },
+        line(&ana, "Hello there.", hello),
+        line(&ben, "Hi!", reply),
+    ]);
+    let applied = client.ok(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": first, "commands": edits }),
+    );
+    assert!(applied["draft_revision"].as_u64().is_some());
+
+    // The cast shows the script and the voices by name, never their samples.
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(cast["turns"].as_array().unwrap().len(), 2);
+    assert_eq!(cast["turns"][0]["text"], "Hello there.");
+    assert_eq!(cast["speakers"][1]["voice_name"], "Ben");
+    let text = cast.to_string();
+    assert!(!text.contains("sample") && !text.contains("path"), "{text}");
+
+    // Speak both lines into the draft: each on its speaker's lane, the reply after the hello.
+    let live_before = client.session.revision();
+    let job = client.ok(
+        "generate_turns",
+        json!({ "draft": draft, "turns": [hello, reply] }),
+    )["job"]
+        .clone();
+    let done = client.finish(&job)["result"].clone();
+    assert_eq!(done["placed"].as_array().unwrap().len(), 2, "{done}");
+    assert_eq!(
+        client.session.revision(),
+        live_before,
+        "live work is untouched"
+    );
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    let take = |cast: &Value, n: usize| cast["turns"][n]["take"].clone();
+    let (first_take, reply_take) = (take(&cast, 0), take(&cast, 1));
+    assert_eq!(first_take["start_us"], 0);
+    assert_eq!(first_take["end_us"], json!(12 * S / 10));
+    assert_eq!(reply_take["start_us"], first_take["end_us"]);
+    assert_ne!(first_take["track"], reply_take["track"]);
+
+    // Retry the hello with other words: only its take changes, the reply keeps its place.
+    let edit = Command::EditTurn {
+        turn: hello,
+        speaker_id: ana.id,
+        performance: Performance::from_text("Hey."),
+    };
+    client.ok(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": done["revision"], "commands": [edit] }),
+    );
+    let job = client.ok(
+        "generate_turns",
+        json!({ "draft": draft, "turns": [hello] }),
+    )["job"]
+        .clone();
+    client.finish(&job);
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(take(&cast, 0)["start_us"], 0);
+    assert_eq!(take(&cast, 0)["end_us"], json!(4 * S / 10));
+    assert_eq!(take(&cast, 1), reply_take);
+    assert_eq!(client.session.revision(), live_before);
+
+    // Preview the exchange as sound.
+    let preview = client.ok(
+        "render_preview",
+        json!({ "draft": draft, "start_us": 0, "end_us": 3 * S, "format": "wav" }),
+    );
+    client.finish(&preview["job"]);
 }
