@@ -57,6 +57,9 @@ tool; register it with your MCP client as a stdio server, for example in Claude 
 claude mcp add cueframe -- "$PWD/target/debug/cueframe" mcp
 ```
 
+[docs/Agent-workflow.md](docs/Agent-workflow.md) walks an agent through inspecting, proposing,
+checking, revising, rendering and presenting a draft on fixture media, with a runnable client.
+
 Start Studio first. The adapter finds it through a connection file only your user can read
 (`~/Library/Application Support/Cueframe Studio/mcp.json` on macOS, `%APPDATA%\Cueframe Studio`
 on Windows, `$XDG_CONFIG_HOME/cueframe-studio` elsewhere; `CUEFRAME_MCP_FILE` overrides it),

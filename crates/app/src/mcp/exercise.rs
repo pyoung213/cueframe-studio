@@ -48,8 +48,8 @@ impl Client {
             .unwrap_or_else(|e| panic!("{name} failed: {e}"))
     }
 
-    /// Runs queued jobs the way the editor does, then reads the job back.
-    fn finish(&mut self, job: &Value) -> Value {
+    /// Runs queued jobs the way the editor does, then reads the job back, done or failed.
+    fn settle(&mut self, job: &Value) -> Value {
         for start in self.agents.take_starts() {
             let id = start.job;
             let done = start.run(
@@ -60,7 +60,11 @@ impl Client {
             );
             self.agents.publish(id, done, &self.session);
         }
-        let done = self.ok("get_job", json!({ "job": job }));
+        self.ok("get_job", json!({ "job": job }))
+    }
+
+    fn finish(&mut self, job: &Value) -> Value {
+        let done = self.settle(job);
         assert_eq!(done["state"], "done", "{done}");
         done
     }
@@ -81,9 +85,9 @@ impl Client {
     }
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn an_agent_makes_a_rough_cut_end_to_end_with_one_step_undo() {
+/// A project with `fixtures/video/rough-cut.mp4` placed as linked picture and sound, and a
+/// connected client.
+fn rough_cut() -> Client {
     // A project with the recording placed as linked picture and sound.
     let dir = std::env::temp_dir().join(format!("cueframe-rough-cut-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -120,6 +124,14 @@ fn an_agent_makes_a_rough_cut_end_to_end_with_one_step_undo() {
         audio,
     };
     client.handle = client.ok("connect", json!({}))["handle"].clone();
+    client
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn an_agent_makes_a_rough_cut_end_to_end_with_one_step_undo() {
+    let mut client = rough_cut();
+    let dir = client.dir.clone();
 
     // Inspect: the project, the timeline and what the frames look like.
     let project = client.ok("get_project", json!({}));
@@ -258,4 +270,146 @@ fn an_agent_makes_a_rough_cut_end_to_end_with_one_step_undo() {
         [red, green, blue]
     );
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// The workflow in docs/Agent-workflow.md: inspect, propose, check, revise, render, present.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn an_agent_checks_its_own_draft_revises_it_and_presents_it() {
+    let mut client = rough_cut();
+    let found = |answer: &Value, key: &str| answer[key].as_array().unwrap().clone();
+
+    // Inspect sound and picture: a steady tone, and cuts where red turns green and green blue.
+    let job = client.ok("analyze_audio", json!({}))["job"].clone();
+    let sound = client.finish(&job)["result"].clone();
+    assert!(sound["integrated_lufs"].as_f64().is_some(), "{sound}");
+    assert_eq!(found(&sound, "pauses"), Vec::<Value>::new());
+    let job = client.ok("analyze_video", json!({}))["job"].clone();
+    let picture = client.finish(&job)["result"].clone();
+    let cuts: Vec<u64> = found(&picture, "observations")
+        .iter()
+        .filter(|o| o["kind"] == "cut")
+        .map(|o| o["end_us"].as_u64().unwrap())
+        .collect();
+    assert_eq!(cuts.len(), 2, "{picture}");
+
+    // Propose: lift the green second. The check finds the hole it leaves.
+    let draft = client.ok("create_draft", json!({}));
+    let id = draft["draft"].clone();
+    let lift = json!([{ "command": "lift_range", "start_us": S, "end_us": 2 * S }]);
+    let applied = client.ok(
+        "apply_edits",
+        json!({ "draft": id, "expected_revision": draft["draft_revision"], "commands": lift }),
+    );
+    let first = applied["proposal"].clone();
+    let checked = client.ok("check_edit", json!({ "draft": id }));
+    let gaps: Vec<&Value> = checked["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["check"] == "gap")
+        .collect();
+    assert_eq!(gaps.len(), 1, "{checked}");
+    assert_eq!(gaps[0]["start_us"], json!(S));
+    assert_eq!(
+        checked["export_blocked"],
+        json!(false),
+        "a gap is a warning"
+    );
+
+    // Revise: drop the lift and close the gap with a ripple instead.
+    client.ok(
+        "decide_proposal",
+        json!({ "draft": id, "proposal": first, "decision": "reject" }),
+    );
+    let revision = client.ok("get_draft", json!({ "draft": id }))["draft_revision"].clone();
+    let ripple = json!([{ "command": "ripple_delete", "start_us": S, "end_us": 2 * S }]);
+    let applied = client.ok(
+        "apply_edits",
+        json!({ "draft": id, "expected_revision": revision, "commands": ripple }),
+    );
+    let second = applied["proposal"].clone();
+    let checked = client.ok("check_edit", json!({ "draft": id }));
+    assert_eq!(checked["findings"], json!([]), "{checked}");
+
+    // Render the result and look at it: red then blue, two seconds, the file is real.
+    let job = client.ok(
+        "render_preview",
+        json!({ "draft": id, "start_us": 0, "end_us": 2 * S, "width": 64 }),
+    )["job"]
+        .clone();
+    client.finish(&job);
+    let fetched = client.ok("fetch_render", json!({ "job": job }));
+    assert!(fetched["base64"].as_str().unwrap().starts_with("GkXfo"));
+    let job = client.ok("analyze_video", json!({ "draft": id }))["job"].clone();
+    let picture = client.finish(&job)["result"].clone();
+    assert_eq!(
+        picture["end_us"],
+        json!(2 * S),
+        "the cut is a second shorter"
+    );
+
+    // Present: the draft waits for the person with its summary; live work is untouched.
+    let presented = client.ok("get_draft", json!({ "draft": id }));
+    assert_eq!(presented["can_promote"], json!(true));
+    assert_eq!(presented["changes"]["duration_delta_us"], json!(-1_000_000));
+    let statuses: Vec<Value> = found(&presented, "proposals")
+        .iter()
+        .map(|p| json!([p["proposal"], p["status"]]))
+        .collect();
+    assert_eq!(
+        statuses,
+        vec![json!([first, "rejected"]), json!([second, "pending"])]
+    );
+    assert_eq!(client.session.project().duration_us(), 3 * S);
+
+    // A failed check keeps the draft to inspect and never claims a render.
+    let media = client.dir.join("media");
+    for entry in std::fs::read_dir(&media).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "mp4") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    let checked = client.ok("check_edit", json!({ "draft": id }));
+    assert_eq!(checked["export_blocked"], json!(true), "{checked}");
+    let job = client.ok(
+        "render_preview",
+        json!({ "draft": id, "start_us": 0, "end_us": 2 * S, "width": 64 }),
+    )["job"]
+        .clone();
+    let failed = client.settle(&job);
+    assert_eq!(failed["state"], "failed", "{failed}");
+    assert!(client.tool("fetch_render", json!({ "job": job })).is_err());
+    assert_eq!(
+        client.ok("get_draft", json!({ "draft": id }))["draft"],
+        id,
+        "the draft is still there to inspect"
+    );
+    std::fs::remove_dir_all(&client.dir).unwrap();
+}
+
+/// Writes the rough-cut fixture as a project Studio opens next, for running
+/// `scripts/agent_workflow.py` against a real Studio (see docs/Agent-workflow.md):
+/// `CUEFRAME_PROJECTS=<folder> cargo test -p cueframe-studio demo_project -- --ignored`.
+#[test]
+#[ignore = "writes a project for the manual agent workflow"]
+fn demo_project() {
+    assert!(
+        std::env::var_os("CUEFRAME_PROJECTS").is_some(),
+        "set CUEFRAME_PROJECTS to the folder Studio will open"
+    );
+    let (dir, mut project) = crate::store::create("Agent demo").unwrap();
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/rough-cut.mp4");
+    let mut picture = None;
+    for (asset, _) in crate::store::import(&dir, &fixture).unwrap() {
+        if asset.kind == cueframe_core::AssetKind::Video {
+            picture = Some(asset.id);
+        }
+        project.add_asset(asset).unwrap();
+    }
+    project.place_footage(picture.unwrap(), 0).unwrap();
+    crate::store::save(&dir, &project).unwrap();
+    println!("{}", dir.display());
 }
