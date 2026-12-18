@@ -1,0 +1,21 @@
+[package]
+name = "cueframe-stt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Native transcription (Whisper on candle): pure Rust, MIT OR Apache-2.0; see docs/Licensing.md.
+[dependencies]
+candle-core = "0.9"
+candle-nn = "0.9"
+candle-transformers = "0.9"
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+flate2 = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+hound = "3.5"

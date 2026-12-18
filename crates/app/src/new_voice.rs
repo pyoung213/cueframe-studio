@@ -273,7 +273,7 @@ impl Flow {
         if operation == Busy::Fixing {
             Task::perform(engine::correct(self.transcript_text()), reply)
         } else {
-            Task::perform(engine::transcribe(path), reply)
+            Task::perform(crate::speech::text(path), reply)
         }
     }
 

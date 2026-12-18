@@ -1,0 +1,4 @@
+a|en|Samantha|Open the dashboard and choose Reports from the menu on the left. Each report shows the last thirty days by default, but you can change the range with the date picker at the top.
+b|en|Samantha|Before you share a project, check the export settings. Landscape works for most websites, while portrait suits phones. Captions are burned in only when you turn that option on.
+c|en|Samantha|If the upload stalls, wait a few seconds and try again. Large files are split into parts, so a slow connection only repeats the part that failed rather than the whole video.
+d|es|Mónica|Abre el panel del proyecto y elige doblar. Después traduce cada línea y vuelve a generarla.

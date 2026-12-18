@@ -51,10 +51,15 @@ pub fn connection_file() -> PathBuf {
     if let Some(file) = std::env::var_os("CUEFRAME_MCP_FILE") {
         return PathBuf::from(file);
     }
+    data_dir().join("mcp.json")
+}
+
+/// Where Studio keeps its own files outside projects: the connection file and on-device models.
+pub fn data_dir() -> PathBuf {
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    let dir = if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Cueframe Studio")
     } else if cfg!(windows) {
         std::env::var_os("APPDATA")
@@ -64,8 +69,7 @@ pub fn connection_file() -> PathBuf {
         std::env::var_os("XDG_CONFIG_HOME")
             .map_or_else(|| home.join(".config"), PathBuf::from)
             .join("cueframe-studio")
-    };
-    dir.join("mcp.json")
+    }
 }
 
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {

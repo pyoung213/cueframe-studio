@@ -24,7 +24,9 @@ the shipped app must allow that.
 licences that are all allowed. Allowed: MIT, Apache-2.0 (with or without LLVM-exception),
 BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0, 0BSD, BSL-1.0, NCSA,
 MPL-2.0. GPL, LGPL and AGPL are allowed only as one choice beside an allowed one (taken as the
-allowed one). On 2026-12-17 it found 517 crates and no blockers. Notable entries:
+allowed one). On 2026-12-17 it found 583 crates and no blockers (the rise from 517 is candle,
+tokenizers and their dependencies for on-device transcription, all MIT/Apache-2.0 or similar).
+Notable entries:
 
 | Crate | Licence | Taken as |
 |---|---|---|
@@ -54,6 +56,7 @@ Each of these must be resolved before a commercial release:
 | Path | From | Licence | Notes |
 |---|---|---|---|
 | `voicebox/` | github.com/jamiepine/voicebox at `3448b18eb769349bf64a1e54737aa368a1446678` (2026-12-16, v0.7.1), without history | MIT (source) | Keep `voicebox/LICENSE` and the copyright notice in the shipped app's credits. Modified here: rebrand, update checks off, LLM from the environment, reasoning-model requests, transcript correction, private voice auditions and name-only profile updates, hosted transcription (`CUEFRAME_TRANSCRIBE_MODEL`) |
+| `crates/stt/src/model.rs` | candle-transformers 0.9.2 `models/whisper/model.rs` (itself after OpenAI's `whisper/model.py`, MIT) | MIT OR Apache-2.0 | Keep candle's licence text in the credits. Modified here: tracing spans removed, plain `candle_nn` linear layers, decoder cross-attention weights kept for word timing |
 | `crates/dsp`, `fixtures/` | audio-platform `plugins/dsp` and `fixtures/` at `b2e3c58` | Owner's own code | Same author; no third-party code |
 
 ## Artwork
@@ -109,7 +112,7 @@ Licences as the Hugging Face model cards state them on 2026-12-17 (repositories 
 | Qwen3 LLM (0.6B, 1.7B, 4B) and mlx 4-bit conversions | Qwen/…, mlx-community/… | Apache-2.0 | Allowed |
 | Chatterbox, Chatterbox Turbo, multilingual mlx | ResembleAI/…, mlx-community/… | MIT | Allowed |
 | LuxTTS | YatharthS/LuxTTS | Apache-2.0 | Allowed |
-| Whisper base/small/medium/large-v3 | openai/… | Apache-2.0 | Allowed |
+| Whisper base/small/medium/large-v3 | openai/… | Apache-2.0 | Allowed; `openai/whisper-base` is what Studio downloads for on-device word timing (attribute OpenAI in the credits) |
 | Whisper large-v3-turbo | openai/whisper-large-v3-turbo | MIT | Allowed |
 
 A card's licence is the publisher's statement; conversions (mlx-community, onnx) inherit the

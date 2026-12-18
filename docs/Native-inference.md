@@ -39,6 +39,28 @@ under 1 GB for base-size models. Adopt it in a later issue (#86) only together w
 timestamps, temperature fallback with repetition checks, a measured comparison against the
 current engine on real recordings, and large-v3-turbo measured on a machine with room for it.
 
+### Adopted (#86)
+
+`crates/stt` (`cueframe-stt`) implements it with `openai/whisper-base` (multilingual, Apache-2.0)
+on the CPU. Of the conditions above: word timestamps (cross-attention DTW) and temperature fallback
+with a compression-ratio check are in; so are 30-second windowing, language tokens and detection,
+and a stricter no-speech rule after whisper-base turned a 440 Hz tone into "bye bye" and silence
+into "you". `cargo x stt-check` on 2026-12-17 (Apple Silicon, release build, CPU):
+
+| Sample | WER | Speed (time / audio) |
+|---|---|---|
+| Three English passages, Samantha, language given or detected | 2.9%, 0%, 0% | 0.24–0.29 |
+| Those passages twice over with pauses, 68 s, three windows | 1.6% (one word dropped) | 0.23 |
+| Spanish passage, Mónica, given or detected | 18.8% ("elige doblar" misheard) | 0.44 |
+| 3 s silence, 3 s hiss | no words | — |
+
+Every passage in the joined recording is heard starting where it was placed (within −0.1/+0.6 s).
+
+Still open before the Python path can go (#88): accuracy on real microphone recordings and a
+side-by-side with the engine's Whisper (not downloaded on this machine, and downloading it into a
+person's engine was out of scope), and whisper-small or large-v3-turbo on a machine with room, to
+decide whether base is good enough outside English.
+
 ## Speech generation and cloning
 
 Not benchmarked: no candidate runs the engine's voices natively today.

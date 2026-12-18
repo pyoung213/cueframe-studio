@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/core", "crates/audio", "crates/dsp", "crates/cli", "crates/app", "xtask"]
+members = ["crates/core", "crates/audio", "crates/dsp", "crates/cli", "crates/app", "crates/stt", "xtask"]
 # Voicebox keeps its own Tauri crate until it becomes the app shell.
 exclude = ["voicebox"]
 resolver = "3"

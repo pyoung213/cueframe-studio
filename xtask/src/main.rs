@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 mod check;
 mod licenses;
 mod setup;
+mod stt;
 
 #[derive(Parser)]
 #[command(name = "cargo x", about = "Everything you run day to day")]
@@ -36,6 +37,16 @@ enum Task {
         about = "List the licences of every crate in the shipped binaries; fail on a release blocker"
     )]
     Licenses,
+    #[command(
+        about = "Transcribe the reference speech on-device and check words and timing (macOS; downloads whisper-base)"
+    )]
+    SttCheck {
+        #[arg(
+            long,
+            help = "A Whisper model folder instead of downloading whisper-base"
+        )]
+        model: Option<PathBuf>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -68,6 +79,7 @@ fn main() -> Result<()> {
         Task::Check(args) => check::check(&args),
         Task::Test => test(),
         Task::Licenses => licenses::licenses(),
+        Task::SttCheck { model } => stt::check(model),
     }
 }
 

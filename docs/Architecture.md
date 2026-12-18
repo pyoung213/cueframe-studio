@@ -458,10 +458,27 @@ that time as `uncertain`, unheard words between two timed ones share the gap as 
 words with no timed neighbour on a side are `unavailable`. Times are forced forward. Alignments
 live in `Project.alignments` by asset (schema 9) with a fingerprint of the audio bytes;
 `Project::alignment(asset, fingerprint)` returns nothing once the audio no longer matches, and the
-clip inspector says so. **Time words** in the clip inspector sends the audio to Voicebox's
-OpenAI-style transcription with word timestamps (`words.rs`), aligns generated narration to its own
-script and recordings to what was heard, and stores the result as one undoable change. Pauses are
-gaps of at least 250 ms between timed words.
+clip inspector says so. **Time words** in the clip inspector hears the audio (`speech.rs`), aligns
+generated narration to its own script and recordings to what was heard (`words.rs`), and stores the
+result as one undoable change; Stop ends it with an error and leaves earlier timings as they were.
+Pauses are gaps of at least 250 ms between timed words.
+
+**Hearing words on this computer.** `cueframe-stt` runs OpenAI's Whisper on candle in pure Rust
+(no Python, no system libraries). The clip inspector's "Hear words on this computer" downloads
+`openai/whisper-base` (290 MB) into Studio's data folder, each file as `.part` renamed only once
+whole; until all four files are there, word timing and sample transcripts go to the voice engine
+as before. Audio is decoded, mixed to mono and resampled to 16 kHz (Hann-windowed sinc), then read
+in 30-second windows: greedy decoding, falling back to sampling at rising temperatures while the
+text repeats itself (zlib compression ratio over 2.4) or the model is unsure (mean log-probability
+under −1). Words are timed by dynamic time warping over the alignment heads' cross-attention,
+standardised and median-filtered, as OpenAI's `word_timestamps` does, and a word that ends a clause
+is cut to twice the median word length instead of running through the pause. A window that does not
+reach the end gives back its last word, which the next window starts at. Windows the model is
+sure hold no speech (no-speech probability over 0.8, or over 0.6 while unsure), and windows that
+still repeat or stay unsure at every temperature, give no words: silence, tones and hiss otherwise
+come back as "you", "bye" or digits. A dub's language is passed as the language token; otherwise
+the language is detected from the first window. The model stays loaded between recordings.
+`cargo x stt-check` checks it against `fixtures/speech` (see docs/Native-inference.md).
 
 **What a clip says.** Clips never copy or rewrite words. `Project::spoken(clip)` (`spoken.rs`)
 derives them from the take's source-relative alignment: a word belongs to the clip whose source

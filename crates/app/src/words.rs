@@ -32,14 +32,21 @@ pub async fn fingerprints(
 }
 
 /// Times the words of `asset`'s audio against `text`, or against what was heard when `text` is
-/// `None`.
-pub async fn time(dir: PathBuf, asset: Asset, text: Option<String>) -> Result<Alignment, String> {
+/// `None`, listening for `language` (detected when `None`). Setting `cancel` stops it with an
+/// error and no timings.
+pub async fn time(
+    dir: PathBuf,
+    asset: Asset,
+    text: Option<String>,
+    language: Option<String>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<Alignment, String> {
     let path = crate::store::media_path(&dir, &asset);
     let file = path.clone();
     let fingerprint = tokio::task::spawn_blocking(move || fingerprint(&file))
         .await
         .map_err(|e| e.to_string())??;
-    let heard = crate::engine::transcribe_words(path).await?;
+    let heard = crate::speech::heard(path, language, cancel).await?;
     if heard.is_empty() {
         return Err("No words were heard in this audio.".into());
     }

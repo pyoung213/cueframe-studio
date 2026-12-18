@@ -26,6 +26,7 @@ mod retake;
 mod sample_trim;
 mod script;
 mod session;
+mod speech;
 mod store;
 mod story;
 mod style;
@@ -90,6 +91,15 @@ enum Page {
     Narration,
     Voices,
     Projects,
+}
+
+/// On-device speech recognition's model.
+#[derive(Clone, Debug, PartialEq)]
+enum SpeechModel {
+    Missing,
+    Installing,
+    Installed,
+    Failed(String),
 }
 
 enum EngineState {
@@ -258,6 +268,10 @@ struct Studio {
     fingerprints: HashMap<Uuid, String>,
     /// The asset whose words are being timed, and the last problem doing so.
     timing_words: Option<Uuid>,
+    /// Stops the word timing under way.
+    stop_words: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// On-device speech recognition: installed, or being installed.
+    speech: SpeechModel,
     words_problem: Option<String>,
     /// The visible part of the timeline, in timeline pixels.
     timeline_view: (f32, f32),
@@ -369,6 +383,9 @@ enum Message {
     /// Clear every selection, leaving the project's own settings in the inspector.
     Deselect,
     TimeWords(Uuid),
+    StopWords,
+    InstallSpeech,
+    SpeechInstalled(Result<(), String>),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
     SoundChecked(Result<cueframe_audio::analysis::Report, String>),
@@ -449,6 +466,12 @@ impl Studio {
             window_width: 1440.0,
             fingerprints: HashMap::new(),
             timing_words: None,
+            stop_words: std::sync::Arc::default(),
+            speech: if speech::installed() {
+                SpeechModel::Installed
+            } else {
+                SpeechModel::Missing
+            },
             words_problem: None,
             timeline_view: (0.0, 1600.0),
         };
@@ -971,10 +994,14 @@ impl Studio {
                     .map(cueframe_core::Performance::plain_text);
                 self.timing_words = Some(asset);
                 self.words_problem = None;
+                self.stop_words = std::sync::Arc::default();
                 let dir = self.session.dir().to_path_buf();
-                return Task::perform(words::time(dir, found, script), move |result| {
-                    Message::WordsTimed(asset, result)
-                });
+                let language = self.session.project().dub.clone();
+                let timing = words::time(dir, found, script, language, self.stop_words.clone());
+                return Task::perform(timing, move |result| Message::WordsTimed(asset, result));
+            }
+            Message::StopWords | Message::InstallSpeech | Message::SpeechInstalled(_) => {
+                return self.speech_message(message);
             }
             Message::WordsTimed(asset, result) => {
                 self.timing_words = None;
@@ -2556,6 +2583,28 @@ impl Studio {
             });
         }
         task
+    }
+
+    /// Stopping word timing, and installing on-device speech recognition.
+    fn speech_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::StopWords => self
+                .stop_words
+                .store(true, std::sync::atomic::Ordering::Relaxed),
+            Message::InstallSpeech => {
+                self.speech = SpeechModel::Installing;
+                return Task::perform(speech::install(), Message::SpeechInstalled);
+            }
+            Message::SpeechInstalled(result) => {
+                self.speech = match result {
+                    Ok(()) if speech::installed() => SpeechModel::Installed,
+                    Ok(()) => SpeechModel::Failed("Some model files are still missing.".into()),
+                    Err(error) => SpeechModel::Failed(error),
+                };
+            }
+            _ => {}
+        }
+        Task::none()
     }
 
     /// Forks the open cut as the version in the typed language: lines keep their original words
@@ -4537,20 +4586,55 @@ impl Studio {
         if let Some(problem) = &self.words_problem {
             status = status.push(style::label(problem.as_str()));
         }
-        let ready = self.timing_words.is_none() && matches!(self.engine, EngineState::Ready);
-        row![
-            text("Words").size(13).width(Length::Fixed(64.0)),
-            status.width(Length::Fill),
+        let on_device = self.speech == SpeechModel::Installed;
+        match &self.speech {
+            SpeechModel::Installed => {}
+            SpeechModel::Installing => {
+                status = status.push(style::label(format!(
+                    "Downloading on-device recognition ({})…",
+                    speech::DOWNLOAD_SIZE
+                )));
+            }
+            SpeechModel::Missing | SpeechModel::Failed(_) => {
+                if let SpeechModel::Failed(error) = &self.speech {
+                    status = status.push(style::label(error.as_str()));
+                }
+                status = status.push(
+                    button(
+                        text(format!(
+                            "Hear words on this computer ({})",
+                            speech::DOWNLOAD_SIZE
+                        ))
+                        .size(11),
+                    )
+                    .padding([2, 6])
+                    .style(style::ghost)
+                    .on_press(Message::InstallSpeech),
+                );
+            }
+        }
+        let ready =
+            self.timing_words.is_none() && (on_device || matches!(self.engine, EngineState::Ready));
+        let action = if self.timing_words == Some(asset) {
+            button(text("Stop").size(12))
+                .style(style::ghost)
+                .on_press(Message::StopWords)
+        } else {
             button(
                 text(if stored.is_some() {
                     "Time again"
                 } else {
                     "Time words"
                 })
-                .size(12)
+                .size(12),
             )
             .style(style::ghost)
-            .on_press_maybe(ready.then_some(Message::TimeWords(asset))),
+            .on_press_maybe(ready.then_some(Message::TimeWords(asset)))
+        };
+        row![
+            text("Words").size(13).width(Length::Fixed(64.0)),
+            status.width(Length::Fill),
+            action,
         ]
         .spacing(8)
         .align_y(Alignment::Center)
