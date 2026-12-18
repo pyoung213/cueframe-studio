@@ -847,4 +847,112 @@ mod tests {
             "times are on the timeline"
         );
     }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn captions_are_read_corrected_and_exported_by_authorized_clients() {
+        use crate::session::Access;
+        use cueframe_core::align::{Alignment, Heard, align};
+        use cueframe_core::{Asset, AssetKind, Clip, Media};
+        let dir = std::env::temp_dir().join(format!("cueframe-mcp-captions-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut project = Project::new("Captions");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Audio,
+                file: "t.wav".into(),
+                duration_us: Some(2_000_000),
+                sound: None,
+            })
+            .unwrap();
+        let text = "Hello world.".to_owned();
+        let heard = [("Hello", 0), ("world", 500_000)].map(|(w, at)| Heard {
+            word: w.into(),
+            start_us: at,
+            end_us: at + 400_000,
+        });
+        let words = align(&text, &heard);
+        project
+            .set_alignment(
+                asset,
+                Alignment {
+                    text,
+                    fingerprint: "f".into(),
+                    words,
+                },
+            )
+            .unwrap();
+        let narration = project.tracks[1].id;
+        project
+            .insert_clip(narration, Media::Audio, Clip::new(asset, 0, 0, 2_000_000))
+            .unwrap();
+        let mut session = Session::new(dir.clone(), project);
+        session.set_access(Access::Review);
+        let mut agents = Agents::default();
+        let handle = call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]
+            ["handle"]
+            .clone();
+        let read = call(
+            &mut agents,
+            1,
+            &mut session,
+            "get_captions",
+            json!({ "handle": handle, "format": "vtt" }),
+        );
+        let read = &read["structuredContent"];
+        assert_eq!(read["cues"][0]["text"], "Hello world.");
+        assert_eq!(
+            read["text"],
+            "WEBVTT\n\n00:00:00.000 --> 00:00:00.900\nHello world.\n\n"
+        );
+        let key = read["cues"][0]["key"].clone();
+        let refused = call(
+            &mut agents,
+            1,
+            &mut session,
+            "export_captions",
+            json!({ "handle": handle, "format": "srt" }),
+        );
+        assert_eq!(refused["isError"], json!(true));
+
+        session.set_access(Access::Edit);
+        let revision = session.revision();
+        let fixed = call(
+            &mut agents,
+            1,
+            &mut session,
+            "apply_edits",
+            json!({
+                "handle": handle, "expected_revision": revision,
+                "commands": [{ "command": "caption_text", "key": key, "text": "Hello, world!" }],
+            }),
+        );
+        assert_eq!(fixed["isError"], json!(false), "{fixed}");
+        let exported = call(
+            &mut agents,
+            1,
+            &mut session,
+            "export_captions",
+            json!({ "handle": handle, "format": "srt" }),
+        );
+        let file = exported["structuredContent"]["file"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            file.starts_with("exports/")
+                && std::path::Path::new(&file)
+                    .extension()
+                    .is_some_and(|e| e == "srt"),
+            "{exported}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join(&file)).unwrap(),
+            "1\n00:00:00,000 --> 00:00:00,900\nHello, world!\n\n"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

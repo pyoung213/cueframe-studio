@@ -605,6 +605,8 @@ impl Studio {
                             .set_title("Export")
                             .add_filter("Video (WebM: VP9 and Opus)", &["webm"])
                             .add_filter("Sound only (WAV)", &["wav"])
+                            .add_filter("Captions (SubRip)", &["srt"])
+                            .add_filter("Captions (WebVTT)", &["vtt"])
                             .set_directory(dir)
                             .set_file_name(name)
                             .save_file()
@@ -616,6 +618,34 @@ impl Studio {
             }
             Message::ExportTo(None) => {}
             Message::ExportTo(Some(path)) => {
+                let captions = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .filter(|e| e == "srt" || e == "vtt");
+                if let Some(format) = captions {
+                    let (cues, stale) = self.session.project().captions();
+                    let body = if format == "srt" {
+                        cueframe_core::captions::srt(&cues)
+                    } else {
+                        cueframe_core::captions::vtt(&cues)
+                    };
+                    self.notice = Some(if cues.is_empty() {
+                        "No captions yet: time the words of the narration or recordings first."
+                            .to_owned()
+                    } else {
+                        match std::fs::write(&path, body) {
+                            Ok(()) if stale.is_empty() => format!("Exported {}", path.display()),
+                            Ok(()) => format!(
+                                "Exported {}. {} corrected captions no longer match their words.",
+                                path.display(),
+                                stale.len()
+                            ),
+                            Err(e) => format!("Could not save the captions: {e}"),
+                        }
+                    });
+                    return Task::none();
+                }
                 self.exporting = true;
                 let solo = self.solo;
                 let project = self.session.project().clone();

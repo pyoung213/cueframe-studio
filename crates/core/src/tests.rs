@@ -654,7 +654,7 @@ fn projects_before_scenes_open_with_none() {
 }
 
 #[test]
-fn schema_8_projects_open_without_word_timings_and_save_as_9() {
+fn older_projects_open_without_word_timings_or_caption_corrections() {
     let (project, _, _) = project_with_narration_clip();
     let mut old = serde_json::to_value(&project).unwrap();
     old["schema_version"] = 8.into();
@@ -664,8 +664,12 @@ fn schema_8_projects_open_without_word_timings_and_save_as_9() {
     );
     let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert!(migrated.alignments.is_empty());
+    assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
-    assert_eq!(saved["schema_version"], 9);
+    assert_eq!(saved["schema_version"], SCHEMA_VERSION);
+    assert_eq!(SCHEMA_VERSION, 10);
+    old["schema_version"] = 9.into();
+    assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
 }
 
 /// A picture clip at 2 s with its sound linked, whose source starts 1 s later.

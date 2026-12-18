@@ -5,6 +5,7 @@ use std::fmt;
 use uuid::Uuid;
 
 pub mod align;
+pub mod captions;
 mod cast;
 mod command;
 mod link;
@@ -22,7 +23,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 9;
+pub const SCHEMA_VERSION: u32 = 10;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -356,6 +357,9 @@ pub struct Project {
     /// Word timings by audio asset. Schema 9 added them.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub alignments: std::collections::BTreeMap<Uuid, align::Alignment>,
+    /// Caption wording people corrected, by the words each covers. Schema 10 added them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caption_corrections: Vec<captions::Correction>,
 }
 
 impl Project {
@@ -376,6 +380,7 @@ impl Project {
             assets: Vec::new(),
             scenes: Vec::new(),
             alignments: std::collections::BTreeMap::new(),
+            caption_corrections: Vec::new(),
         }
     }
 
@@ -562,6 +567,7 @@ impl Project {
         self.validate_cast()?;
         self.validate_scenes()?;
         self.validate_alignments()?;
+        self.validate_captions()?;
         let mut ids = std::collections::HashSet::new();
         if self.assets.len() > MAX_ASSETS {
             return invalid("A project holds up to 10,000 media files.");
@@ -632,8 +638,8 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound and 9 word timings;
-        // older projects have none of them.
+        // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings and
+        // 10 caption corrections; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

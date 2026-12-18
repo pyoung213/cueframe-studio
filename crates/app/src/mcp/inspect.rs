@@ -55,6 +55,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "get_scene",
             "description": "One scene and the clips overlapping it on every track.",
             "inputSchema": with(json!({ "scene": { "type": "string" }, "revision": revision["revision"] }), &["scene"]) }),
+        json!({ "name": "get_captions",
+            "description": "Caption cues grouped from timed words: times, speaker, lines (\\n between them), whether a person corrected the wording, and a key naming the words covered. Correct a cue with apply_edits caption_text {key, text}. Corrections whose words were cut or retaken are listed as stale. Pass format srt or vtt to also get the file text.",
+            "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] }, "revision": revision["revision"] }), &[]) }),
     ]
 }
 
@@ -80,6 +83,21 @@ pub fn call(
                 let tracks = track_filter(project, arguments)?;
                 timeline(project, start, end, tracks.as_deref())?
             }
+            "get_captions" => {
+                let (cues, stale) = project.captions();
+                let mut answer = json!({ "cues": cues, "stale_corrections": stale });
+                match arguments["format"].as_str() {
+                    Some("srt") => answer["text"] = json!(cueframe_core::captions::srt(&cues)),
+                    Some("vtt") => answer["text"] = json!(cueframe_core::captions::vtt(&cues)),
+                    Some(other) => {
+                        return Err(ToolError(format!(
+                            "No caption format {other}; use srt or vtt."
+                        )));
+                    }
+                    None => {}
+                }
+                answer
+            }
             "get_scene" => {
                 let id = uuid(arguments, "scene")?;
                 let scene = project.scene(id).map_err(|_| {
@@ -96,7 +114,12 @@ pub fn call(
     };
     matches!(
         name,
-        "get_project" | "list_media" | "get_selection" | "get_timeline" | "get_scene"
+        "get_project"
+            | "list_media"
+            | "get_selection"
+            | "get_timeline"
+            | "get_scene"
+            | "get_captions"
     )
     .then(run)
 }

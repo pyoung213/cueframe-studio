@@ -147,6 +147,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<Vec<Uuid>>,
     },
+    /// Sets, or with no text clears, the wording of the caption covering `key`'s words.
+    CaptionText {
+        key: crate::captions::CueKey,
+        #[serde(default)]
+        text: Option<String>,
+    },
     /// Removes a time range from every lane and leaves the gap; nothing else moves.
     LiftRange {
         start_us: Micros,
@@ -454,6 +460,7 @@ impl Project {
                 tracks,
             } => self.ripple_delete(start_us, end_us, tracks)?,
             Command::LiftRange { start_us, end_us } => self.lift(start_us, end_us)?,
+            Command::CaptionText { key, text } => self.correct_caption(key, text)?,
             Command::MoveRange {
                 start_us,
                 end_us,

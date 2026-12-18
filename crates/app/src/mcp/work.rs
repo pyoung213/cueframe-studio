@@ -168,6 +168,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
                 "cut_above": { "type": "number", "minimum": 0, "maximum": 1 },
                 "min_static_us": { "type": "integer", "minimum": 0 }
             }), &[]) }),
+        json!({ "name": "export_captions",
+            "description": "Write the live timeline's captions as SubRip (srt) or WebVTT (vtt) into the project's exports folder. Needs Edit. Destinations can't be chosen.",
+            "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] } }), &["format"]) }),
         json!({ "name": "fetch_render",
             "description": "The file a finished export or preview job made, base64-encoded with its type and size. Up to 8 MiB; render a smaller preview for longer ranges.",
             "inputSchema": with(job.clone(), &["job"]) }),
@@ -226,6 +229,7 @@ impl Agents {
                 Ok(answer)
             })(),
             "render_preview" => self.render_preview(arguments, session),
+            "export_captions" => export_captions(arguments, session),
             "analyze_audio" => self.analyze_audio(arguments, session),
             "analyze_video" => self.analyze_video(arguments, session),
             "fetch_render" => uuid(arguments, "job").and_then(|id| fetch(&self.jobs, id, session)),
@@ -416,6 +420,40 @@ impl Agents {
     pub fn jobs_mut(&mut self) -> &mut crate::jobs::Jobs {
         &mut self.jobs
     }
+}
+
+/// Writes the live captions into exports/, through a staging file.
+fn export_captions(arguments: &Value, session: &Session) -> Result<Value, ToolError> {
+    session
+        .allow(Actor::Agent, Access::Edit)
+        .map_err(|e| ToolError(e.to_string()))?;
+    let (cues, _) = session.project().captions();
+    let (extension, body) = match arguments["format"].as_str() {
+        Some("srt") => ("srt", cueframe_core::captions::srt(&cues)),
+        Some("vtt") => ("vtt", cueframe_core::captions::vtt(&cues)),
+        _ => return Err(ToolError("Pass format srt or vtt.".into())),
+    };
+    if cues.is_empty() {
+        return Err(ToolError(
+            "There are no captions yet: time the words of the narration or recordings first."
+                .into(),
+        ));
+    }
+    let name = format!(
+        "{}-captions-{}.{extension}",
+        session.project().title.replace(['/', '\\', ':'], "-"),
+        &Uuid::new_v4().simple().to_string()[..8]
+    );
+    let dir = store::exports_dir(session.dir());
+    let staging = dir.join(format!(".{name}.part"));
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&staging, body))
+        .and_then(|()| std::fs::rename(&staging, dir.join(&name)))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&staging);
+            ToolError(format!("Could not save the captions: {e}"))
+        })?;
+    Ok(json!({ "file": format!("exports/{name}"), "cues": cues.len() }))
 }
 
 /// The live project, or the draft the arguments name, as it is now.

@@ -227,6 +227,17 @@ and refuses to cross a scene edge. Each is one shared command, so the words, sou
 change and undo together, and agents can send the same commands. **Preview** plays the range with
 a second either side.
 
+**Captions.** `cueframe-core::captions` groups every audible speech clip's words (see "What a
+clip says") into cues: a new cue at a new speaker or take, after a sentence, after a 700 ms pause,
+or before passing two lines of 42 characters or six seconds. Punctuation and symbols between words
+stay with them. A person's wording is stored in `Project.caption_corrections` (schema 10) against a
+key naming the words covered (take, text range, word count), so it survives edits elsewhere; a cut
+or retake that changes those words leaves the correction stale, reported rather than shown on the
+wrong words. `srt` and `vtt` write SubRip and WebVTT, rounding to the nearest millisecond; WebVTT
+names speakers with voice spans and escapes `&`, `<` and `>`. Export offers both formats; agents
+read cues with `get_captions` (Review), correct them with the `caption_text` command and write files
+into `exports/` with `export_captions` (Edit). Reference output lives in `fixtures/captions/`.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

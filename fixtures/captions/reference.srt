@@ -1,0 +1,14 @@
+1
+00:00:01,002 --> 00:00:04,502
+Welcome to the café, où l'on parle
+«français» & English.
+
+2
+00:00:04,602 --> 00:00:04,902
+Ready?
+
+3
+00:00:06,002 --> 00:00:10,702
+Yes — let's begin the long tour of the new
+dashboard features today.
+
