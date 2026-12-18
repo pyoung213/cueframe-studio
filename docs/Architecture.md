@@ -230,6 +230,14 @@ editor maps each action to the message its button sends and greys out actions th
 closes; Esc and ⌘K are heard even while a text field has focus, other shortcuts are not. New
 scene spans the selected clip, or runs from the playhead to the next scene or the project's end.
 
+**Precise editing by keyboard.** `cueframe_core::marks` gives the places worth jumping to (start,
+end, scene and clip edges, read from the project as it is, so undo moves them back) and
+`trim_to`, which builds the trim moving one edge of a clip to the playhead and refuses one that
+would leave less than the minimum clip length. The editor adds an In/Out range kept beside the
+project (I, O, X clears), drawn across the timeline; ↑/↓ jump to the previous or next marker,
+range marks included; Q and W trim the selected clip's start or end to the playhead; Lift marked
+range applies the shared `lift_range` command. All are palette actions.
+
 **One inspector.** The inspector shows only what the selection is about: a recording in progress,
 the new-track chooser, a track being renamed, a clip (picked words and their sentence edits first,
 then the clip's volume, fades, link, script and track), a scene picked by its title in the story

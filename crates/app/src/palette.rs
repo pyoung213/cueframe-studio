@@ -12,6 +12,14 @@ pub enum Act {
     StepForward,
     Split,
     Delete,
+    TrimStart,
+    TrimEnd,
+    MarkIn,
+    MarkOut,
+    ClearMarks,
+    LiftMarked,
+    PreviousMark,
+    NextMark,
     Undo,
     Redo,
     NewScene,
@@ -111,6 +119,54 @@ pub const ACTIONS: &[Entry] = &[
         name: "Delete clip",
         also: "remove",
         keys: Some(named(Named::Backspace)),
+    },
+    Entry {
+        act: Act::TrimStart,
+        name: "Trim clip start to playhead",
+        also: "edge in shorten",
+        keys: Some(plain("q")),
+    },
+    Entry {
+        act: Act::TrimEnd,
+        name: "Trim clip end to playhead",
+        also: "edge out shorten",
+        keys: Some(plain("w")),
+    },
+    Entry {
+        act: Act::MarkIn,
+        name: "Mark in",
+        also: "range start set",
+        keys: Some(plain("i")),
+    },
+    Entry {
+        act: Act::MarkOut,
+        name: "Mark out",
+        also: "range end set",
+        keys: Some(plain("o")),
+    },
+    Entry {
+        act: Act::ClearMarks,
+        name: "Clear marks",
+        also: "range remove",
+        keys: Some(plain("x")),
+    },
+    Entry {
+        act: Act::LiftMarked,
+        name: "Lift marked range",
+        also: "remove cut ripple delete range",
+        keys: None,
+    },
+    Entry {
+        act: Act::PreviousMark,
+        name: "Jump to previous marker",
+        also: "go back edge scene",
+        keys: Some(named(Named::ArrowUp)),
+    },
+    Entry {
+        act: Act::NextMark,
+        name: "Jump to next marker",
+        also: "go forward edge scene",
+        keys: Some(named(Named::ArrowDown)),
     },
     Entry {
         act: Act::Undo,
@@ -247,6 +303,8 @@ pub fn label(keys: Keys) -> String {
             Named::Home => "Home",
             Named::ArrowLeft => "←",
             Named::ArrowRight => "→",
+            Named::ArrowUp => "↑",
+            Named::ArrowDown => "↓",
             Named::Backspace => "⌫",
             Named::Escape => "Esc",
             _ => "?",
@@ -296,7 +354,9 @@ mod tests {
         assert_eq!(acts("").len(), ACTIONS.len());
         assert_eq!(acts("split")[..2], [Act::Split, Act::SplitScene]);
         assert_eq!(acts("scene")[0], Act::NewScene);
-        assert_eq!(acts("cut"), vec![Act::Split]);
+        assert_eq!(acts("cut"), vec![Act::Split, Act::LiftMarked]);
+        assert_eq!(acts("trim")[..2], [Act::TrimStart, Act::TrimEnd]);
+        assert_eq!(acts("marker")[..2], [Act::PreviousMark, Act::NextMark]);
         assert_eq!(acts("LUFS"), vec![Act::CheckSound]);
         assert_eq!(acts("split scene"), vec![Act::SplitScene]);
         assert_eq!(acts("nothing like this"), vec![]);

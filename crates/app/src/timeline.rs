@@ -62,6 +62,8 @@ pub struct Timeline<'a> {
     pub px_per_s: f32,
     pub playhead: Micros,
     pub selected: Option<ClipRef>,
+    /// The marked range's in and out points, drawn on the ruler and across the lanes.
+    pub marks: (Option<Micros>, Option<Micros>),
 }
 
 #[derive(Clone, Copy)]
@@ -318,6 +320,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
         }
 
+        self.draw_marks(&mut frame, bounds.height);
         let x = self.x(self.playhead);
         frame.fill_rectangle(
             Point::new(x - 1.0, 0.0),
@@ -358,6 +361,22 @@ impl canvas::Program<Gesture> for Timeline<'_> {
 }
 
 impl Timeline<'_> {
+    fn draw_marks(&self, frame: &mut Frame, height: f32) {
+        let mark = iced::Color::from_rgb8(0xE8, 0xB3, 0x4A);
+        let tint = iced::Color { a: 0.14, ..mark };
+        if let (Some(start), Some(end)) = self.marks
+            && end > start
+        {
+            let (left, right) = (self.x(start), self.x(end));
+            frame.fill_rectangle(Point::new(left, 0.0), Size::new(right - left, height), tint);
+        }
+        for at in [self.marks.0, self.marks.1].into_iter().flatten() {
+            let x = self.x(at);
+            frame.fill_rectangle(Point::new(x, 0.0), Size::new(1.0, height), mark);
+            frame.fill_rectangle(Point::new(x - 3.0, 0.0), Size::new(7.0, 6.0), mark);
+        }
+    }
+
     fn draw_ruler(&self, frame: &mut Frame, width: f32) {
         frame.fill_rectangle(Point::ORIGIN, Size::new(width, RULER_H), style::BACKGROUND);
         let step = [1, 2, 5, 10, 15, 30, 60, 120, 300]

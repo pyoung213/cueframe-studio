@@ -165,6 +165,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// The marked range's in and out points, in timeline time.
+    marks: (Option<Micros>, Option<Micros>),
     /// The command palette's query and highlighted row, while it is open.
     palette: Option<(String, usize)>,
     /// The selected scene and the name being typed for it; a clip selection takes precedence.
@@ -304,6 +306,7 @@ impl Studio {
             story_pick: None,
             scene: None,
             palette: None,
+            marks: (None, None),
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -1011,7 +1014,12 @@ impl Studio {
         use palette::Act;
         let project = self.session.project();
         match act {
-            Act::Split | Act::Delete => self.selected.and_then(|s| self.clip(s)).is_some(),
+            Act::Split | Act::Delete | Act::TrimStart | Act::TrimEnd => {
+                self.selected.and_then(|s| self.clip(s)).is_some()
+            }
+            Act::ClearMarks => self.marks != (None, None),
+            Act::LiftMarked => self.marked_range().is_some(),
+            Act::PreviousMark | Act::NextMark => self.jump_target(act == Act::NextMark).is_some(),
             Act::Undo => self.session.can_undo(),
             Act::Redo => self.session.can_redo(),
             Act::SplitScene => project
@@ -1051,6 +1059,55 @@ impl Studio {
                 self.new_scene();
                 return Task::none();
             }
+            Act::TrimStart | Act::TrimEnd => {
+                let edge = if act == Act::TrimStart {
+                    cueframe_core::marks::Edge::Start
+                } else {
+                    cueframe_core::marks::Edge::End
+                };
+                if let Some(ClipRef { track, clip }) = self.selected {
+                    match self
+                        .session
+                        .project()
+                        .trim_to(track, clip, edge, self.playhead)
+                    {
+                        Ok(trim) => {
+                            self.command(trim);
+                        }
+                        Err(error) => self.notice = Some(error.to_string()),
+                    }
+                }
+                return Task::none();
+            }
+            Act::MarkIn | Act::MarkOut => {
+                let at = Some(self.playhead);
+                self.marks = if act == Act::MarkIn {
+                    (at, self.marks.1.filter(|&out| out > self.playhead))
+                } else {
+                    (self.marks.0.filter(|&start| start < self.playhead), at)
+                };
+                return Task::none();
+            }
+            Act::ClearMarks => {
+                self.marks = (None, None);
+                return Task::none();
+            }
+            Act::LiftMarked => {
+                if let Some((start_us, end_us)) = self.marked_range()
+                    && self
+                        .command(Command::LiftRange { start_us, end_us })
+                        .is_some()
+                {
+                    self.marks = (None, None);
+                    self.selected = None;
+                    return self.update(Message::Seek(start_us));
+                }
+                return Task::none();
+            }
+            Act::PreviousMark | Act::NextMark => match self.jump_target(act == Act::NextMark) {
+                Some(at) => Message::Seek(at),
+                None => return Task::none(),
+            },
             Act::SplitScene => {
                 if let Some(scene) = self.session.project().scene_at(self.playhead) {
                     let scene = scene.id;
@@ -1064,6 +1121,21 @@ impl Studio {
             }
         };
         self.update(message)
+    }
+
+    fn marked_range(&self) -> Option<(Micros, Micros)> {
+        match self.marks {
+            (Some(start), Some(end)) if end > start => Some((start, end)),
+            _ => None,
+        }
+    }
+
+    /// The next or previous marker: scene and clip edges from the project, plus the marks.
+    fn jump_target(&self, forward: bool) -> Option<Micros> {
+        let extra: Vec<Micros> = [self.marks.0, self.marks.1].into_iter().flatten().collect();
+        self.session
+            .project()
+            .next_mark(self.playhead, forward, &extra)
     }
 
     /// A new scene spans the selected clip, or runs from the playhead to the next scene or the
@@ -2181,6 +2253,7 @@ impl Studio {
             px_per_s: self.px_per_s,
             playhead: self.playhead,
             selected: self.selected,
+            marks: self.marks,
             thumbs: &self.thumbs,
             videos: &self.videos,
         };

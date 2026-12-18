@@ -9,6 +9,7 @@ pub mod captions;
 mod cast;
 mod command;
 mod link;
+pub mod marks;
 pub mod performance;
 mod ripple;
 mod scene;
