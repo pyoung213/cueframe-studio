@@ -26,6 +26,7 @@ mod timeline;
 mod video;
 mod visual;
 mod voices;
+mod words;
 
 use cueframe_core::{
     AssetKind, Clip, Command, CommandResult, EditError, Media, Micros, Project, TrackKind,
@@ -143,6 +144,11 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// Fingerprints of the audio files that have word timings, to tell when they went stale.
+    fingerprints: HashMap<Uuid, String>,
+    /// The asset whose words are being timed, and the last problem doing so.
+    timing_words: Option<Uuid>,
+    words_problem: Option<String>,
     /// The visible part of the timeline, in timeline pixels.
     timeline_view: (f32, f32),
 }
@@ -196,6 +202,9 @@ enum Message {
     DiscardDraft(Uuid),
     Take(take::Message),
     CheckSound,
+    TimeWords(Uuid),
+    WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
+    Fingerprinted(HashMap<Uuid, String>),
     SoundChecked(Result<cueframe_audio::analysis::Report, String>),
     Seek(Micros),
     TimelineScrolled(scrollable::Viewport),
@@ -248,12 +257,20 @@ impl Studio {
             cached_peaks: HashMap::new(),
             sound_check: None,
             checking_sound: false,
+            fingerprints: HashMap::new(),
+            timing_words: None,
+            words_problem: None,
             timeline_view: (0.0, 1600.0),
         };
         let load = studio.load_audio();
+        let words = studio.check_words();
         (
             studio,
-            Task::batch([load, Task::perform(engine::start(), Message::EngineStarted)]),
+            Task::batch([
+                load,
+                words,
+                Task::perform(engine::start(), Message::EngineStarted),
+            ]),
         )
     }
 
@@ -662,6 +679,40 @@ impl Studio {
                     Message::SoundChecked,
                 );
             }
+            Message::TimeWords(asset) => {
+                let Some(found) = self.session.project().asset(asset).cloned() else {
+                    return Task::none();
+                };
+                // Generated narration is aligned to its own script; recordings to what was heard.
+                let script = self
+                    .session
+                    .project()
+                    .tracks
+                    .iter()
+                    .flat_map(|t| &t.clips)
+                    .find(|c| c.asset_id == asset)
+                    .and_then(|c| c.performance.as_ref())
+                    .map(cueframe_core::Performance::plain_text);
+                self.timing_words = Some(asset);
+                self.words_problem = None;
+                let dir = self.session.dir().to_path_buf();
+                return Task::perform(words::time(dir, found, script), move |result| {
+                    Message::WordsTimed(asset, result)
+                });
+            }
+            Message::WordsTimed(asset, result) => {
+                self.timing_words = None;
+                let saved = result.and_then(|alignment| {
+                    let fingerprint = alignment.fingerprint.clone();
+                    self.session
+                        .edit(None, |project| project.set_alignment(asset, alignment))
+                        .map_err(|e| e.to_string())?;
+                    self.fingerprints.insert(asset, fingerprint);
+                    Ok(())
+                });
+                self.words_problem = saved.err();
+            }
+            Message::Fingerprinted(found) => self.fingerprints.extend(found),
             Message::SoundChecked(report) => {
                 self.checking_sound = false;
                 self.sound_check = Some(report);
@@ -845,10 +896,29 @@ impl Studio {
         self.selected = None;
         self.playhead = 0;
         self.page = Page::Editor;
-        self.load_audio()
+        self.fingerprints.clear();
+        self.timing_words = None;
+        self.words_problem = None;
+        Task::batch([self.load_audio(), self.check_words()])
     }
 
     /// Decodes every sound in the library that is not loaded yet, off the UI thread.
+    /// Fingerprints the audio behind stored word timings, so stale ones are shown as stale.
+    fn check_words(&self) -> Task<Message> {
+        let project = self.session.project();
+        let files: Vec<_> = project
+            .alignments
+            .keys()
+            .filter(|id| !self.fingerprints.contains_key(id))
+            .filter_map(|id| project.asset(*id))
+            .map(|a| (a.id, store::media_path(self.session.dir(), a)))
+            .collect();
+        if files.is_empty() {
+            return Task::none();
+        }
+        Task::perform(words::fingerprints(files), Message::Fingerprinted)
+    }
+
     fn load_audio(&mut self) -> Task<Message> {
         let wanted: Vec<_> = self
             .session
@@ -1983,6 +2053,43 @@ impl Studio {
         panel.into()
     }
 
+    /// The clip's word timings: how many, whether they still match the audio, and a way to time
+    /// them (again).
+    fn words_row(&self, asset: Uuid) -> Element<'_, Message> {
+        let project = self.session.project();
+        let stored = project.alignments.get(&asset);
+        let fingerprint = self.fingerprints.get(&asset);
+        let status = match (stored, fingerprint) {
+            _ if self.timing_words == Some(asset) => "Listening for words…".to_owned(),
+            (None, _) => "No word timings yet".to_owned(),
+            (Some(alignment), Some(f)) if *f == alignment.fingerprint => words::summary(alignment),
+            (Some(_), Some(_)) => "The audio changed; time the words again".to_owned(),
+            (Some(alignment), None) => words::summary(alignment),
+        };
+        let mut status = column![style::label(status)];
+        if let Some(problem) = &self.words_problem {
+            status = status.push(style::label(problem.as_str()));
+        }
+        let ready = self.timing_words.is_none() && matches!(self.engine, EngineState::Ready);
+        row![
+            text("Words").size(13).width(Length::Fixed(64.0)),
+            status.width(Length::Fill),
+            button(
+                text(if stored.is_some() {
+                    "Time again"
+                } else {
+                    "Time words"
+                })
+                .size(12)
+            )
+            .style(style::ghost)
+            .on_press_maybe(ready.then_some(Message::TimeWords(asset))),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
+        .into()
+    }
+
     fn link_row<'a>(
         &'a self,
         track: &'a cueframe_core::Track,
@@ -2072,6 +2179,9 @@ impl Studio {
         }
         if let Some(linked) = self.link_row(track, clip) {
             parts = parts.push(linked);
+        }
+        if track.kind.media() == Media::Audio {
+            parts = parts.push(self.words_row(clip.asset_id));
         }
         if let Some(performance) = &clip.performance {
             let words: String = performance.plain_text().chars().take(220).collect();

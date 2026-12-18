@@ -187,6 +187,19 @@ neither changes anything. `undo`, `redo`, `promote_draft`, `save_checkpoint` and
 `list_checkpoints` only read. The top bar shows each pending agent draft with Accept and
 Discard; a draft forked before later live changes is marked outdated and cannot be accepted.
 
+**Word timings.** `cueframe-core::align` maps the words of a passage's text (byte ranges; letters,
+digits and combining marks, with inner apostrophes and hyphens) to times in its audio file, never
+the timeline. `align` finds the cheapest edit between the text's words and the recogniser's timed
+words, so repeated words keep their order; exact matches are `heard`, words heard differently keep
+that time as `uncertain`, unheard words between two timed ones share the gap as `uncertain`, and
+words with no timed neighbour on a side are `unavailable`. Times are forced forward. Alignments
+live in `Project.alignments` by asset (schema 9) with a fingerprint of the audio bytes;
+`Project::alignment(asset, fingerprint)` returns nothing once the audio no longer matches, and the
+clip inspector says so. **Time words** in the clip inspector sends the audio to Voicebox's
+OpenAI-style transcription with word timestamps (`words.rs`), aligns generated narration to its own
+script and recordings to what was heard, and stores the result as one undoable change. Pauses are
+gaps of at least 250 ms between timed words.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

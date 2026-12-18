@@ -653,6 +653,21 @@ fn projects_before_scenes_open_with_none() {
     assert_eq!(migrated.schema_version, SCHEMA_VERSION);
 }
 
+#[test]
+fn schema_8_projects_open_without_word_timings_and_save_as_9() {
+    let (project, _, _) = project_with_narration_clip();
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 8.into();
+    assert!(
+        old.get("alignments").is_none(),
+        "empty timings are not written"
+    );
+    let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert!(migrated.alignments.is_empty());
+    let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
+    assert_eq!(saved["schema_version"], 9);
+}
+
 /// A picture clip at 2 s with its sound linked, whose source starts 1 s later.
 fn linked_pair() -> (Project, ClipAt, ClipAt) {
     let (mut project, narration, sound) = project_with_narration_clip();

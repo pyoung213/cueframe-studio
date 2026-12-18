@@ -331,6 +331,44 @@ pub async fn transcribe(path: PathBuf) -> Result<String, String> {
     Ok(transcript.text.trim().to_owned())
 }
 
+/// The words heard in a recording, each with its time in the file.
+pub async fn transcribe_words(path: PathBuf) -> Result<Vec<cueframe_core::align::Heard>, String> {
+    #[derive(Deserialize)]
+    struct Timed {
+        word: String,
+        start: f64,
+        end: f64,
+    }
+    #[derive(Deserialize)]
+    struct Transcript {
+        #[serde(default)]
+        words: Vec<Timed>,
+    }
+    let form = reqwest::multipart::Form::new()
+        .part("file", file_part(&path)?)
+        .text("model", "whisper-1")
+        .text("response_format", "verbose_json")
+        .text("timestamp_granularities[]", "word");
+    let request = reqwest::Client::new()
+        .post(format!("{BASE}/v1/audio/transcriptions"))
+        .multipart(form);
+    let transcript: Transcript = send(request)
+        .await?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let micros = |s: f64| (s.max(0.0) * 1e6).round() as u64;
+    Ok(transcript
+        .words
+        .into_iter()
+        .map(|w| cueframe_core::align::Heard {
+            word: w.word,
+            start_us: micros(w.start),
+            end_us: micros(w.end.max(w.start)),
+        })
+        .collect())
+}
+
 /// Fixes misheard words and punctuation with the hosted language model, keeping every word.
 pub async fn correct(text: String) -> Result<String, String> {
     #[derive(Deserialize)]

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 use uuid::Uuid;
 
+pub mod align;
 mod cast;
 mod command;
 mod link;
@@ -20,7 +21,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 8;
+pub const SCHEMA_VERSION: u32 = 9;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -351,6 +352,9 @@ pub struct Project {
     /// Named story ranges in start order. Files before schema 5 have none.
     #[serde(default)]
     pub scenes: Vec<Scene>,
+    /// Word timings by audio asset. Schema 9 added them.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub alignments: std::collections::BTreeMap<Uuid, align::Alignment>,
 }
 
 impl Project {
@@ -370,6 +374,7 @@ impl Project {
             ],
             assets: Vec::new(),
             scenes: Vec::new(),
+            alignments: std::collections::BTreeMap::new(),
         }
     }
 
@@ -555,6 +560,7 @@ impl Project {
         }
         self.validate_cast()?;
         self.validate_scenes()?;
+        self.validate_alignments()?;
         let mut ids = std::collections::HashSet::new();
         if self.assets.len() > MAX_ASSETS {
             return invalid("A project holds up to 10,000 media files.");
@@ -625,8 +631,8 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes, 6 clip links, 7 video assets and 8 their sound; older projects
-        // have none of them.
+        // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound and 9 word timings;
+        // older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)
