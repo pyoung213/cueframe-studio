@@ -57,6 +57,13 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   after cleanup. The engine removes interrupted trials on startup. Cleanup checks ownership
   under a SQLite write lock so it cannot delete an already published profile.
 
+**Session.** `session.rs` owns the open project: its directory, undo and redo history, the
+pending slider gesture, the last save result and a revision number. Every change, undo and redo
+goes through it, saves once, bumps the revision and sends a `Change` (revision and any save
+error) to each subscriber. An edit or batch that names an older revision than the current one is
+refused as stale and changes nothing; the live editor passes no revision. Pages never mutate the
+project directly.
+
 **Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
 refused on open and never rewritten.

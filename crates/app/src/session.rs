@@ -1,0 +1,349 @@
+//! The open project's one owner: every change goes through here, gets a new revision, joins the
+//! undo history, saves once and tells every subscriber. Callers that saw an older revision are
+//! refused instead of overwriting a change they never saw.
+
+use cueframe_core::{BatchError, Command, CommandResult, EditError, Project};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+
+const HISTORY: usize = 200;
+
+/// Sent to subscribers after every change that reached the project.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    pub revision: u64,
+    /// Why the change could not be written to disk, if it could not.
+    pub save_error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code, reason = "batches arrive with the MCP server (#11)")]
+pub enum SessionError {
+    /// The caller edited from an older revision; nothing changed.
+    Stale {
+        expected: u64,
+        current: u64,
+    },
+    Edit(EditError),
+    Batch(BatchError),
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stale { expected, current } => write!(
+                f,
+                "The project changed since revision {expected}; it is now at {current}. Read it again and retry."
+            ),
+            Self::Edit(error) => error.fmt(f),
+            Self::Batch(error) => error.fmt(f),
+        }
+    }
+}
+
+type Save = fn(&Path, &Project) -> Result<(), String>;
+
+pub struct Session {
+    dir: PathBuf,
+    project: Project,
+    revision: u64,
+    history: Vec<Project>,
+    future: Vec<Project>,
+    /// The project before a slider or knob drag began.
+    gesture: Option<Project>,
+    saved: Result<(), String>,
+    subscribers: Vec<mpsc::Sender<Change>>,
+    save: Save,
+}
+
+impl Session {
+    pub fn new(dir: PathBuf, project: Project) -> Self {
+        Self::with_save(dir, project, crate::store::save)
+    }
+
+    fn with_save(dir: PathBuf, project: Project, save: Save) -> Self {
+        Self {
+            dir,
+            project,
+            revision: 1,
+            history: Vec::new(),
+            future: Vec::new(),
+            gesture: None,
+            saved: Ok(()),
+            subscribers: Vec::new(),
+            save,
+        }
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub fn saved(&self) -> &Result<(), String> {
+        &self.saved
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.future.is_empty()
+    }
+
+    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
+    pub fn subscribe(&mut self) -> mpsc::Receiver<Change> {
+        let (sender, receiver) = mpsc::channel();
+        self.subscribers.push(sender);
+        receiver
+    }
+
+    /// Opens another project in place of this one, keeping subscribers.
+    pub fn open(&mut self, dir: PathBuf, project: Project) {
+        self.dir = dir;
+        self.project = project;
+        self.history.clear();
+        self.future.clear();
+        self.gesture = None;
+        self.saved = Ok(());
+        self.announce();
+    }
+
+    fn check(&self, expected: Option<u64>) -> Result<(), SessionError> {
+        match expected {
+            Some(expected) if expected != self.revision => Err(SessionError::Stale {
+                expected,
+                current: self.revision,
+            }),
+            _ => Ok(()),
+        }
+    }
+
+    /// Applies a change as one undo step. `expected` is the revision the caller last saw;
+    /// `None` means the caller is the live editor and always current.
+    pub fn edit<T>(
+        &mut self,
+        expected: Option<u64>,
+        change: impl FnOnce(&mut Project) -> Result<T, EditError>,
+    ) -> Result<T, SessionError> {
+        self.check(expected)?;
+        self.finish_gesture();
+        let mut draft = self.project.clone();
+        let value = change(&mut draft).map_err(SessionError::Edit)?;
+        let before = std::mem::replace(&mut self.project, draft);
+        self.commit(before);
+        Ok(value)
+    }
+
+    pub fn apply(
+        &mut self,
+        expected: Option<u64>,
+        command: Command,
+    ) -> Result<CommandResult, SessionError> {
+        self.edit(expected, |project| project.apply(command))
+    }
+
+    /// Applies commands in order as one change and one undo step, or none of them.
+    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
+    pub fn apply_batch(
+        &mut self,
+        expected: Option<u64>,
+        commands: Vec<Command>,
+    ) -> Result<Vec<CommandResult>, SessionError> {
+        self.check(expected)?;
+        self.finish_gesture();
+        let mut draft = self.project.clone();
+        let results = draft.apply_batch(commands).map_err(SessionError::Batch)?;
+        let before = std::mem::replace(&mut self.project, draft);
+        self.commit(before);
+        Ok(results)
+    }
+
+    /// A live slider or knob change: shown at once, saved and added to history on release.
+    pub fn adjust(
+        &mut self,
+        change: impl FnOnce(&mut Project) -> Result<(), EditError>,
+    ) -> Result<(), EditError> {
+        let mut draft = self.project.clone();
+        change(&mut draft)?;
+        let before = std::mem::replace(&mut self.project, draft);
+        self.gesture.get_or_insert(before);
+        Ok(())
+    }
+
+    pub fn finish_gesture(&mut self) {
+        if let Some(before) = self.gesture.take() {
+            self.commit(before);
+        }
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.finish_gesture();
+        let Some(previous) = self.history.pop() else {
+            return false;
+        };
+        self.future
+            .push(std::mem::replace(&mut self.project, previous));
+        self.persist();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.finish_gesture();
+        let Some(next) = self.future.pop() else {
+            return false;
+        };
+        self.history
+            .push(std::mem::replace(&mut self.project, next));
+        self.persist();
+        true
+    }
+
+    fn commit(&mut self, before: Project) {
+        if before == self.project {
+            return;
+        }
+        self.history.push(before);
+        if self.history.len() > HISTORY {
+            self.history.remove(0);
+        }
+        self.future.clear();
+        self.persist();
+    }
+
+    fn persist(&mut self) {
+        self.saved = (self.save)(&self.dir, &self.project);
+        self.announce();
+    }
+
+    fn announce(&mut self) {
+        self.revision += 1;
+        let change = Change {
+            revision: self.revision,
+            save_error: self.saved.clone().err(),
+        };
+        self.subscribers
+            .retain(|subscriber| subscriber.send(change.clone()).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cueframe_core::{Clip, Media, Micros};
+    use std::cell::Cell;
+    use uuid::Uuid;
+
+    const S: Micros = 1_000_000;
+
+    thread_local! {
+        static SAVES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[allow(clippy::unnecessary_wraps, reason = "matches the save signature")]
+    fn counted(_: &Path, _: &Project) -> Result<(), String> {
+        SAVES.set(SAVES.get() + 1);
+        Ok(())
+    }
+
+    fn failing(_: &Path, _: &Project) -> Result<(), String> {
+        Err("Could not save: disk full".into())
+    }
+
+    fn session(save: Save) -> (Session, Uuid, Uuid) {
+        let mut project = Project::new("Session");
+        let track = project.tracks[1].id;
+        let clip = project
+            .insert_clip(track, Media::Audio, Clip::new(Uuid::new_v4(), 0, 0, 10 * S))
+            .unwrap();
+        (
+            Session::with_save(PathBuf::new(), project, save),
+            track,
+            clip,
+        )
+    }
+
+    #[test]
+    fn a_batch_saves_once_and_every_subscriber_sees_the_new_revision() {
+        SAVES.set(0);
+        let (mut session, track, clip) = session(counted);
+        let (first, second) = (session.subscribe(), session.subscribe());
+        let right = Uuid::new_v4();
+        let start = session.revision();
+        session
+            .apply_batch(
+                Some(start),
+                vec![
+                    Command::Split {
+                        track,
+                        clip,
+                        at_us: 4 * S,
+                        right: Some(right),
+                    },
+                    Command::Delete { track, clip: right },
+                ],
+            )
+            .unwrap();
+        assert_eq!(SAVES.get(), 1);
+        let expected = Change {
+            revision: start + 1,
+            save_error: None,
+        };
+        assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![expected.clone()]);
+        assert_eq!(second.try_iter().collect::<Vec<_>>(), vec![expected]);
+        assert!(session.undo());
+        assert_eq!(session.project().tracks[1].clips.len(), 1);
+    }
+
+    #[test]
+    fn an_edit_from_before_an_undo_is_refused() {
+        let (mut session, track, _) = session(counted);
+        let seen = session.revision();
+        session
+            .apply(Some(seen), Command::Mute { track, muted: true })
+            .unwrap();
+        session.undo();
+        let before = session.project().clone();
+        let stale = session.apply(Some(seen + 1), Command::Mute { track, muted: true });
+        assert!(matches!(stale, Err(SessionError::Stale { .. })));
+        assert_eq!(session.project(), &before);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_to_subscribers() {
+        let (mut session, track, _) = session(failing);
+        let changes = session.subscribe();
+        session
+            .apply(None, Command::Mute { track, muted: true })
+            .unwrap();
+        assert!(session.saved().is_err());
+        let change = changes.try_recv().unwrap();
+        assert_eq!(
+            change.save_error.as_deref(),
+            Some("Could not save: disk full")
+        );
+    }
+
+    #[test]
+    fn a_drag_is_one_undo_step() {
+        let (mut session, track, _) = session(counted);
+        for gain_db in [-3.0, -6.0, -9.0] {
+            session
+                .adjust(|p| p.apply(Command::TrackGain { track, gain_db }).map(drop))
+                .unwrap();
+        }
+        session.finish_gesture();
+        assert!(session.undo());
+        assert_eq!(session.project().tracks[1].gain_db, 0.0);
+        assert!(!session.can_undo());
+    }
+}

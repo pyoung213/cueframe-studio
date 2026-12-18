@@ -12,6 +12,7 @@ mod new_voice;
 mod record;
 mod sample_trim;
 mod script;
+mod session;
 mod store;
 mod style;
 mod timeline;
@@ -34,7 +35,6 @@ use std::time::{Duration, Instant};
 use timeline::{ClipRef, Gesture, LANE_H, Timeline};
 use uuid::Uuid;
 
-const HISTORY: usize = 200;
 const IMAGE_US: Micros = 5_000_000;
 
 fn main() -> iced::Result {
@@ -97,13 +97,7 @@ struct Playing {
 type Imported = Result<(cueframe_core::Asset, Option<Arc<Pcm>>), String>;
 
 struct Studio {
-    dir: PathBuf,
-    project: Project,
-    history: Vec<Project>,
-    future: Vec<Project>,
-    /// The project before a slider drag began.
-    before: Option<Project>,
-    saved: Result<(), String>,
+    session: session::Session,
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -176,12 +170,7 @@ impl Studio {
             },
         };
         let mut studio = Self {
-            dir,
-            project,
-            history: Vec::new(),
-            future: Vec::new(),
-            before: None,
-            saved: Ok(()),
+            session: session::Session::new(dir, project),
             audio: mixer::Audio::new(),
             loading: HashSet::new(),
             page: Page::Editor,
@@ -239,19 +228,19 @@ impl Studio {
                 let (task, event) = self.narration.update(message);
                 match event {
                     Some(narration::Event::SaveTurn) => {
-                        let before = self.project.clone();
-                        match self.narration.save_turn(&mut self.project) {
-                            Ok(()) => self.commit(before),
-                            Err(error) => {
-                                self.project = before;
-                                self.notice = Some(error.to_string());
-                            }
+                        let narration = &mut self.narration;
+                        match self
+                            .session
+                            .edit(None, |project| narration.save_turn(project))
+                        {
+                            Ok(()) => self.restart(),
+                            Err(error) => self.notice = Some(error.to_string()),
                         }
                     }
                     Some(narration::Event::OpenTurn(id)) => {
                         return self
                             .narration
-                            .open_turn(id, &self.project, &self.voices.profiles)
+                            .open_turn(id, self.session.project(), &self.voices.profiles)
                             .map(Message::Narration);
                     }
                     Some(narration::Event::Reorder(turn, index)) => {
@@ -304,21 +293,24 @@ impl Studio {
             }
             Message::Import => return self.import(),
             Message::Imported(results) => {
-                let before = self.project.clone();
-                for result in results {
-                    let added = result.and_then(|(asset, pcm)| {
-                        let id = asset.id;
-                        self.project.add_asset(asset).map_err(|e| e.to_string())?;
-                        if let Some(pcm) = pcm {
-                            self.audio.insert(id, pcm);
-                        }
-                        Ok(())
-                    });
-                    if let Err(error) = added {
-                        self.notice = Some(error);
+                let mut failed = None;
+                let mut decoded = Vec::new();
+                self.edit(|project| {
+                    for result in results {
+                        let added = result.and_then(|(asset, pcm)| {
+                            let id = asset.id;
+                            project.add_asset(asset).map_err(|e| e.to_string())?;
+                            decoded.extend(pcm.map(|pcm| (id, pcm)));
+                            Ok(())
+                        });
+                        failed = added.err().or(failed.take());
                     }
+                    Ok(())
+                });
+                self.audio.extend(decoded);
+                if failed.is_some() {
+                    self.notice = failed;
                 }
-                self.commit(before);
             }
             Message::Add(asset, kind) => self.add_to_timeline(asset, kind),
             Message::PlayPause => {
@@ -333,8 +325,8 @@ impl Studio {
                 if let Some(playing) = &self.playing {
                     let elapsed = playing.started.elapsed().as_micros() as Micros;
                     self.playhead = playing.from + elapsed;
-                    if self.playhead >= self.project.duration_us() {
-                        self.playhead = self.project.duration_us();
+                    if self.playhead >= self.session.project().duration_us() {
+                        self.playhead = self.session.project().duration_us();
                         self.stop();
                     }
                 }
@@ -361,26 +353,21 @@ impl Studio {
                 }
             }
             Message::Undo => {
-                if let Some(previous) = self.history.pop() {
-                    self.future
-                        .push(std::mem::replace(&mut self.project, previous));
+                if self.session.undo() {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
             }
             Message::Redo => {
-                if let Some(next) = self.future.pop() {
-                    self.history
-                        .push(std::mem::replace(&mut self.project, next));
+                if self.session.redo() {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
             }
             Message::Adjust(adjust) => self.adjust(adjust),
             Message::AdjustDone => {
-                if let Some(before) = self.before.take() {
-                    self.commit(before);
-                }
+                self.session.finish_gesture();
+                self.restart();
             }
             Message::TrackEditor(editor) => {
                 self.adding_track = false;
@@ -399,7 +386,7 @@ impl Studio {
                     self.track_editor = result
                         .created
                         .first()
-                        .and_then(|id| self.project.track(*id).ok())
+                        .and_then(|id| self.session.project().track(*id).ok())
                         .map(|track| (track.id, track.name.clone()));
                 }
             }
@@ -408,7 +395,7 @@ impl Studio {
                 self.restart();
             }
             Message::Mute(track) => {
-                if let Ok(lane) = self.project.track(track) {
+                if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
                         track,
                         muted: !lane.muted,
@@ -429,9 +416,9 @@ impl Studio {
                 }
             }
             Message::Export => {
-                let dir = store::exports_dir(&self.dir);
+                let dir = store::exports_dir(self.session.dir());
                 let _ = std::fs::create_dir_all(&dir);
-                let name = format!("{}.wav", self.project.title);
+                let name = format!("{}.wav", self.session.project().title);
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
@@ -449,7 +436,7 @@ impl Studio {
             Message::ExportTo(Some(path)) => {
                 self.exporting = true;
                 let solo = self.solo;
-                let project = self.project.clone();
+                let project = self.session.project().clone();
                 let audio = self.audio.clone();
                 return Task::perform(
                     async move {
@@ -499,7 +486,7 @@ impl Studio {
     }
 
     fn import(&self) -> Task<Message> {
-        let dir = self.dir.clone();
+        let dir = self.session.dir().to_path_buf();
         Task::perform(
             async move {
                 let Some(files) = rfd::AsyncFileDialog::new()
@@ -549,34 +536,30 @@ impl Studio {
 
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
         self.stop();
-        self.dir = dir;
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
-        self.project = project;
+        self.session.open(dir, project);
         self.solo = None;
         self.track_editor = None;
         self.adding_track = false;
-        self.history.clear();
-        self.future.clear();
-        self.before = None;
         self.audio.clear();
         self.loading.clear();
         self.selected = None;
         self.playhead = 0;
         self.page = Page::Editor;
-        self.saved = Ok(());
         self.load_audio()
     }
 
     /// Decodes every sound in the library that is not loaded yet, off the UI thread.
     fn load_audio(&mut self) -> Task<Message> {
         let wanted: Vec<_> = self
-            .project
+            .session
+            .project()
             .assets
             .iter()
             .filter(|a| a.kind == AssetKind::Audio)
             .filter(|a| !self.audio.contains_key(&a.id) && !self.loading.contains(&a.id))
-            .map(|a| (a.id, store::media_path(&self.dir, a)))
+            .map(|a| (a.id, store::media_path(self.session.dir(), a)))
             .collect();
         let mut tasks = Vec::new();
         for (id, path) in wanted {
@@ -594,54 +577,42 @@ impl Studio {
     }
 
     fn clip(&self, at: ClipRef) -> Option<(&cueframe_core::Track, &Clip)> {
-        let track = self.project.tracks.iter().find(|t| t.id == at.track)?;
+        let track = self
+            .session
+            .project()
+            .tracks
+            .iter()
+            .find(|t| t.id == at.track)?;
         Some((track, track.clips.iter().find(|c| c.id == at.clip)?))
     }
 
     /// Applies a change as one undo step, or explains why it was refused.
     fn edit<T>(&mut self, change: impl FnOnce(&mut Project) -> Result<T, EditError>) -> Option<T> {
-        let before = self.project.clone();
-        match change(&mut self.project) {
+        match self.session.edit(None, change) {
             Ok(value) => {
-                self.commit(before);
+                self.restart();
                 Some(value)
             }
             Err(error) => {
-                self.project = before;
                 self.notice = Some(error.to_string());
                 None
             }
         }
     }
 
-    fn commit(&mut self, before: Project) {
-        if before == self.project {
-            return;
-        }
-        self.history.push(before);
-        if self.history.len() > HISTORY {
-            self.history.remove(0);
-        }
-        self.future.clear();
-        self.saved = store::save(&self.dir, &self.project);
-        self.restart();
-    }
-
     fn after_history(&mut self) {
-        self.solo = self.solo.filter(|id| self.project.track(*id).is_ok());
+        self.solo = self
+            .solo
+            .filter(|id| self.session.project().track(*id).is_ok());
         self.track_editor = None;
         self.adding_track = false;
         if self.selected.is_some_and(|s| self.clip(s).is_none()) {
             self.selected = None;
         }
-        self.saved = store::save(&self.dir, &self.project);
         self.restart();
     }
 
     fn adjust(&mut self, adjust: Adjust) {
-        if self.before.is_none() {
-            self.before = Some(self.project.clone());
-        }
         let command = match adjust {
             Adjust::ClipGain(gain_db) => {
                 let Some(ClipRef { track, clip }) = self.selected else {
@@ -675,7 +646,7 @@ impl Studio {
             }
             Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
             Adjust::Tone(track, knob, value) => {
-                let Ok(lane) = self.project.track(track) else {
+                let Ok(lane) = self.session.project().track(track) else {
                     return;
                 };
                 let mut tone = lane.tone;
@@ -688,19 +659,36 @@ impl Studio {
                 Command::Tone { track, tone }
             }
             Adjust::Title(title) => {
-                if !title.trim().is_empty() {
-                    self.project.title = title.chars().take(200).collect();
+                if title.trim().is_empty() {
+                    return;
                 }
+                let title: String = title.chars().take(200).collect();
+                let _ = self.session.adjust(|project| {
+                    project.title = title;
+                    Ok(())
+                });
                 return;
             }
         };
-        if let Err(error) = self.project.apply(command) {
+        if let Err(error) = self
+            .session
+            .adjust(|project| project.apply(command).map(drop))
+        {
             self.notice = Some(error.to_string());
         }
     }
 
     fn command(&mut self, command: Command) -> Option<CommandResult> {
-        self.edit(|project| project.apply(command))
+        match self.session.apply(None, command) {
+            Ok(result) => {
+                self.restart();
+                Some(result)
+            }
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                None
+            }
+        }
     }
 
     fn gesture(&mut self, gesture: Gesture) {
@@ -747,7 +735,7 @@ impl Studio {
 
     /// The first free spot on a track at or after `at` for something `len` long.
     fn free_start(&self, track: Uuid, at: Micros, len: Micros) -> Micros {
-        let Ok(track) = self.project.track(track) else {
+        let Ok(track) = self.session.project().track(track) else {
             return at;
         };
         let clashes = track
@@ -758,11 +746,12 @@ impl Studio {
     }
 
     fn add_to_timeline(&mut self, asset: Uuid, kind: TrackKind) {
-        let Some(found) = self.project.asset(asset).cloned() else {
+        let Some(found) = self.session.project().asset(asset).cloned() else {
             return;
         };
         let Some(track) = self
-            .project
+            .session
+            .project()
             .tracks
             .iter()
             .find(|t| t.kind == kind)
@@ -813,12 +802,12 @@ impl Studio {
         } else {
             role_name
         };
-        let role = self
-            .narration
-            .role
-            .clone()
-            .unwrap_or_else(|| self.project.speaker_for_take(role_name, &voice.id));
-        let (asset, pcm) = match store::add_wav(&self.dir, &name, audio) {
+        let role = self.narration.role.clone().unwrap_or_else(|| {
+            self.session
+                .project()
+                .speaker_for_take(role_name, &voice.id)
+        });
+        let (asset, pcm) = match store::add_wav(self.session.dir(), &name, audio) {
             Ok(stored) => stored,
             Err(error) => {
                 self.notice = Some(error);
@@ -826,7 +815,7 @@ impl Studio {
             }
         };
         let id = asset.id;
-        let path = store::media_path(&self.dir, &asset);
+        let path = store::media_path(self.session.dir(), &asset);
         let mut take = Clip::new(id, self.playhead, 0, asset.duration_us.unwrap_or_default());
         take.performance = Some(performance);
         take.voice_id = Some(voice.id.clone());
@@ -881,10 +870,15 @@ impl Studio {
     }
 
     fn play(&mut self) {
-        if self.playhead >= self.project.duration_us() {
+        if self.playhead >= self.session.project().duration_us() {
             self.playhead = 0;
         }
-        let mix = mixer::Mix::new(&self.project, &self.audio, self.playhead, self.solo);
+        let mix = mixer::Mix::new(
+            self.session.project(),
+            &self.audio,
+            self.playhead,
+            self.solo,
+        );
         let from = self.playhead;
         let Some(speaker) = self.speaker() else {
             return;
@@ -935,11 +929,14 @@ impl Studio {
             Page::Media => self.media(),
             Page::Narration => self
                 .narration
-                .view(&self.voices.profiles, &self.project)
+                .view(&self.voices.profiles, self.session.project())
                 .map(Message::Narration),
             Page::Voices => self
                 .voices
-                .view(matches!(self.engine, EngineState::Ready), &self.project)
+                .view(
+                    matches!(self.engine, EngineState::Ready),
+                    self.session.project(),
+                )
                 .map(Message::Voices),
             Page::Projects => self.projects(),
         };
@@ -971,7 +968,7 @@ impl Studio {
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
-        let saved = match &self.saved {
+        let saved = match self.session.saved() {
             Ok(()) => style::label("Saved"),
             Err(error) => text(error).size(12).color(style::DANGER).into(),
         };
@@ -983,16 +980,16 @@ impl Studio {
                     background: Some(Background::Color(style::LINE)),
                     ..container::Style::default()
                 }),
-                button(text(&self.project.title).size(14))
+                button(text(&self.session.project().title).size(14))
                     .style(style::nav(self.page == Page::Projects))
                     .on_press(Message::Page(Page::Projects)),
                 Space::new().width(Length::Fill),
                 button(text("Undo").size(13))
                     .style(style::ghost)
-                    .on_press_maybe((!self.history.is_empty()).then_some(Message::Undo)),
+                    .on_press_maybe(self.session.can_undo().then_some(Message::Undo)),
                 button(text("Redo").size(13))
                     .style(style::ghost)
-                    .on_press_maybe((!self.future.is_empty()).then_some(Message::Redo)),
+                    .on_press_maybe(self.session.can_redo().then_some(Message::Redo)),
                 saved,
                 button(
                     text(if self.exporting {
@@ -1023,7 +1020,13 @@ impl Studio {
                 .style(style::nav(self.page == page))
                 .on_press(Message::Page(page))
         };
-        let clips: usize = self.project.tracks.iter().map(|t| t.clips.len()).sum();
+        let clips: usize = self
+            .session
+            .project()
+            .tracks
+            .iter()
+            .map(|t| t.clips.len())
+            .sum();
         let stat = |name, value: String| {
             row![
                 text(name).size(13).color(style::MUTED).width(Length::Fill),
@@ -1038,10 +1041,12 @@ impl Studio {
         container(
             column![
                 column![
-                    text(&self.project.title).size(15).font(style::BOLD),
+                    text(&self.session.project().title)
+                        .size(15)
+                        .font(style::BOLD),
                     style::label(format!(
                         "{} · {} clips",
-                        style::time(self.project.duration_us()),
+                        style::time(self.session.project().duration_us()),
                         clips
                     )),
                 ]
@@ -1053,8 +1058,8 @@ impl Studio {
                 nav("Voices", Page::Voices),
                 Space::new().height(18),
                 style::label("PROJECT"),
-                stat("Media", self.project.assets.len().to_string()),
-                stat("Tracks", self.project.tracks.len().to_string()),
+                stat("Media", self.session.project().assets.len().to_string()),
+                stat("Tracks", self.session.project().tracks.len().to_string()),
                 stat("Voices", self.voices.profiles.len().to_string()),
                 Space::new().height(Length::Fill),
                 row![
@@ -1090,7 +1095,8 @@ impl Studio {
                         .on_press(Message::Solo(track.id)),
                 );
         }
-        let color = timeline::speaker_color(&self.project, track.speaker_id).unwrap_or(style::TEXT);
+        let color = timeline::speaker_color(self.session.project(), track.speaker_id)
+            .unwrap_or(style::TEXT);
         let name = button(
             text(&track.name)
                 .size(13)
@@ -1110,7 +1116,7 @@ impl Studio {
 
     fn editor(&self) -> Element<'_, Message> {
         let program = Timeline {
-            project: &self.project,
+            project: self.session.project(),
             audio: &self.audio,
             px_per_s: self.px_per_s,
             playhead: self.playhead,
@@ -1119,7 +1125,7 @@ impl Studio {
         let (width, height) = (program.width(), program.height());
         let lanes =
             Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
-        let headers = self.project.tracks.iter().fold(
+        let headers = self.session.project().tracks.iter().fold(
             column![
                 button(text("+ Track").size(12))
                     .style(style::ghost)
@@ -1153,7 +1159,7 @@ impl Studio {
             text(format!(
                 "{} / {}",
                 style::time(self.playhead),
-                style::time(self.project.duration_us())
+                style::time(self.session.project().duration_us())
             ))
             .size(13),
             Space::new().width(Length::Fill),
@@ -1185,16 +1191,17 @@ impl Studio {
 
     fn preview_view(&self) -> Element<'_, Message> {
         let picture = self
-            .project
+            .session
+            .project()
             .tracks
             .iter()
             .filter(|t| t.kind == TrackKind::Video)
             .flat_map(|t| &t.clips)
             .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())
-            .and_then(|c| self.project.asset(c.asset_id))
+            .and_then(|c| self.session.project().asset(c.asset_id))
             .filter(|a| a.kind == AssetKind::Image);
         let content: Element<'_, Message> = match picture {
-            Some(asset) => image(store::media_path(&self.dir, asset))
+            Some(asset) => image(store::media_path(self.session.dir(), asset))
                 .content_fit(iced::ContentFit::Contain)
                 .width(Length::Fill)
                 .height(Length::Fill)
@@ -1251,7 +1258,12 @@ impl Studio {
                     .on_press(Message::TrackEditor(None)),
             )
         } else if let Some((id, name)) = &self.track_editor
-            && let Some(index) = self.project.tracks.iter().position(|track| track.id == *id)
+            && let Some(index) = self
+                .session
+                .project()
+                .tracks
+                .iter()
+                .position(|track| track.id == *id)
         {
             let track = *id;
             let save = Message::TrackCommand(Command::RenameTrack {
@@ -1270,7 +1282,8 @@ impl Studio {
                         .style(style::ghost)
                         .on_press_maybe(index.checked_sub(1).map(reorder)),
                     button("Move down").style(style::ghost).on_press_maybe(
-                        (index + 1 < self.project.tracks.len()).then(|| reorder(index + 1))
+                        (index + 1 < self.session.project().tracks.len())
+                            .then(|| reorder(index + 1))
                     )
                 ]
                 .spacing(8),
@@ -1281,7 +1294,7 @@ impl Studio {
                     button("Save name").style(style::primary).on_press(save)
                 ]
                 .spacing(8),
-                track_panel(&self.project.tracks[index])
+                track_panel(&self.session.project().tracks[index])
             ]
             .spacing(12)
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
@@ -1290,14 +1303,14 @@ impl Studio {
             {
                 column![
                     text("Project").size(16).font(style::BOLD),
-                    text_input("Title", &self.project.title)
+                    text_input("Title", &self.session.project().title)
                         .on_input(|t| Message::Adjust(Adjust::Title(t)))
                         .on_submit(Message::AdjustDone)
                         .padding(8),
                     style::label(format!(
                         "{} long · {} media",
-                        style::time(self.project.duration_us()),
-                        self.project.assets.len()
+                        style::time(self.session.project().duration_us()),
+                        self.session.project().assets.len()
                     )),
                     style::label(
                         "Select a clip for volume and fades, or a lane name for track settings."
@@ -1320,7 +1333,8 @@ impl Studio {
         clip: &'a Clip,
     ) -> iced::widget::Column<'a, Message> {
         let name = self
-            .project
+            .session
+            .project()
             .asset(clip.asset_id)
             .map_or("Missing media", |a| a.name.as_str());
         let mut parts = column![
@@ -1419,13 +1433,14 @@ impl Studio {
         ]
         .align_y(Alignment::Center);
         let cards = self
-            .project
+            .session
+            .project()
             .assets
             .iter()
             .fold(row![].spacing(12), |r, asset| {
                 r.push(self.media_card(asset))
             });
-        let body: Element<'_, Message> = if self.project.assets.is_empty() {
+        let body: Element<'_, Message> = if self.session.project().assets.is_empty() {
             center(
                 column![
                     text("No media yet").size(15),
@@ -1449,7 +1464,7 @@ impl Studio {
 
     fn media_card<'a>(&'a self, asset: &'a cueframe_core::Asset) -> Element<'a, Message> {
         let thumb: Element<'_, Message> = match asset.kind {
-            AssetKind::Image => image(store::media_path(&self.dir, asset))
+            AssetKind::Image => image(store::media_path(self.session.dir(), asset))
                 .content_fit(iced::ContentFit::Cover)
                 .width(Length::Fill)
                 .height(110)
@@ -1502,7 +1517,7 @@ impl Studio {
             .projects
             .iter()
             .fold(column![].spacing(8), |c, listed| {
-                let action: Element<'_, Message> = if listed.dir == self.dir {
+                let action: Element<'_, Message> = if listed.dir == self.session.dir() {
                     style::label("Open now")
                 } else {
                     button(text("Open").size(12))
