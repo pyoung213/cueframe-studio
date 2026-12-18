@@ -167,3 +167,5 @@ Use Browse in Narration to audition library voices, then Use voice to return to 
 Choose New voice to record or import audio. Trim a 5–30 second sample and choose Transcribe selection. Check the words alongside the waveform, name the voice and generate a preview.
 
 Generate a single test line. Compare the preview with the original sample or the previous take. Expand Voice settings for pitch, supported delivery and pauses.
+
+Opening another project resets agent access to Suggest.

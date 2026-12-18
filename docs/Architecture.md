@@ -850,3 +850,5 @@ The voice library keys presets by engine identifier and preview requests by UUID
 Sample review keeps the waveform mounted during transcription. Moving a handle invalidates pending recognition and retains the last corrected words for reference.
 
 The audition stores one editable line and an optional conversation prompt. Editing moves current audio to the previous take and disables saving until a matching render succeeds.
+
+Session::open resets agent permissions to the default before announcing the new project.

@@ -358,6 +358,7 @@ impl Session {
         self.dir = dir;
         self.project = project;
         self.opened += 1;
+        self.access = Access::default();
         self.history.clear();
         self.future.clear();
         self.gesture = None;
@@ -934,6 +935,15 @@ mod tests {
 
     fn denied<T>(result: Result<T, SessionError>) -> bool {
         matches!(result, Err(SessionError::Denied { .. }))
+    }
+
+    #[test]
+    fn opening_another_project_resets_agent_access() {
+        let (mut session, _, _) = session(counted);
+        session.set_access(Access::Edit);
+        session.open("other".into(), session.project().clone());
+        assert_eq!(session.access(), Access::Suggest);
+        assert!(denied(session.undo(Actor::Agent)));
     }
 
     #[test]
