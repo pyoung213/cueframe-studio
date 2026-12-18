@@ -117,6 +117,13 @@ arithmetic, so the picture follows the sound and resumes never accumulate drift.
 the exact previous or next presentation time of the video under the playhead (`video::step`),
 stopping at cuts; where no video shows they step a 30 fps grid computed from frame numbers.
 
+**Composition.** `compose.rs` is the one answer to "what is the picture at time t": Video tracks
+are read in order and the first clip covering t wins, a clip covering its start but not its end so
+a cut belongs to the clip after it; a gap is black. `render` draws that shot into an output size,
+fitting the picture inside without cropping (centered, even sizes) on black. The preview composes
+at half the 1920 × 1080 canvas and an offline render composes at full size with the same code;
+`frame_time` gives exact output frame times for fractional rates such as 30000/1001.
+
 **Waveform cache.** `peaks.rs` keeps each audio asset's 10 ms peaks in the project's disposable
 `cache/peaks/<asset>.peaks`: a versioned header naming the source's size and modification time,
 then the peaks. Opening a project reads these first and draws waveforms at once while the sound

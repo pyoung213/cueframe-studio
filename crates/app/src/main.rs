@@ -3,6 +3,7 @@
 //! narration written, directed and voiced in the app by a voice engine that runs out of sight.
 
 mod audition;
+mod compose;
 mod engine;
 mod jobs;
 mod knob;
@@ -95,6 +96,9 @@ struct Speaker {
     preview: Option<rodio::Player>,
 }
 
+/// The preview composes at half the canvas size.
+const PREVIEW: (u32, u32) = (compose::CANVAS.0 / 2, compose::CANVAS.1 / 2);
+
 struct Playing {
     clock: mixer::Clock,
     from: Micros,
@@ -106,10 +110,10 @@ struct Studio {
     session: session::Session,
     agents: mcp::Agents,
     videos: HashMap<Uuid, Arc<video::VideoInfo>>,
-    /// The decoded preview picture: asset, frame time in the source, image.
-    frame: Option<(Uuid, Micros, iced::widget::image::Handle)>,
-    /// The frame being decoded now, so at most one decode runs and stale ones are skipped.
-    decoding: Option<(Uuid, Micros)>,
+    /// The composed preview picture and the shot it shows.
+    frame: Option<(compose::Shot, iced::widget::image::Handle)>,
+    /// The shot being composed now, so at most one runs and stale ones are skipped.
+    decoding: Option<compose::Shot>,
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -148,7 +152,7 @@ enum Message {
     Decoded(Uuid, Result<Arc<Pcm>, String>),
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
     Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
-    FrameDecoded(Uuid, Micros, Result<Arc<video::Frame>, String>),
+    FrameDecoded(compose::Shot, Result<Arc<video::Frame>, String>),
     Import,
     Imported(Vec<Imported>),
     Add(Uuid, TrackKind),
@@ -397,7 +401,7 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::FrameDecoded(asset, at, result) => {
+            Message::FrameDecoded(shot, result) => {
                 self.decoding = None;
                 match result {
                     Ok(frame) => {
@@ -406,7 +410,7 @@ impl Studio {
                             frame.height,
                             frame.rgba.clone(),
                         );
-                        self.frame = Some((asset, at, handle));
+                        self.frame = Some((shot, handle));
                     }
                     Err(error) => self.notice = Some(error),
                 }
@@ -877,29 +881,6 @@ impl Studio {
         Task::batch(tasks)
     }
 
-    /// The video frame the preview should show: asset, frame time in the source, file, info.
-    fn wanted_frame(&self) -> Option<(Uuid, Micros, PathBuf, Arc<video::VideoInfo>)> {
-        let project = self.session.project();
-        let clip = project
-            .tracks
-            .iter()
-            .filter(|t| t.kind == TrackKind::Video)
-            .flat_map(|t| &t.clips)
-            .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())?;
-        let asset = project
-            .asset(clip.asset_id)
-            .filter(|a| a.kind == AssetKind::Video)?;
-        let info = self.videos.get(&asset.id)?.clone();
-        let at = clip.source_in_us + (self.playhead - clip.start_us);
-        let pts = info.frames[info.frame_index(at).unwrap_or(0)];
-        Some((
-            asset.id,
-            pts,
-            store::media_path(self.session.dir(), asset),
-            info,
-        ))
-    }
-
     /// Decodes the next thumbnail the visible timeline is missing, one at a time.
     fn refresh_thumbs(&mut self) -> Task<Message> {
         self.thumbs.retain_assets(self.session.project());
@@ -936,27 +917,31 @@ impl Studio {
         )
     }
 
-    /// Starts decoding the frame under the playhead unless it is showing or a decode is running.
+    /// Composes the picture under the playhead, as a render would at preview size, unless it is
+    /// showing or a composition is running.
     fn refresh_frame(&mut self) -> Task<Message> {
-        let Some((asset, pts, path, info)) = self.wanted_frame() else {
+        let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
+        let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty) else {
             // Nothing to show here: drop the old picture rather than leave it standing in a gap.
             self.frame = None;
             return Task::none();
         };
-        let showing = self.frame.as_ref().map(|(a, t, _)| (*a, *t));
-        if showing == Some((asset, pts)) || self.decoding.is_some() {
+        if self.frame.as_ref().is_some_and(|(s, _)| *s == shot) || self.decoding.is_some() {
             return Task::none();
         }
-        self.decoding = Some((asset, pts));
+        self.decoding = Some(shot);
+        let project = self.session.project().clone();
+        let dir = self.session.dir().to_path_buf();
+        let videos = self.videos.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    video::frame_at(&path, &info, pts, 960).map(Arc::new)
+                    compose::render(shot, &project, &dir, &videos, PREVIEW).map(Arc::new)
                 })
                 .await
                 .map_err(|e| e.to_string())?
             },
-            move |result| Message::FrameDecoded(asset, pts, result),
+            move |result| Message::FrameDecoded(shot, result),
         )
     }
 
@@ -1785,34 +1770,9 @@ impl Studio {
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
-        let picture = self
-            .session
-            .project()
-            .tracks
-            .iter()
-            .filter(|t| t.kind == TrackKind::Video)
-            .flat_map(|t| &t.clips)
-            .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())
-            .and_then(|c| self.session.project().asset(c.asset_id))
-            .filter(|a| a.kind != AssetKind::Audio);
-        let video_frame = picture
-            .filter(|a| a.kind == AssetKind::Video)
-            .and_then(|a| self.frame.as_ref().filter(|(id, _, _)| *id == a.id));
-        let content: Element<'_, Message> = match picture {
-            Some(asset) if asset.kind == AssetKind::Video => match video_frame {
-                Some((_, _, handle)) => image(handle.clone())
-                    .content_fit(iced::ContentFit::Contain)
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into(),
-                None => center(style::label("Loading frame…")).into(),
-            },
-            Some(asset) => image(store::media_path(self.session.dir(), asset))
-                .content_fit(iced::ContentFit::Contain)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
-            None => center(
+        let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
+        let content: Element<'_, Message> = match (shot, &self.frame) {
+            (Some(compose::Shot::Empty), _) => center(
                 column![
                     text("Nothing on the Video track here").size(15),
                     style::label(
@@ -1823,6 +1783,13 @@ impl Studio {
                 .align_x(Alignment::Center),
             )
             .into(),
+            // The latest composed picture, until the one for this shot is ready.
+            (_, Some((_, handle))) => image(handle.clone())
+                .content_fit(iced::ContentFit::Contain)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            (_, None) => center(style::label("Loading frame…")).into(),
         };
         container(content)
             .padding(16)

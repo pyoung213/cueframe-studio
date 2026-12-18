@@ -206,14 +206,52 @@ pub fn frame_at(
     let height =
         ((u64::from(info.height) * u64::from(width) / u64::from(info.width.max(1))) as u32 & !1)
             .max(2);
-    let seek = format!("{}.{:06}", pts / 1_000_000, pts % 1_000_000);
-    let scale = format!("scale={width}:{height}");
+    decode_picture(path, Some(pts), width, height)
+}
+
+/// The pixel size of a picture file's first image.
+pub fn picture_size(path: &Path) -> Result<(u32, u32), String> {
+    let arg = |s: &'static str| std::ffi::OsStr::new(s);
+    let about: Value = serde_json::from_slice(&run(
+        "ffprobe",
+        &[
+            arg("-v"),
+            arg("error"),
+            arg("-select_streams"),
+            arg("v:0"),
+            arg("-show_entries"),
+            arg("stream=width,height"),
+            arg("-of"),
+            arg("json"),
+            path.as_os_str(),
+        ],
+    )?)
+    .map_err(|e| format!("Unexpected ffprobe answer: {e}"))?;
+    let stream = &about["streams"][0];
+    match (stream["width"].as_u64(), stream["height"].as_u64()) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => Ok((w as u32, h as u32)),
+        _ => Err("This picture can't be read.".into()),
+    }
+}
+
+/// Decodes one picture, a still or the video frame presented at `seek_us`, scaled to exactly
+/// `width` × `height` as RGBA.
+pub fn decode_picture(
+    path: &Path,
+    seek_us: Option<Micros>,
+    width: u32,
+    height: u32,
+) -> Result<Frame, String> {
+    let scale = format!("scale={width}:{height}:flags=bilinear");
     let os = |s: &str| std::ffi::OsString::from(s);
-    let args = [
-        os("-v"),
-        os("error"),
-        os("-ss"),
-        os(&seek),
+    let mut args = vec![os("-v"), os("error")];
+    if let Some(pts) = seek_us {
+        args.extend([
+            os("-ss"),
+            os(&format!("{}.{:06}", pts / 1_000_000, pts % 1_000_000)),
+        ]);
+    }
+    args.extend([
         os("-i"),
         path.as_os_str().to_owned(),
         os("-map"),
@@ -227,7 +265,7 @@ pub fn frame_at(
         os("-pix_fmt"),
         os("rgba"),
         os("-"),
-    ];
+    ]);
     let refs: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsString::as_os_str).collect();
     let rgba = run("ffmpeg", &refs)?;
     if rgba.len() != (width * height * 4) as usize {
