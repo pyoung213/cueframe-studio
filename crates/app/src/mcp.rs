@@ -99,9 +99,17 @@ fn forget_at(path: &std::path::Path) {
     }
 }
 
-/// The process of another Studio that the connection file names and that still answers on its
-/// port. A file left by one that quit or crashed is stale and is replaced.
+/// Only a refused connection establishes that the recorded listener is gone.
 fn served_elsewhere(path: &std::path::Path) -> Option<u64> {
+    connection_owner(path, |address| {
+        TcpStream::connect_timeout(&address, std::time::Duration::from_millis(300)).map(drop)
+    })
+}
+
+fn connection_owner(
+    path: &std::path::Path,
+    probe: impl FnOnce(std::net::SocketAddr) -> std::io::Result<()>,
+) -> Option<u64> {
     let file: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
     let pid = file["pid"].as_u64()?;
     let port = u16::try_from(file["port"].as_u64()?).ok()?;
@@ -109,8 +117,10 @@ fn served_elsewhere(path: &std::path::Path) -> Option<u64> {
         return None;
     }
     let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    TcpStream::connect_timeout(&address, std::time::Duration::from_millis(300)).ok()?;
-    Some(pid)
+    match probe(address) {
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => None,
+        _ => Some(pid),
+    }
 }
 
 /// Listens for adapters for as long as Studio runs.
@@ -120,7 +130,7 @@ pub fn listen() -> impl Stream<Item = Event> {
         if let Some(pid) = served_elsewhere(&connection_file()) {
             let _ = sender
                 .send(Event::Failed(format!(
-                    "Agents are connected to another Cueframe Studio (process {pid}); quit it and reopen this one to connect them here."
+                    "Another Studio session (process {pid}) may still own the agent connection. Check that session and local network access, then reopen Studio."
                 )))
                 .await;
             return std::future::pending::<()>().await;
@@ -449,18 +459,43 @@ mod tests {
 
     #[test]
     fn a_second_studio_leaves_a_running_ones_connection_file_alone() {
+        use std::io::ErrorKind;
         let path = std::env::temp_dir().join(format!("cueframe-mcp-{}.json", Uuid::new_v4()));
-        let running = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = running.local_addr().unwrap().port();
+        let running = match TcpListener::bind("127.0.0.1:0") {
+            Ok(listener) => Some(listener),
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => None,
+            Err(error) => panic!("{error}"),
+        };
+        let port = running
+            .as_ref()
+            .map_or(43210, |listener| listener.local_addr().unwrap().port());
         let other = json!({ "port": port, "token": "t", "pid": 1 });
         std::fs::write(&path, other.to_string()).unwrap();
         // Another Studio answers: this one must not take over the file, nor remove it on quit.
-        assert_eq!(served_elsewhere(&path), Some(1));
+        assert_eq!(
+            connection_owner(&path, |address| {
+                assert_eq!(address, std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+                Ok(())
+            }),
+            Some(1)
+        );
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::TimedOut] {
+            assert_eq!(connection_owner(&path, |_| Err(kind.into())), Some(1));
+        }
+        if running.is_some() {
+            assert_eq!(served_elsewhere(&path), Some(1));
+        }
         forget_at(&path);
         assert!(path.exists());
         // Once that Studio is gone its file is stale and may be replaced.
-        drop(running);
-        assert_eq!(served_elsewhere(&path), None);
+        if let Some(listener) = running {
+            drop(listener);
+            assert_eq!(served_elsewhere(&path), None);
+        }
+        assert_eq!(
+            connection_owner(&path, |_| Err(ErrorKind::ConnectionRefused.into())),
+            None
+        );
         // A file this Studio wrote is removed when it quits.
         let ours = json!({ "port": port, "token": "t", "pid": std::process::id() });
         std::fs::write(&path, ours.to_string()).unwrap();
