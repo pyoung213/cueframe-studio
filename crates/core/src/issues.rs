@@ -242,13 +242,15 @@ impl Project {
         }
     }
 
-    /// Music that starts or stops mid-project with no fade, and shots that flash past.
+    /// Music (not footage sound linked to its picture) that starts or stops mid-project with no
+    /// fade, and shots that flash past.
     fn cuts(&self, found: &mut Vec<Finding>) {
         let end = self.duration_us();
         for track in &self.tracks {
             for clip in &track.clips {
                 let range = (clip.start_us, clip.end_us());
-                if track.kind == TrackKind::Music {
+                // Sound linked to picture cuts with it; only free-standing music needs fades.
+                if track.kind == TrackKind::Music && clip.link.is_none() {
                     let edges = [
                         (
                             clip.start_us > 0 && clip.fade_in_us == 0,
@@ -421,6 +423,21 @@ mod tests {
             of(Check::AbruptCut).count(),
             3,
             "starts at 2 s, stops at 4 s, starts at 8 s"
+        );
+
+        // Footage sound linked to its picture cuts with it and needs no fade.
+        let mut linked = project.clone();
+        let bed = linked.tracks.iter().position(|t| t.id == music).unwrap();
+        for clip in &mut linked.tracks[bed].clips {
+            clip.link = Some(Uuid::new_v4());
+        }
+        assert_eq!(
+            linked
+                .issues(&[])
+                .iter()
+                .filter(|f| f.check == Check::AbruptCut)
+                .count(),
+            0
         );
 
         // Earliest first.
