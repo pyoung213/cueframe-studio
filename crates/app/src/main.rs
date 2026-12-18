@@ -146,6 +146,10 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// The word last picked in the story panel.
+    story_pick: Option<(ClipRef, usize)>,
+    /// Where a range preview stops playing.
+    preview_until: Option<Micros>,
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
     /// Fingerprints of the audio files that have word timings, to tell when they went stale.
@@ -207,8 +211,7 @@ enum Message {
     Take(take::Message),
     CheckSound,
     ToggleStory,
-    /// Select a clip from the story panel and seek.
-    StoryJump(ClipRef, Micros),
+    Story(story::Action),
     TimeWords(Uuid),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
@@ -264,6 +267,8 @@ impl Studio {
             cached_peaks: HashMap::new(),
             sound_check: None,
             checking_sound: false,
+            story_pick: None,
+            preview_until: None,
             story_open: true,
             fingerprints: HashMap::new(),
             timing_words: None,
@@ -489,8 +494,12 @@ impl Studio {
             Message::Frame => {
                 if let Some(playing) = &self.playing {
                     self.playhead = playing.clock.now(playing.from);
-                    if self.playhead >= self.session.project().duration_us() {
-                        self.playhead = self.session.project().duration_us();
+                    let end = self
+                        .preview_until
+                        .unwrap_or(Micros::MAX)
+                        .min(self.session.project().duration_us());
+                    if self.playhead >= end {
+                        self.playhead = end;
                         self.stop();
                     }
                 }
@@ -727,10 +736,7 @@ impl Studio {
             }
             Message::Seek(at) => self.seek(at),
             Message::ToggleStory => self.story_open = !self.story_open,
-            Message::StoryJump(clip, at) => {
-                self.selected = Some(clip);
-                self.seek(at);
-            }
+            Message::Story(action) => return self.story_action(action),
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
                 self.timeline_view = (left, left + viewport.bounds().width);
@@ -1243,6 +1249,37 @@ impl Studio {
         }
     }
 
+    fn story_action(&mut self, action: story::Action) -> Task<Message> {
+        match action {
+            story::Action::Jump(clip, at) => {
+                self.selected = Some(clip);
+                self.story_pick = None;
+                self.seek(at);
+            }
+            story::Action::Pick(clip, word, at) => {
+                self.selected = Some(clip);
+                self.story_pick = Some((clip, word));
+                self.seek(at);
+            }
+            story::Action::Preview(start, end) => {
+                self.seek(start.saturating_sub(1_000_000));
+                if self.playing.is_none() {
+                    self.play();
+                }
+                self.preview_until = Some(end + 1_000_000);
+            }
+            story::Action::Edit(command) => {
+                // One shared command: text, sound and picture change and undo together.
+                if self.command(command).is_some() {
+                    self.story_pick = None;
+                    self.selected = None;
+                }
+            }
+            story::Action::Close => self.story_open = false,
+        }
+        Task::none()
+    }
+
     fn seek(&mut self, at: Micros) {
         self.playhead = at;
         self.restart();
@@ -1528,6 +1565,7 @@ impl Studio {
             speaker.timeline = None;
         }
         self.playing = None;
+        self.preview_until = None;
     }
 
     /// Picks up an edit or a seek while playing.
@@ -1880,13 +1918,11 @@ impl Studio {
         ];
         let mut layout = row![];
         if self.story_open {
-            layout = layout.push(story::view(
-                &story::outline(self.session.project()),
-                self.playhead,
-                self.selected,
-                Message::StoryJump,
-                Message::ToggleStory,
-            ));
+            let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
+            layout = layout.push(
+                story::view(self.session.project(), self.playhead, self.selected, pick)
+                    .map(Message::Story),
+            );
         }
         layout
             .push(container(main).width(Length::Fill))

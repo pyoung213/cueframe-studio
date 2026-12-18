@@ -5,7 +5,7 @@
 
 use crate::style;
 use crate::timeline::ClipRef;
-use cueframe_core::{Media, Micros, Project, TrackKind};
+use cueframe_core::{Command, Media, Micros, Project, TrackKind};
 use iced::widget::{Row, button, column, container, row, scrollable, text};
 use iced::{Element, Length};
 use uuid::Uuid;
@@ -29,6 +29,7 @@ pub struct Line {
     pub clip: ClipRef,
     pub speaker: Option<String>,
     pub start_us: Micros,
+    pub end_us: Micros,
     pub said: Said,
 }
 
@@ -83,6 +84,7 @@ pub fn outline(project: &Project) -> Vec<Section> {
                 },
                 speaker,
                 start_us: clip.start_us,
+                end_us: clip.end_us(),
                 said,
             }
         })
@@ -136,21 +138,37 @@ pub fn current(sections: &[Section], at: Micros) -> Option<(ClipRef, usize)> {
 }
 
 /// The panel. `jump` selects a clip and seeks.
-pub fn view<'a, M: Clone + 'a>(
-    sections: &[Section],
+/// What the panel asks the editor to do.
+#[derive(Clone, Debug)]
+pub enum Action {
+    /// Select a clip and seek.
+    Jump(ClipRef, Micros),
+    /// Pick a word: select its clip, seek to it and offer edits for its sentence and line.
+    Pick(ClipRef, usize, Micros),
+    /// Play a range with a second of context before it.
+    Preview(Micros, Micros),
+    /// Apply a shared timeline command as one undo step.
+    Edit(Command),
+    Close,
+}
+
+/// The panel. `pick` is the word last clicked, if its clip still exists.
+pub fn view<'a>(
+    project: &Project,
     playhead: Micros,
     selected: Option<ClipRef>,
-    jump: impl Fn(ClipRef, Micros) -> M,
-    close: M,
-) -> Element<'a, M> {
-    let lit = current(sections, playhead);
+    pick: Option<(ClipRef, usize)>,
+) -> Element<'a, Action> {
+    let sections = outline(project);
+    let lit = current(&sections, playhead);
+    let order: Vec<&Line> = sections.iter().flat_map(|s| &s.lines).collect();
     let mut body = column![].spacing(18);
     if sections.is_empty() {
         body = body.push(style::label(
             "Scenes and spoken lines appear here once the project has narration or recordings.",
         ));
     }
-    for section in sections {
+    for section in &sections {
         let title = section
             .scene
             .as_ref()
@@ -172,53 +190,31 @@ pub fn view<'a, M: Clone + 'a>(
                 section
                     .lines
                     .first()
-                    .map(|l| jump(l.clip, section.start_us))
+                    .map(|l| Action::Jump(l.clip, section.start_us))
             ),
         ]
         .spacing(8);
         for line in &section.lines {
             let chosen = selected == Some(line.clip);
-            let words: Element<'a, M> = match &line.said {
-                Said::Timed(words) => words
-                    .iter()
-                    .enumerate()
-                    .fold(Row::new().spacing(2), |row, (i, word)| {
-                        let now = lit == Some((line.clip, i));
-                        row.push(
-                            button(text(word.text.clone()).size(13))
-                                .padding([1, 3])
-                                .style(style::chip(now))
-                                .on_press(jump(line.clip, word.start_us)),
-                        )
-                    })
-                    .wrap()
-                    .into(),
-                Said::Untimed(said) => button(
-                    column![
-                        text(said.chars().take(400).collect::<String>()).size(13),
-                        style::label("Untimed"),
-                    ]
-                    .spacing(2),
-                )
-                .style(style::ghost)
-                .on_press(jump(line.clip, line.start_us))
-                .into(),
-            };
+            let picked = pick.filter(|p| p.0 == line.clip).map(|p| p.1);
+            let words = said_view(line, lit, picked);
             let who = line
                 .speaker
                 .clone()
                 .unwrap_or_else(|| "Unassigned".to_owned());
-            part = part.push(
-                container(
-                    column![
-                        style::label(format!("{who} · {}", style::time(line.start_us))),
-                        words
-                    ]
-                    .spacing(4),
-                )
-                .padding(8)
-                .style(if chosen { style::card } else { style::panel }),
-            );
+            let mut card = column![
+                style::label(format!("{who} · {}", style::time(line.start_us))),
+                words
+            ]
+            .spacing(4);
+            if let Some(word) = picked {
+                card = card.push(edits(project, &order, line, word));
+            }
+            part = part.push(container(card).padding(8).style(if chosen {
+                style::card
+            } else {
+                style::panel
+            }));
         }
         body = body.push(part);
     }
@@ -229,7 +225,7 @@ pub fn view<'a, M: Clone + 'a>(
                 iced::widget::Space::new().width(Length::Fill),
                 button(text("Hide").size(12))
                     .style(style::ghost)
-                    .on_press(close),
+                    .on_press(Action::Close),
             ],
             scrollable(body).height(Length::Fill),
         ]
@@ -240,6 +236,101 @@ pub fn view<'a, M: Clone + 'a>(
     .height(Length::Fill)
     .style(style::panel)
     .into()
+}
+
+/// A line's words as buttons, lit when current or picked, or its untimed text.
+fn said_view<'a>(
+    line: &Line,
+    lit: Option<(ClipRef, usize)>,
+    picked: Option<usize>,
+) -> Element<'a, Action> {
+    match &line.said {
+        Said::Timed(words) => words
+            .iter()
+            .enumerate()
+            .fold(Row::new().spacing(2), |row, (i, word)| {
+                let now = lit == Some((line.clip, i)) || picked == Some(i);
+                row.push(
+                    button(text(word.text.clone()).size(13))
+                        .padding([1, 3])
+                        .style(style::chip(now))
+                        .on_press(Action::Pick(line.clip, i, word.start_us)),
+                )
+            })
+            .wrap()
+            .into(),
+        Said::Untimed(said) => button(
+            column![
+                text(said.chars().take(400).collect::<String>()).size(13),
+                style::label("Untimed"),
+            ]
+            .spacing(2),
+        )
+        .style(style::ghost)
+        .on_press(Action::Jump(line.clip, line.start_us))
+        .into(),
+    }
+}
+
+/// Edits for the picked word's sentence and its whole line.
+fn edits<'a>(project: &Project, order: &[&Line], line: &Line, word: usize) -> Element<'a, Action> {
+    let small = |label: &'static str| button(text(label).size(12)).style(style::ghost);
+    let mut panel = column![].spacing(6);
+    let clip = project
+        .track(line.clip.track)
+        .ok()
+        .and_then(|t| t.clips.iter().find(|c| c.id == line.clip.clip));
+    if let Some(clip) = clip {
+        match project.sentence_range(clip, word) {
+            Ok((_, _, start, end)) => {
+                panel = panel.push(style::label(format!(
+                    "Sentence {} – {}",
+                    style::time(start),
+                    style::time(end)
+                )));
+                panel = panel.push(
+                    row![
+                        small("Preview").on_press(Action::Preview(start, end)),
+                        small("Delete").on_press(Action::Edit(Command::RippleDelete {
+                            start_us: start,
+                            end_us: end,
+                            tracks: None,
+                        })),
+                        small("Delete, keep gap").on_press(Action::Edit(Command::LiftRange {
+                            start_us: start,
+                            end_us: end,
+                        })),
+                    ]
+                    .spacing(4),
+                );
+            }
+            Err(problem) => panel = panel.push(style::label(problem.to_string())),
+        }
+    }
+    let index = order.iter().position(|l| l.clip == line.clip);
+    let mover = |to: Option<Micros>| {
+        to.map(|to_us| {
+            Action::Edit(Command::MoveRange {
+                start_us: line.start_us,
+                end_us: line.end_us,
+                to_us,
+            })
+        })
+    };
+    let up = index
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| order.get(i))
+        .map(|l| l.start_us);
+    let down = index.and_then(|i| order.get(i + 1)).map(|l| l.end_us);
+    panel
+        .push(
+            row![
+                small("Move line up").on_press_maybe(mover(up)),
+                small("Move line down").on_press_maybe(mover(down)),
+            ]
+            .spacing(4),
+        )
+        .into()
 }
 
 #[cfg(test)]

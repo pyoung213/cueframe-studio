@@ -217,6 +217,16 @@ name marked "Untimed" and still jump to the clip. Clicking a word or line select
 seeks; the word under the playhead is lit while playing; the selected clip's line is raised.
 **Story** in the transport hides or shows the panel without touching the selection.
 
+**Editing by transcript.** Picking a word in the story panel offers edits for its sentence and
+line. `Project::sentence_range` finds the sentence (words up to `.`, `!`, `?`, `…` or their CJK
+forms) and cuts halfway through the silences around it, or at the clip's edges; it refuses when
+any word in the sentence or beside a cut has only an estimated time, asking for a timeline
+selection instead. **Delete** is a `ripple_delete` on every lane, **Delete, keep gap** the new
+`lift_range`, and **Move line up/down** the new `move_range`, which moves a range on every lane
+and refuses to cross a scene edge. Each is one shared command, so the words, sound and picture
+change and undo together, and agents can send the same commands. **Preview** plays the range with
+a second either side.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

@@ -102,6 +102,84 @@ impl Project {
         Ok(())
     }
 
+    /// Removes `start_us..end_us` from every lane, leaving the time empty.
+    pub(crate) fn lift(&mut self, start_us: Micros, end_us: Micros) -> Result<(), EditError> {
+        let scenes = self.scenes.clone();
+        let mut draft = self.clone();
+        draft.ripple_delete(start_us, end_us, None)?;
+        draft.insert_segment(
+            start_us,
+            Segment {
+                len: end_us - start_us,
+                lanes: Vec::new(),
+            },
+        )?;
+        draft.scenes = scenes;
+        draft.validate()?;
+        *self = draft;
+        Ok(())
+    }
+
+    /// Moves `start_us..end_us` on every lane so it begins where `to_us` was, closing the hole.
+    pub(crate) fn move_range(
+        &mut self,
+        start_us: Micros,
+        end_us: Micros,
+        to_us: Micros,
+    ) -> Result<(), EditError> {
+        if end_us < start_us + MIN_CLIP_US || (start_us < to_us && to_us < end_us) {
+            return invalid("Move a range of at least 10 ms to a time outside it.");
+        }
+        // A range may carry whole scenes or lie inside one; crossing a scene edge tears it.
+        let tears = self.scenes.iter().any(|scene| {
+            let overlaps = scene.start_us < end_us && scene.end_us > start_us;
+            let carried = scene.start_us >= start_us && scene.end_us <= end_us;
+            let holds = scene.start_us <= start_us && scene.end_us >= end_us;
+            overlaps && !carried && !holds
+        });
+        if tears {
+            return invalid("That move would tear a scene apart; move whole scenes instead.");
+        }
+        let len = end_us - start_us;
+        let at = if to_us >= end_us { to_us - len } else { to_us };
+        // Where a time ends up: inside the range it travels with it, between the range and the
+        // destination it shifts by the range's length, elsewhere it stays.
+        let map = |t: Micros| -> Micros {
+            if (start_us..end_us).contains(&t) {
+                t - start_us + at
+            } else if to_us <= start_us && (to_us..start_us).contains(&t) {
+                t + len
+            } else if to_us >= end_us && (end_us..to_us).contains(&t) {
+                t - len
+            } else {
+                t
+            }
+        };
+        let mut draft = self.clone();
+        let segment = draft.extract(start_us, end_us, false);
+        draft.ripple_delete(start_us, end_us, None)?;
+        draft.insert_segment(at, segment)?;
+        draft.scenes = self
+            .scenes
+            .iter()
+            .map(|scene| {
+                let mut moved = scene.clone();
+                // A scene holding both the range and where it goes keeps its place.
+                let keeps =
+                    scene.start_us <= start_us.min(to_us) && scene.end_us >= end_us.max(to_us);
+                if !keeps {
+                    moved.start_us = map(scene.start_us);
+                    moved.end_us = map(scene.end_us - 1) + 1;
+                }
+                moved
+            })
+            .collect();
+        draft.scenes.sort_by_key(|s| s.start_us);
+        draft.validate()?;
+        *self = draft;
+        Ok(())
+    }
+
     /// A ripple that moves one linked clip must move all of them, or picture and sound drift.
     fn check_links_ripple_together(
         &self,

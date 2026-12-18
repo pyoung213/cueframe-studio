@@ -119,6 +119,60 @@ impl Project {
         })
     }
 
+    /// The sentence of `clip` holding its `word`th word, as word indices and the timeline range
+    /// to cut: from halfway through the silence before it (or the clip's start) to halfway
+    /// through the silence after it (or the clip's end). Refused when any of its words, or the
+    /// words beside its cuts, have only estimated times, so nothing is cut by guesswork.
+    pub fn sentence_range(
+        &self,
+        clip: &Clip,
+        word: usize,
+    ) -> Result<(usize, usize, Micros, Micros), crate::EditError> {
+        let ambiguous = || {
+            crate::EditError::Invalid(
+                "Some of these words have estimated times. Select the range on the timeline instead."
+                    .into(),
+            )
+        };
+        let spoken = self.spoken(clip).ok_or_else(ambiguous)?;
+        let words = &spoken.words;
+        if word >= words.len() {
+            return Err(crate::EditError::Invalid(
+                "Choose a word in this clip.".into(),
+            ));
+        }
+        // A sentence ends at a word followed by a full stop, question or exclamation mark.
+        let ends = |i: usize| {
+            let after = words.get(i + 1).map_or(spoken.text.len(), |w| w.start);
+            spoken.text[words[i].end..after]
+                .chars()
+                .any(|c| matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？'))
+        };
+        let mut first = word;
+        while first > 0 && !ends(first - 1) {
+            first -= 1;
+        }
+        let mut last = word;
+        while last + 1 < words.len() && !ends(last) {
+            last += 1;
+        }
+        let around = first.saturating_sub(1)..=(last + 1).min(words.len() - 1);
+        if words[around].iter().any(|w| !w.heard) {
+            return Err(ambiguous());
+        }
+        let start = match first.checked_sub(1) {
+            Some(before) => {
+                words[before].end_us + (words[first].start_us - words[before].end_us) / 2
+            }
+            None => clip.start_us,
+        };
+        let end = match words.get(last + 1) {
+            Some(after) => words[last].end_us + (after.start_us - words[last].end_us) / 2,
+            None => clip.end_us(),
+        };
+        Ok((first, last, start, end))
+    }
+
     /// What every clip cut from `asset` says, in timeline order.
     pub fn spoken_by_asset(&self, asset: Uuid) -> Vec<(Uuid, Spoken)> {
         let mut found: Vec<_> = self
@@ -338,5 +392,173 @@ mod tests {
         assert!(said(&opened, asset).is_empty(), "untimed until aligned");
         opened.set_alignment(asset, alignment).unwrap();
         assert_eq!(said(&opened, asset), ["one two", "three four five six"]);
+    }
+
+    /// A two-sentence take with a picture over it, linked to nothing.
+    fn two_sentences() -> (Project, Uuid, Uuid, Uuid) {
+        let mut project = Project::new("Cut");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Audio,
+                file: "take.wav".into(),
+                duration_us: Some(4 * S),
+                sound: None,
+            })
+            .unwrap();
+        let text = "First one. Second one!".to_owned();
+        let heard: Vec<Heard> = ["First", "one.", "Second", "one!"]
+            .iter()
+            .enumerate()
+            .map(|(i, w)| Heard {
+                word: (*w).into(),
+                start_us: i as Micros * S,
+                end_us: i as Micros * S + S / 2,
+            })
+            .collect();
+        let words = align(&text, &heard);
+        project
+            .set_alignment(
+                asset,
+                Alignment {
+                    text,
+                    fingerprint: "f".into(),
+                    words,
+                },
+            )
+            .unwrap();
+        let narration = project.tracks[1].id;
+        let clip = project
+            .insert_clip(narration, Media::Audio, Clip::new(asset, 0, 0, 4 * S))
+            .unwrap();
+        let video = project.tracks[0].id;
+        project
+            .insert_clip(video, Media::Video, Clip::new(Uuid::new_v4(), 0, 0, 4 * S))
+            .unwrap();
+        (project, asset, narration, clip)
+    }
+
+    #[test]
+    fn deleting_a_sentence_cuts_words_sound_and_picture_together() {
+        let (mut project, asset, narration, clip) = two_sentences();
+        let before = project.clone();
+        let line = project.track(narration).unwrap().clips[0].clone();
+        assert_eq!(line.id, clip);
+        // "Second" (word 2) is in the second sentence: it starts halfway between "one." (ends
+        // 1.5 s) and "Second" (2 s) and runs to the clip's end.
+        assert_eq!(
+            project.sentence_range(&line, 2).unwrap(),
+            (2, 3, 1_750 * MS, 4 * S)
+        );
+        assert_eq!(
+            project.sentence_range(&line, 0).unwrap(),
+            (0, 1, 0, 1_750 * MS)
+        );
+        let (_, _, start, end) = project.sentence_range(&line, 3).unwrap();
+        project
+            .apply(Command::RippleDelete {
+                start_us: start,
+                end_us: end,
+                tracks: None,
+            })
+            .unwrap();
+        assert_eq!(said(&project, asset), ["First one"]);
+        assert_eq!(
+            project.tracks[0].clips[0].duration_us,
+            1_750 * MS,
+            "picture cut too"
+        );
+        // Keeping the gap leaves later work where it was.
+        let mut kept = before.clone();
+        let (_, _, start, end) = kept.sentence_range(&line, 0).unwrap();
+        kept.apply(Command::LiftRange {
+            start_us: start,
+            end_us: end,
+        })
+        .unwrap();
+        assert_eq!(said(&kept, asset), ["Second one"]);
+        assert_eq!(kept.tracks[1].clips[0].start_us, 1_750 * MS);
+        assert_eq!(kept.duration_us(), 4 * S);
+        assert_eq!(
+            said(&before, asset),
+            ["First one Second one"],
+            "undo is the earlier project"
+        );
+    }
+
+    #[test]
+    fn estimated_words_ask_for_a_manual_selection() {
+        let (mut project, asset, narration, _) = two_sentences();
+        let mut alignment = project.alignments[&asset].clone();
+        alignment.words[1].timing = Timing::Uncertain {
+            start_us: S,
+            end_us: S + S / 2,
+        };
+        project.set_alignment(asset, alignment).unwrap();
+        let line = project.track(narration).unwrap().clips[0].clone();
+        assert!(project.sentence_range(&line, 0).is_err());
+        assert!(
+            project.sentence_range(&line, 2).is_err(),
+            "the cut borders an estimated word"
+        );
+        assert!(project.sentence_range(&line, 9).is_err());
+    }
+
+    #[test]
+    fn moving_a_range_reorders_lines_and_keeps_scenes_whole() {
+        let (mut project, asset, narration, clip) = two_sentences();
+        project.split_clip(narration, clip, 1_750 * MS).unwrap();
+        project
+            .apply(Command::AddScene {
+                name: "All".into(),
+                start_us: 0,
+                end_us: 4 * S,
+                id: None,
+            })
+            .unwrap();
+        // Move the second sentence before the first.
+        project
+            .apply(Command::MoveRange {
+                start_us: 1_750 * MS,
+                end_us: 4 * S,
+                to_us: 0,
+            })
+            .unwrap();
+        assert_eq!(said(&project, asset), ["Second one", "First one"]);
+        assert_eq!(project.duration_us(), 4 * S);
+        assert_eq!(
+            (project.scenes[0].start_us, project.scenes[0].end_us),
+            (0, 4 * S)
+        );
+        assert_eq!(project.tracks[0].clips.len(), 2, "picture moved with it");
+        // A range crossing a scene edge is refused.
+        project
+            .apply(Command::SplitScene {
+                scene: project.scenes[0].id,
+                at_us: 2 * S,
+                right: None,
+            })
+            .unwrap();
+        assert!(
+            project
+                .apply(Command::MoveRange {
+                    start_us: S,
+                    end_us: 3 * S,
+                    to_us: 4 * S
+                })
+                .is_err()
+        );
+        assert!(
+            project
+                .apply(Command::MoveRange {
+                    start_us: S,
+                    end_us: 3 * S,
+                    to_us: 2 * S
+                })
+                .is_err(),
+            "the destination is inside the range"
+        );
     }
 }

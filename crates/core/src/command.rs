@@ -147,6 +147,18 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tracks: Option<Vec<Uuid>>,
     },
+    /// Removes a time range from every lane and leaves the gap; nothing else moves.
+    LiftRange {
+        start_us: Micros,
+        end_us: Micros,
+    },
+    /// Moves a time range on every lane to `to_us` (a time outside it, before the move), closing
+    /// the hole it leaves. Scene edges inside the range travel with it.
+    MoveRange {
+        start_us: Micros,
+        end_us: Micros,
+        to_us: Micros,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,6 +453,12 @@ impl Project {
                 end_us,
                 tracks,
             } => self.ripple_delete(start_us, end_us, tracks)?,
+            Command::LiftRange { start_us, end_us } => self.lift(start_us, end_us)?,
+            Command::MoveRange {
+                start_us,
+                end_us,
+                to_us,
+            } => self.move_range(start_us, end_us, to_us)?,
             _ => unreachable!("clip and track commands are handled by apply"),
         }
         Ok(result)
