@@ -222,6 +222,14 @@ name marked "Untimed" and still jump to the clip. Clicking a word or line select
 seeks; the word under the playhead is lit while playing; the selected clip's line is raised.
 **Story** in the transport hides or shows the panel without touching the selection.
 
+**Command palette.** ⌘K (Ctrl+K elsewhere) opens a search over `palette::ACTIONS`, one table
+of every editor action with its name, search words and shortcut. Key presses go through the same
+table (`palette::bound`), so a shortcut shown in the palette is the shortcut that runs it. The
+editor maps each action to the message its button sends and greys out actions that do not apply
+(no clip to split, nothing to undo, the playhead not inside a scene). ↑/↓ choose, Enter runs, Esc
+closes; Esc and ⌘K are heard even while a text field has focus, other shortcuts are not. New
+scene spans the selected clip, or runs from the playhead to the next scene or the project's end.
+
 **One inspector.** The inspector shows only what the selection is about: a recording in progress,
 the new-track chooser, a track being renamed, a clip (picked words and their sentence edits first,
 then the clip's volume, fades, link, script and track), a scene picked by its title in the story

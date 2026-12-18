@@ -14,6 +14,7 @@ mod media;
 mod mixer;
 mod narration;
 mod new_voice;
+mod palette;
 mod peaks;
 mod record;
 mod render;
@@ -110,6 +111,17 @@ struct Playing {
     from: Micros,
 }
 
+const PALETTE_INPUT: &str = "palette";
+
+/// Keys heard even while a text field has focus: Escape and the palette shortcut.
+fn always_heard(event: &keyboard::Event) -> bool {
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+        return false;
+    };
+    matches!(key.as_ref(), Key::Named(Named::Escape))
+        || (matches!(key.as_ref(), Key::Character("k")) && modifiers.command())
+}
+
 /// What the preview shows: the composed shot and the caption burned over it.
 type Look = (compose::Shot, Option<String>);
 
@@ -153,6 +165,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// The command palette's query and highlighted row, while it is open.
+    palette: Option<(String, usize)>,
     /// The selected scene and the name being typed for it; a clip selection takes precedence.
     scene: Option<(Uuid, String)>,
     /// The word last picked in the story panel.
@@ -225,6 +239,10 @@ enum Message {
     Resized(f32),
     Story(story::Action),
     SceneName(String),
+    PaletteQuery(String),
+    /// Run the palette's highlighted action.
+    PaletteRun,
+    Act(palette::Act),
     /// Clear every selection, leaving the project's own settings in the inspector.
     Deselect,
     TimeWords(Uuid),
@@ -285,6 +303,7 @@ impl Studio {
             checking_sound: false,
             story_pick: None,
             scene: None,
+            palette: None,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -309,7 +328,15 @@ impl Studio {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::Close),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
-            keyboard::listen().map(Message::Key),
+            // Escape and the palette shortcut work even while a text field has focus.
+            iced::event::listen_with(|event, status, _| match event {
+                iced::Event::Keyboard(event @ keyboard::Event::KeyPressed { .. })
+                    if status == iced::event::Status::Ignored || always_heard(&event) =>
+                {
+                    Some(Message::Key(event))
+                }
+                _ => None,
+            }),
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
@@ -788,6 +815,23 @@ impl Studio {
             Message::Resized(width) => self.window_width = width,
             Message::Story(action) => return self.story_action(action),
             Message::SceneName(_) | Message::Deselect => self.selection(message),
+            Message::PaletteQuery(query) => self.palette = Some((query, 0)),
+            Message::PaletteRun => {
+                let picked = self.palette.as_ref().and_then(|(query, row)| {
+                    palette::search(query)
+                        .into_iter()
+                        .filter(|entry| self.applies(entry.act))
+                        .nth(*row)
+                });
+                if let Some(entry) = picked {
+                    self.palette = None;
+                    return self.act(entry.act);
+                }
+            }
+            Message::Act(act) => {
+                self.palette = None;
+                return self.act(act);
+            }
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
                 self.timeline_view = (left, left + viewport.bounds().width);
@@ -930,25 +974,180 @@ impl Studio {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
+        if matches!(key.as_ref(), Key::Character("k")) && modifiers.command() {
+            if self.palette.take().is_some() {
+                return Task::none();
+            }
+            self.palette = Some((String::new(), 0));
+            return iced::widget::operation::focus(PALETTE_INPUT);
+        }
+        if let Some((query, _)) = &self.palette {
+            let shown = palette::search(query)
+                .into_iter()
+                .filter(|entry| self.applies(entry.act))
+                .count();
+            let Some((_, row)) = &mut self.palette else {
+                return Task::none();
+            };
+            match key.as_ref() {
+                Key::Named(Named::Escape) => self.palette = None,
+                Key::Named(Named::ArrowDown) => *row = (*row + 1).min(shown.saturating_sub(1)),
+                Key::Named(Named::ArrowUp) => *row = row.saturating_sub(1),
+                _ => {}
+            }
+            return Task::none();
+        }
         if self.page == Page::Projects {
             return Task::none();
         }
-        let message = match key.as_ref() {
-            Key::Character("e") if modifiers.command() => Message::Export,
-            Key::Named(Named::Escape) => Message::Deselect,
-            Key::Named(Named::Space) => Message::PlayPause,
-            Key::Named(Named::Delete | Named::Backspace) => Message::Delete,
-            Key::Named(Named::Home) => Message::ToStart,
-            Key::Named(Named::ArrowRight) => Message::Step(true),
-            Key::Named(Named::ArrowLeft) => Message::Step(false),
-            Key::Character("z") if modifiers.command() && modifiers.shift() => Message::Redo,
-            Key::Character("z") if modifiers.command() => Message::Undo,
-            Key::Character("s") if !modifiers.command() => Message::Split,
-            Key::Character("=" | "+") => Message::Zoom(self.px_per_s * 1.25),
-            Key::Character("-") => Message::Zoom(self.px_per_s / 1.25),
-            _ => return Task::none(),
+        match palette::bound(key, *modifiers) {
+            Some(act) if self.applies(act) => self.act(act),
+            _ => Task::none(),
+        }
+    }
+
+    /// Whether an action can run now; the palette greys out those that cannot.
+    fn applies(&self, act: palette::Act) -> bool {
+        use palette::Act;
+        let project = self.session.project();
+        match act {
+            Act::Split | Act::Delete => self.selected.and_then(|s| self.clip(s)).is_some(),
+            Act::Undo => self.session.can_undo(),
+            Act::Redo => self.session.can_redo(),
+            Act::SplitScene => project
+                .scene_at(self.playhead)
+                .is_some_and(|scene| self.playhead > scene.start_us),
+            Act::NewScene => self.new_scene_range().is_some(),
+            Act::Export => !self.exporting,
+            Act::CheckSound => !self.checking_sound,
+            _ => true,
+        }
+    }
+
+    /// Run a registered action through the same messages its buttons and keys send.
+    fn act(&mut self, act: palette::Act) -> Task<Message> {
+        use palette::Act;
+        let message = match act {
+            Act::PlayPause => Message::PlayPause,
+            Act::ToStart => Message::ToStart,
+            Act::StepBack => Message::Step(false),
+            Act::StepForward => Message::Step(true),
+            Act::Split => Message::Split,
+            Act::Delete => Message::Delete,
+            Act::Undo => Message::Undo,
+            Act::Redo => Message::Redo,
+            Act::Import => Message::Import,
+            Act::Export => Message::Export,
+            Act::ZoomIn => Message::Zoom(self.px_per_s * 1.25),
+            Act::ZoomOut => Message::Zoom(self.px_per_s / 1.25),
+            Act::Story => Message::ToggleStory,
+            Act::Media => Message::Page(Page::Media),
+            Act::Narration => Message::Page(Page::Narration),
+            Act::Voices => Message::Page(Page::Voices),
+            Act::Projects => Message::Page(Page::Projects),
+            Act::CheckSound => Message::CheckSound,
+            Act::Deselect => Message::Deselect,
+            Act::NewScene => {
+                self.new_scene();
+                return Task::none();
+            }
+            Act::SplitScene => {
+                if let Some(scene) = self.session.project().scene_at(self.playhead) {
+                    let scene = scene.id;
+                    self.command(Command::SplitScene {
+                        scene,
+                        at_us: self.playhead,
+                        right: None,
+                    });
+                }
+                return Task::none();
+            }
         };
         self.update(message)
+    }
+
+    /// A new scene spans the selected clip, or runs from the playhead to the next scene or the
+    /// end of the project.
+    fn new_scene_range(&self) -> Option<(Micros, Micros)> {
+        let project = self.session.project();
+        if let Some((_, clip)) = self.selected.and_then(|s| self.clip(s)) {
+            return Some((clip.start_us, clip.end_us()));
+        }
+        let end = project
+            .scenes
+            .iter()
+            .map(|s| s.start_us)
+            .filter(|&start| start > self.playhead)
+            .min()
+            .unwrap_or(project.duration_us());
+        (end > self.playhead && project.scene_at(self.playhead).is_none())
+            .then_some((self.playhead, end))
+    }
+
+    fn new_scene(&mut self) {
+        let Some((start_us, end_us)) = self.new_scene_range() else {
+            return;
+        };
+        let name = format!("Scene {}", self.session.project().scenes.len() + 1);
+        if let Some(result) = self.command(Command::AddScene {
+            name: name.clone(),
+            start_us,
+            end_us,
+            id: None,
+        }) && let Some(&id) = result.created.first()
+        {
+            self.selected = None;
+            self.scene = Some((id, name));
+        }
+    }
+
+    /// The palette over the editor: a search field and the matching actions with their keys.
+    fn palette_view(&self) -> Option<Element<'_, Message>> {
+        let (query, row) = self.palette.as_ref()?;
+        let mut list = column![].spacing(2);
+        let mut shown = 0;
+        for entry in palette::search(query) {
+            let applies = self.applies(entry.act);
+            let chosen = applies && shown == *row;
+            let keys = entry.keys.map(palette::label).unwrap_or_default();
+            list = list.push(
+                button(
+                    row![
+                        text(entry.name).size(14).width(Length::Fill),
+                        text(keys).size(12).color(style::MUTED),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(style::nav(chosen))
+                .on_press_maybe(applies.then_some(Message::Act(entry.act))),
+            );
+            shown += usize::from(applies);
+        }
+        let panel = container(
+            column![
+                text_input("Search actions", query)
+                    .id(PALETTE_INPUT)
+                    .on_input(Message::PaletteQuery)
+                    .on_submit(Message::PaletteRun)
+                    .padding(10),
+                scrollable(list).height(Length::Shrink),
+                style::label("↑ ↓ choose · Enter runs · Esc closes"),
+            ]
+            .spacing(8),
+        )
+        .width(460)
+        .max_height(420)
+        .padding(12)
+        .style(style::card);
+        Some(iced::widget::opaque(
+            container(panel)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(Alignment::Center)
+                .padding(iced::Padding::new(0.0).top(80.0)),
+        ))
     }
 
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
@@ -1696,6 +1895,10 @@ impl Studio {
         let page = match self.page {
             Page::Projects => self.projects(),
             _ => self.editor(),
+        };
+        let page: Element<'_, Message> = match self.palette_view() {
+            Some(palette) => iced::widget::stack![page, palette].into(),
+            None => page,
         };
         let mut body = column![self.top_bar(), container(page).height(Length::Fill)];
         if let Some(notice) = &self.notice {
