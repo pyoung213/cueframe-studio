@@ -117,6 +117,14 @@ arithmetic, so the picture follows the sound and resumes never accumulate drift.
 the exact previous or next presentation time of the video under the playhead (`video::step`),
 stopping at cuts; where no video shows they step a 30 fps grid computed from frame numbers.
 
+**Thumbnails.** `thumbs.rs` places one thumbnail slot every 80 timeline pixels on a video clip,
+the first at the clip's source in-point (so trimming the start changes it, live while dragging).
+Only slots inside the scrolled view are requested, so zooming or scrolling asks for new frames.
+Pictures are 160 px wide, decoded one at a time off the UI thread, and cached by asset and frame
+presentation time: a replaced source is a different asset and never shows a stale picture, and
+pictures of assets the project no longer has are dropped. The cache holds at most 400 (about
+23 MB), evicting the least recently shown; a frame that fails to decode is not retried.
+
 **Footage sound.** A video with sound imports as two library assets: its first sound stream,
 extracted by `ffmpeg` to a 48 kHz float WAV, and the video, whose `sound` names that audio asset
 (schema 8). `Project::place_footage` puts the picture on the first Video track and, when there is

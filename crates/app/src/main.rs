@@ -18,6 +18,7 @@ mod session;
 mod store;
 mod style;
 mod take;
+mod thumbs;
 mod timeline;
 mod video;
 mod voices;
@@ -129,6 +130,9 @@ struct Studio {
     checkpoints: Vec<store::Checkpoint>,
     checkpoint_name: String,
     take: Option<take::Take>,
+    thumbs: thumbs::Thumbs,
+    /// The visible part of the timeline, in timeline pixels.
+    timeline_view: (f32, f32),
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +182,8 @@ enum Message {
     AcceptDraft(Uuid),
     DiscardDraft(Uuid),
     Take(take::Message),
+    TimelineScrolled(scrollable::Viewport),
+    Thumb(thumbs::Key, Result<Arc<video::Frame>, String>),
     Dismiss,
     Close,
 }
@@ -222,6 +228,8 @@ impl Studio {
             checkpoints: Vec::new(),
             checkpoint_name: String::new(),
             take: None,
+            thumbs: thumbs::Thumbs::default(),
+            timeline_view: (0.0, 1600.0),
         };
         let load = studio.load_audio();
         (
@@ -257,7 +265,7 @@ impl Studio {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         let task = self.handle(message);
-        Task::batch([task, self.refresh_frame()])
+        Task::batch([task, self.refresh_frame(), self.refresh_thumbs()])
     }
 
     #[allow(clippy::too_many_lines)]
@@ -583,6 +591,24 @@ impl Studio {
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
+            Message::TimelineScrolled(viewport) => {
+                let left = viewport.absolute_offset().x;
+                self.timeline_view = (left, left + viewport.bounds().width);
+            }
+            Message::Thumb(key, result) => {
+                self.thumbs.decoding = None;
+                match result {
+                    Ok(frame) => self.thumbs.insert(
+                        key,
+                        iced::widget::image::Handle::from_rgba(
+                            frame.width,
+                            frame.height,
+                            frame.rgba.clone(),
+                        ),
+                    ),
+                    Err(_) => self.thumbs.fail(key),
+                }
+            }
             Message::Agent(event) => return self.agent(event),
             Message::JobRendered(job, rendered) => self.publish(job, rendered),
             Message::AgentAccess(access) => self.session.set_access(access),
@@ -841,6 +867,42 @@ impl Studio {
             store::media_path(self.session.dir(), asset),
             info,
         ))
+    }
+
+    /// Decodes the next thumbnail the visible timeline is missing, one at a time.
+    fn refresh_thumbs(&mut self) -> Task<Message> {
+        self.thumbs.retain_assets(self.session.project());
+        let wanted = thumbs::wanted(
+            self.session.project(),
+            &self.videos,
+            self.px_per_s,
+            self.timeline_view,
+        );
+        self.thumbs.touch(&wanted);
+        if self.thumbs.decoding.is_some() {
+            return Task::none();
+        }
+        let Some(key) = self.thumbs.missing(&wanted) else {
+            return Task::none();
+        };
+        let (Some(asset), Some(info)) = (
+            self.session.project().asset(key.0),
+            self.videos.get(&key.0).cloned(),
+        ) else {
+            return Task::none();
+        };
+        let path = store::media_path(self.session.dir(), asset);
+        self.thumbs.decoding = Some(key);
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    video::frame_at(&path, &info, key.1, thumbs::WIDTH).map(Arc::new)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |result| Message::Thumb(key, result),
+        )
     }
 
     /// Starts decoding the frame under the playhead unless it is showing or a decode is running.
@@ -1612,6 +1674,8 @@ impl Studio {
             px_per_s: self.px_per_s,
             playhead: self.playhead,
             selected: self.selected,
+            thumbs: &self.thumbs,
+            videos: &self.videos,
         };
         let (width, height) = (program.width(), program.height());
         let lanes =
@@ -1631,6 +1695,7 @@ impl Studio {
                 .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().spacing(2)
                 ))
+                .on_scroll(Message::TimelineScrolled)
                 .width(Length::Fill),
         ]
         .height(height + 12.0);

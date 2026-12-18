@@ -56,6 +56,8 @@ pub enum Gesture {
 pub struct Timeline<'a> {
     pub project: &'a Project,
     pub audio: &'a Audio,
+    pub thumbs: &'a crate::thumbs::Thumbs,
+    pub videos: &'a std::collections::HashMap<Uuid, std::sync::Arc<crate::video::VideoInfo>>,
     pub px_per_s: f32,
     pub playhead: Micros,
     pub selected: Option<ClipRef>,
@@ -403,6 +405,39 @@ impl Timeline<'_> {
         frame.fill(&shape, base);
 
         let asset = self.project.asset(clip.asset_id);
+        // Trimming the start moves into the source; moving the clip does not.
+        let trimmed = end == clip.end_us() && start != clip.start_us;
+        let source_in = if trimmed {
+            (clip.source_in_us as i64 + start as i64 - clip.start_us as i64).max(0) as u64
+        } else {
+            clip.source_in_us
+        };
+        if let Some(info) = asset
+            .filter(|a| a.kind == AssetKind::Video)
+            .and_then(|a| self.videos.get(&a.id))
+        {
+            let thumb_h = height - 22.0;
+            let thumb_w = (thumb_h * info.width as f32 / info.height.max(1) as f32)
+                .min(crate::thumbs::SLOT_PX - 2.0);
+            for (offset, source) in
+                crate::thumbs::slots(start, end, source_in, self.px_per_s, (0.0, f32::MAX))
+            {
+                let pts = info.frames[info.frame_index(source).unwrap_or(0)];
+                let Some(handle) = self.thumbs.get((clip.asset_id, pts)) else {
+                    continue;
+                };
+                let w = thumb_w.min(size.width - offset - 2.0);
+                if w > 4.0 {
+                    frame.draw_image(
+                        Rectangle::new(
+                            Point::new(left + offset + 1.0, top + 19.0),
+                            Size::new(w, thumb_h),
+                        ),
+                        iced::advanced::image::Image::new(handle.clone()),
+                    );
+                }
+            }
+        }
         if let Some(pcm) = asset
             .filter(|a| a.kind == AssetKind::Audio)
             .and_then(|a| self.audio.get(&a.id))
@@ -415,14 +450,7 @@ impl Timeline<'_> {
             };
             let mut x = 1.0;
             while x < size.width - 1.0 {
-                // Trimming the start moves into the source; moving the clip does not.
-                let trimmed = end == clip.end_us() && start != clip.start_us;
-                let shift = if trimmed {
-                    start as i64 - clip.start_us as i64
-                } else {
-                    0
-                };
-                let source = (clip.source_in_us as i64 + shift).max(0) as u64 + self.us(x);
+                let source = source_in + self.us(x);
                 let index = (source / 10_000) as usize;
                 let peak = pcm.peaks.get(index).copied().unwrap_or(0.0).min(1.0);
                 let h = (peak * reach).max(0.5);
