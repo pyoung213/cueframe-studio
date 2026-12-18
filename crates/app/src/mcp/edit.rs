@@ -37,7 +37,7 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "inputSchema": schema(json!({}), &[]) }),
         json!({ "name": "create_draft", "description": "Copy live work into a draft to propose changes the person reviews. Needs Suggest.",
             "inputSchema": schema(json!({}), &[]) }),
-        json!({ "name": "get_draft", "description": "A draft's revision, the live revision it was forked from, and whether promoting it is still possible.",
+        json!({ "name": "get_draft", "description": "A draft's revision, the live revision it was forked from, whether promoting it is still possible, and what it changes: by scene, each change with its kind (added, removed, moved, trimmed, changed), ids, timeline range, duration delta and a description, plus the total duration delta.",
             "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
         json!({ "name": "discard_draft", "description": "Drop a draft. Needs Suggest.",
             "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
@@ -135,6 +135,7 @@ pub fn call(
                 "draft_revision": draft.revision,
                 "forked_from_revision": draft.base,
                 "can_promote": draft.base == session.revision(),
+                "changes": draft.changes(),
             }))
         }),
         "discard_draft" => uuid(arguments, "draft").and_then(|id| {

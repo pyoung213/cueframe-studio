@@ -96,6 +96,15 @@ pub struct Draft {
     /// Bumped by every change to the draft, for stale checks on draft edits.
     pub revision: u64,
     pub project: Project,
+    /// The live project as it was when the draft was forked, to say what the draft changes.
+    pub from: Project,
+}
+
+impl Draft {
+    /// What the draft changes, by scene, against the work it was forked from.
+    pub fn changes(&self) -> cueframe_core::changes::Summary {
+        cueframe_core::changes::summarize(&self.from, &self.project)
+    }
 }
 
 pub struct Session {
@@ -274,6 +283,7 @@ impl Session {
                 base: self.revision,
                 revision: 1,
                 project: self.project.clone(),
+                from: self.project.clone(),
             },
         );
         Ok(id)

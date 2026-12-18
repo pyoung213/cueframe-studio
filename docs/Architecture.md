@@ -76,6 +76,16 @@ error) to each subscriber. An edit or batch that names an older revision than th
 refused as stale and changes nothing; the live editor passes no revision. Pages never mutate the
 project directly.
 
+**What a draft changes.** `cueframe_core::changes::summarize(before, after)` compares two
+versions by stable IDs. A clip that keeps its ID was moved, trimmed or changed in place; a new ID
+was added and a missing one removed, so moving a scene never reads as deleting and recreating its
+media. Clips that travelled with their scene fold into the scene's move, and clips a ripple
+shifted by the same amount become one change. Each change carries what (clip, scene, track,
+project), its kind, IDs, timeline range, duration delta and a description; changes are grouped by
+the scene they land in, and identical versions report nothing. Drafts keep the project they were
+forked from, so the top bar's draft chip reads like "3 changes in 2 scenes · 1.0 s shorter" with
+the list on hover, and MCP `get_draft` returns the same summary as `changes`.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.

@@ -2087,15 +2087,44 @@ impl Studio {
             .into_iter()
             .fold(row![].spacing(6), |bar, (id, draft)| {
                 let current = draft.base == self.session.revision();
+                let changes = draft.changes();
+                let label = text(format!(
+                    "{} · {}",
+                    if current {
+                        "Agent draft"
+                    } else {
+                        "Agent draft (outdated)"
+                    },
+                    changes.headline()
+                ))
+                .size(12);
+                let details = changes.scenes.iter().fold(
+                    column![].spacing(6).max_width(420),
+                    |list, scene| {
+                        scene.changes.iter().fold(
+                            list.push(text(scene.name.clone()).size(12).font(style::BOLD)),
+                            |list, change| {
+                                list.push(
+                                    text(format!(
+                                        "{}  {}",
+                                        style::time(change.start_us),
+                                        change.description
+                                    ))
+                                    .size(12),
+                                )
+                            },
+                        )
+                    },
+                );
+                let label = iced::widget::tooltip(
+                    label,
+                    container(details).padding(10).style(style::card),
+                    iced::widget::tooltip::Position::Bottom,
+                );
                 bar.push(
                     container(
                         row![
-                            text(if current {
-                                "Agent draft"
-                            } else {
-                                "Agent draft (outdated)"
-                            })
-                            .size(12),
+                            label,
                             button(text("Accept").size(12))
                                 .padding([2, 8])
                                 .style(style::primary)

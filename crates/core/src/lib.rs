@@ -7,6 +7,7 @@ use uuid::Uuid;
 pub mod align;
 pub mod captions;
 mod cast;
+pub mod changes;
 mod command;
 mod link;
 pub mod marks;

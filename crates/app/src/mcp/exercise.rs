@@ -183,6 +183,17 @@ fn an_agent_makes_a_rough_cut_end_to_end_with_one_step_undo() {
         json!(draft_revision),
         "{drafted}"
     );
+    // The draft says what it changes, by scene: split footage keeps its media, nothing removed.
+    let kinds: Vec<&str> = drafted["changes"]["scenes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["changes"].as_array().unwrap())
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.contains(&"trimmed"), "{drafted}");
+    assert!(!kinds.contains(&"removed"), "{drafted}");
+    assert_eq!(drafted["changes"]["scenes"].as_array().unwrap().len(), 3);
     client.ok(
         "apply_edits",
         json!({ "draft": draft, "expected_revision": draft_revision, "commands": rename }),
