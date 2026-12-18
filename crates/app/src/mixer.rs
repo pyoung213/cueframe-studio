@@ -205,21 +205,30 @@ impl rodio::Source for Playback {
     }
 }
 
-/// Renders the whole mix to a 32-bit float stereo WAV.
+/// Renders the whole mix to a 32-bit float stereo WAV. It writes `<path>.part` and renames it
+/// only once complete, so a failure or cancel never leaves a partial file at `path`.
 pub fn export(
     project: &Project,
     audio: &Audio,
     path: &Path,
     solo: Option<Uuid>,
+    progress: &crate::jobs::Progress,
 ) -> Result<(), String> {
     let mut mix = Mix::new(project, audio, 0, solo);
     let mut block = vec![[0.0; 2]; BLOCK];
     let mut data = Vec::new();
+    let total = to_frames(project.duration_us()).max(1) as f64;
+    let mut frames = 0_u64;
     loop {
+        if progress.canceled() {
+            return Err("Canceled.".into());
+        }
         let n = mix.next_block(&mut block);
         if n == 0 {
             break;
         }
+        frames += n as u64;
+        progress.set(frames as f64 / total);
         for [l, r] in &block[..n] {
             data.extend_from_slice(&l.to_le_bytes());
             data.extend_from_slice(&r.to_le_bytes());
@@ -233,7 +242,15 @@ pub fn export(
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(path, file).map_err(|e| format!("Could not write the export: {e}"))
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    std::fs::write(&part, file)
+        .and_then(|()| std::fs::rename(&part, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            format!("Could not write the export: {e}")
+        })
 }
 
 fn wav_header(data_len: u32) -> Vec<u8> {
@@ -332,7 +349,14 @@ mod tests {
         let expected: Vec<_> = render(&isolated, &audio, 0).into_iter().flatten().collect();
         assert_eq!(samples, expected);
         let path = std::env::temp_dir().join(format!("solo-{}.wav", Uuid::new_v4()));
-        export(&project, &audio, &path, Some(voice)).unwrap();
+        export(
+            &project,
+            &audio,
+            &path,
+            Some(voice),
+            &crate::jobs::Progress::default(),
+        )
+        .unwrap();
         let output: Vec<_> = hound::WavReader::open(&path)
             .unwrap()
             .into_samples::<f32>()
@@ -343,6 +367,17 @@ mod tests {
         let full = render(&project, &audio, 0);
         assert!((full.last().unwrap()[0] - 0.5).abs() < 0.001);
         assert_eq!(project, original);
+    }
+
+    #[test]
+    fn a_canceled_export_leaves_no_file() {
+        let (project, audio) = project_with_music(0.0, 0);
+        let path = std::env::temp_dir().join(format!("canceled-{}.wav", Uuid::new_v4()));
+        let progress = crate::jobs::Progress::default();
+        progress.cancel();
+        assert!(export(&project, &audio, &path, None, &progress).is_err());
+        assert!(!path.exists());
+        assert!(!path.with_extension("wav.part").exists());
     }
 
     #[test]

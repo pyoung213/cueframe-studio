@@ -125,6 +125,18 @@ neither changes anything. `undo`, `redo`, `promote_draft`, `save_checkpoint` and
 `list_checkpoints` only read. The top bar shows each pending agent draft with Accept and
 Discard; a draft forked before later live changes is marked outdated and cannot be accepted.
 
+**Jobs.** `jobs.rs` keeps agent jobs for the open project (the last 50), each with an ID, a kind,
+progress in thousandths written by its worker, and a final state: done with a result, failed
+with an error, or canceled. `export_audio` (Edit) starts one: the mix renders off the UI thread
+to a hidden `exports/.<job>.wav.part` file, checking for cancel every block. Back on the UI
+thread the file is renamed into `exports/` only if the job was not canceled, the same project is
+still open and agents still have Edit; otherwise it is deleted, so canceled, failed or revoked
+jobs never publish partial media. `get_job`, `list_jobs` and `cancel_job` (Suggest) work from any
+connection. A start with the same `key` as a running or finished job returns that job instead of
+rendering again, so a client that reconnects and retries does not duplicate work. Opening
+another project cancels running jobs. The person's own export also writes `<file>.part` and
+renames it when complete.
+
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.

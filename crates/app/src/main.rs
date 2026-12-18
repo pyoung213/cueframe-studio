@@ -4,6 +4,7 @@
 
 mod audition;
 mod engine;
+mod jobs;
 mod knob;
 mod mcp;
 mod media;
@@ -160,6 +161,7 @@ enum Message {
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
     Agent(mcp::Event),
+    JobRendered(Uuid, Result<PathBuf, String>),
     AgentAccess(session::Access),
     AcceptDraft(Uuid),
     DiscardDraft(Uuid),
@@ -487,7 +489,8 @@ impl Studio {
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            mixer::export(&project, &audio, &path, solo).map(|()| path)
+                            mixer::export(&project, &audio, &path, solo, &jobs::Progress::default())
+                                .map(|()| path)
                         })
                         .await
                         .map_err(|e| e.to_string())?
@@ -524,6 +527,7 @@ impl Studio {
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Agent(event) => return self.agent(event),
+            Message::JobRendered(job, rendered) => self.publish(job, rendered),
             Message::AgentAccess(access) => self.session.set_access(access),
             Message::AcceptDraft(id) => {
                 match self.session.promote_draft(session::Actor::Person, id) {
@@ -571,15 +575,75 @@ impl Studio {
                     .agents
                     .respond(connection, &message, &mut self.session, &view);
                 let _ = reply.send(answer);
+                let mut tasks: Vec<_> = self
+                    .agents
+                    .take_starts()
+                    .into_iter()
+                    .map(|start| self.render_job(start))
+                    .collect();
                 if self.session.revision() != revision {
                     self.after_history();
-                    return self.load_audio();
+                    tasks.push(self.load_audio());
                 }
+                return Task::batch(tasks);
             }
             mcp::Event::Closed(connection) => self.agents.closed(connection),
             mcp::Event::Failed(error) => self.notice = Some(error),
         }
         Task::none()
+    }
+
+    /// Renders an agent's export off the UI thread into its staging file.
+    fn render_job(&self, start: mcp::Start) -> Task<Message> {
+        let project = self.session.project().clone();
+        let audio = self.audio.clone();
+        let mcp::Start {
+            job,
+            progress,
+            staging,
+        } = start;
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    mixer::export(&project, &audio, &staging, None, &progress).map(|()| staging)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |rendered| Message::JobRendered(job, rendered),
+        )
+    }
+
+    /// Publishes a finished job's file, unless it was canceled, agents lost Edit access or
+    /// another project was opened meanwhile. Otherwise its staging file is removed.
+    fn publish(&mut self, id: Uuid, rendered: Result<PathBuf, String>) {
+        let jobs = self.agents.jobs_mut();
+        let Some(job) = jobs.get(id) else { return };
+        let outcome = rendered.and_then(|staging| {
+            let checked = if job.progress.canceled() {
+                Err("Canceled.".to_owned())
+            } else if job.project != self.session.project().id {
+                Err("Another project was opened before the job finished.".to_owned())
+            } else {
+                self.session
+                    .allow(session::Actor::Agent, session::Access::Edit)
+                    .map_err(|e| e.to_string())
+            };
+            let name = format!(
+                "{}-{}.wav",
+                self.session.project().title.replace(['/', '\\', ':'], "-"),
+                &id.simple().to_string()[..8]
+            );
+            let published = checked.and_then(|()| {
+                std::fs::rename(&staging, store::exports_dir(self.session.dir()).join(&name))
+                    .map_err(|e| format!("Could not save the export: {e}"))
+            });
+            if published.is_err() {
+                let _ = std::fs::remove_file(&staging);
+            }
+            published.map(|()| serde_json::json!({ "file": format!("exports/{name}") }))
+        });
+        jobs.finish(id, outcome);
     }
 
     fn import(&self) -> Task<Message> {
@@ -636,6 +700,7 @@ impl Studio {
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
         self.session.open(dir, project);
+        self.agents.jobs_mut().cancel_all();
         self.solo = None;
         self.track_editor = None;
         self.adding_track = false;

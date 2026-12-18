@@ -18,9 +18,11 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 use uuid::Uuid;
+pub use work::Start;
 
 mod edit;
 mod inspect;
+mod work;
 
 const PROTOCOL: &str = "2025-06-18";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -187,6 +189,8 @@ struct Handle {
 #[derive(Default)]
 pub struct Agents {
     handles: HashMap<Uuid, Handle>,
+    jobs: crate::jobs::Jobs,
+    starts: Vec<Start>,
 }
 
 /// A tool failure, reported to the agent as an error result it can act on.
@@ -224,6 +228,7 @@ fn tools() -> Value {
     ];
     tools.extend(inspect::tools(&handle));
     tools.extend(edit::tools(&handle));
+    tools.extend(work::tools(&handle));
     Value::Array(tools)
 }
 
@@ -318,6 +323,9 @@ impl Agents {
             other => {
                 self.check(connection, arguments, session)?;
                 if let Some(answer) = inspect::call(other, arguments, session, view) {
+                    return answer;
+                }
+                if let Some(answer) = self.job_tool(other, arguments, session) {
                     return answer;
                 }
                 edit::call(other, arguments, session).unwrap_or_else(|| {
