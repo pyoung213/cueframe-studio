@@ -130,6 +130,8 @@ pub struct Generation {
 /// A speech model the engine needs before it can speak.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MissingModel {
+    pub downloading: bool,
+    pub progress: Option<f64>,
     pub model_name: String,
     pub display_name: String,
     pub size_mb: Option<f64>,
@@ -260,6 +262,8 @@ pub async fn generate(voice: Profile, performance: Performance) -> Result<String
                 .to_owned()
         };
         return Err(GenerateError::Missing(MissingModel {
+            downloading: d["state"] == "downloading",
+            progress: None,
             model_name: field("model_name"),
             display_name: field("display_name"),
             size_mb: d.get("size_mb").and_then(Value::as_f64),
@@ -304,6 +308,36 @@ async fn model_status(name: &str) -> Result<ModelStatus, String> {
         .into_iter()
         .find(|model| model.model_name == name)
         .ok_or_else(|| format!("The voice engine does not list {name}."))
+}
+
+#[derive(Clone, Debug)]
+pub enum VoiceSetup {
+    Ready,
+    Waiting(Option<f64>),
+}
+
+pub async fn voice_setup(name: String) -> Result<VoiceSetup, String> {
+    let mut url =
+        reqwest::Url::parse(&format!("{BASE}/system/readiness")).map_err(|e| e.to_string())?;
+    url.query_pairs_mut().append_pair("speech_model", &name);
+    let response: Value = send(reqwest::Client::new().get(url))
+        .await?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let capability = response["capabilities"]
+        .as_array()
+        .and_then(|entries| {
+            entries
+                .iter()
+                .find(|item| item["id"] == "speech" && item["model_name"] == name)
+        })
+        .ok_or("The voice engine could not check this model.")?;
+    match capability["state"].as_str() {
+        Some("ready") => Ok(VoiceSetup::Ready),
+        Some("loading" | "downloading") => Ok(VoiceSetup::Waiting(capability["progress"].as_f64())),
+        _ => Err("Voice setup stopped. Check your connection and available disk space, then retry the download.".into())
+    }
 }
 
 pub async fn downloaded(model_name: String) -> Result<bool, String> {

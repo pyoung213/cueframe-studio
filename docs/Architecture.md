@@ -102,7 +102,7 @@ anywhere but the project list, as Space plays.
   at each `|` between phrases through the existing performance compiler. Each line retains the
   current and previous successful take and reports unsupported directions. Editing or dropping
   a line stops local polling and invalidates its request ID. Studio uses the engine’s existing hidden clone owner
-  field with a reserved non-UUID owner, `cueframe:audition`. Keep publishes the same profile
+  field with a reserved non-UUID owner, `cueframe:audition`. Auditions poll `/system/readiness` for the requested speech model, show available progress and queue lines until it is ready. A failed download can be retried without losing the sample. Keep saves the same local profile
   once a line is playable. Back removes the trial and retains the WAV and words. Discard exits
   after cleanup. The engine removes interrupted trials on startup. Cleanup checks ownership
   under a SQLite write lock so it cannot delete an already published profile.

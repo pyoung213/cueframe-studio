@@ -110,6 +110,11 @@ impl Line {
             Edit::Feeling(emotion) => self.style.emotion = emotion,
             Edit::Pitch(value) => self.style.pitch_semitones = value,
             Edit::Pause(ms) => self.pause = ms,
+            Edit::Generate if model.is_some() => {
+                self.waiting = true;
+                self.status = "Queued until the voice model is ready".into();
+                return Task::none();
+            }
             Edit::Generate => return self.generate(voice.clone()),
             Edit::Select | Edit::Play(_) => return Task::none(),
             Edit::Finished(request, result) => {
@@ -128,7 +133,8 @@ impl Line {
                     }
                     Err(GenerateError::Missing(missing)) => {
                         self.waiting = true;
-                        model.get_or_insert((missing, false));
+                        let active = missing.downloading;
+                        model.get_or_insert((missing, active));
                         "Waiting for model".into()
                     }
                     Err(GenerateError::Failed(error)) => error,

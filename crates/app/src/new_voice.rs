@@ -138,8 +138,7 @@ pub enum Message {
     Exchange(bool),
     Line(usize, Edit),
     Download,
-    DownloadStarted(Result<(), String>),
-    Downloaded(Result<bool, String>),
+    Setup(String, Result<engine::VoiceSetup, String>),
     Keep,
     Kept(Result<Profile, String>),
     Discard,
@@ -342,10 +341,12 @@ impl Flow {
                 Step::Listen {
                     model: Some((model, true)),
                     ..
-                } => Task::perform(
-                    engine::downloaded(model.model_name.clone()),
-                    Message::Downloaded,
-                ),
+                } if model.downloading => {
+                    let name = model.model_name.clone();
+                    Task::perform(engine::voice_setup(name.clone()), move |result| {
+                        Message::Setup(name.clone(), result)
+                    })
+                }
                 _ => Task::none(),
             },
             Message::Choose => pick_file().map(Message::Chosen),
@@ -511,29 +512,47 @@ impl Flow {
                 } = &mut self.step
                 {
                     *downloading = true;
-                    Task::perform(
-                        engine::download(model.model_name.clone()),
-                        Message::DownloadStarted,
-                    )
+                    self.notice = None;
+                    let name = model.model_name.clone();
+                    Task::perform(engine::download(name.clone()), move |result| {
+                        Message::Setup(
+                            name.clone(),
+                            result.map(|()| engine::VoiceSetup::Waiting(None)),
+                        )
+                    })
                 } else {
                     Task::none()
                 }
             }
-            Message::Chosen(None)
-            | Message::DownloadStarted(Ok(()))
-            | Message::Downloaded(Ok(false)) => Task::none(),
-            Message::DownloadStarted(Err(error)) | Message::Downloaded(Err(error)) => {
-                if let Step::Listen { model, .. } = &mut self.step {
-                    *model = None;
+            Message::Chosen(None) => Task::none(),
+            Message::Setup(name, result) => {
+                let Step::Listen { model: slot, .. } = &mut self.step else {
+                    return (Task::none(), None);
+                };
+                let Some((model, active)) = slot else {
+                    return (Task::none(), None);
+                };
+                if !*active || model.model_name != name {
+                    return (Task::none(), None);
                 }
-                self.notice = Some(error);
-                Task::none()
-            }
-            Message::Downloaded(Ok(true)) => {
-                if let Step::Listen { model, .. } = &mut self.step {
-                    *model = None;
+                match result {
+                    Ok(engine::VoiceSetup::Waiting(progress)) => {
+                        model.downloading = true;
+                        model.progress = progress;
+                        Task::none()
+                    }
+                    Ok(engine::VoiceSetup::Ready) => {
+                        *slot = None;
+                        self.generate_waiting()
+                    }
+                    Err(error) => {
+                        model.downloading = false;
+                        model.progress = None;
+                        *active = false;
+                        self.notice = Some(error);
+                        Task::none()
+                    }
                 }
-                self.generate_waiting()
             }
             Message::Keep => self.finish_audition(Busy::Keeping),
             Message::Kept(Ok(voice)) => return (Task::none(), Some(Event::Done(Some(voice)))),
@@ -938,19 +957,19 @@ impl Flow {
         profiles: &'a [Profile],
     ) -> Element<'a, Message> {
         let idle = self.busy == Busy::Idle;
-        let mut body = column![
-            style::heading(format!("Hear {}", voice.name)),
-            style::label(
-                "This voice is private until you keep it. Go back to adjust the words or recording, or discard to leave."
-            ),
-        ]
-        .spacing(12);
+        let mut body = column![style::heading(format!("Preview {}", voice.name))].spacing(12);
         if let Some((model, downloading)) = model {
             let size = model
                 .size_mb
                 .map_or_else(String::new, |mb| format!(" ({:.1} GB)", mb / 1024.0));
             body = body.push(if *downloading {
-                style::label(format!("Downloading {}{size}…", model.display_name))
+                let progress = model
+                    .progress
+                    .map_or_else(String::new, |value| format!(" · {value:.0}%"));
+                style::label(format!(
+                    "Setting up {}{size}{progress} · Previews queued",
+                    model.display_name
+                ))
             } else {
                 row![
                     style::label(format!(
@@ -971,9 +990,7 @@ impl Flow {
                 button("Play original")
                     .style(style::ghost)
                     .on_press(Message::ListenSample),
-                style::label(
-                    "Use | between phrases for a pause. Change one line and generate it again."
-                )
+                style::label("Use | for a pause.")
             ]
             .spacing(8)
             .align_y(Alignment::Center),
@@ -1012,7 +1029,7 @@ impl Flow {
                 button(text("Back").size(13))
                     .style(style::ghost)
                     .on_press_maybe(idle.then_some(Message::Discard)),
-                button(text("Keep voice").size(13))
+                button(text("Save voice").size(13))
                     .style(style::primary)
                     .on_press_maybe(
                         (idle && lines.iter().any(|line| line.current.is_some()))
@@ -1043,6 +1060,42 @@ mod tests {
         })));
         let _ = flow.use_sample();
         flow
+    }
+
+    #[test]
+    fn preview_waits_for_its_model_and_recovers_after_a_stopped_download() {
+        let mut flow = sample_flow();
+        let name = "trial".to_string();
+        let voice = Profile {
+            id: name.clone(),
+            name: name.clone(),
+            language: "en".into(),
+            voice_type: "cloned".into(),
+        };
+        let missing = MissingModel {
+            model_name: name.clone(),
+            display_name: name.clone(),
+            size_mb: None,
+            downloading: true,
+            progress: None,
+        };
+        flow.step = Step::Listen {
+            voice,
+            lines: vec![Line::new(LINES[0])],
+            model: Some((missing, true)),
+        };
+        let _ = flow.update(Message::Line(0, Edit::Generate));
+        let _ = flow.update(Message::Setup(
+            "other".into(),
+            Ok(engine::VoiceSetup::Ready),
+        ));
+        let _ = flow.update(Message::Setup(name.clone(), Err("Offline".into())));
+        assert!(
+            matches!(&flow.step,Step::Listen{model:Some((_,false)),lines,..} if lines[0].waiting)
+        );
+        let _ = flow.update(Message::Download);
+        let _ = flow.update(Message::Setup(name, Ok(engine::VoiceSetup::Ready)));
+        assert!(matches!(&flow.step,Step::Listen{model:None,lines,..} if !lines[0].waiting));
     }
 
     #[test]
