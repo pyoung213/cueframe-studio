@@ -84,6 +84,7 @@ pub struct Narration {
 #[derive(Clone, Debug)]
 pub enum Message {
     Dialogue(crate::dialogue::Message),
+    BrowseVoices,
     PickVoice(Profile),
     Role(Speaker, Option<Profile>),
     RoleName(String),
@@ -251,6 +252,7 @@ impl Narration {
                 self.take = Take::Empty;
                 Task::none()
             }
+
             Message::PickVoice(voice) => {
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
@@ -367,7 +369,8 @@ impl Narration {
                 self.take = Take::Empty;
                 self.generate()
             }
-            Message::Dialogue(_)
+            Message::BrowseVoices
+            | Message::Dialogue(_)
             | Message::Downloaded(Ok(false))
             | Message::DownloadStarted(Ok(())) => Task::none(),
             Message::Audio(Ok(bytes)) => {
@@ -594,7 +597,10 @@ impl Narration {
                 } else {
                     "Add a voice under Voices"
                 })
-                .width(240),
+                .width(180),
+            button("Browse")
+                .style(style::nav(false))
+                .on_press(Message::BrowseVoices),
             Space::new().width(Length::Fill),
             tabs,
         ]

@@ -182,12 +182,6 @@ impl Flow {
         }
     }
 
-    pub fn from_file(path: PathBuf) -> (Self, Task<Message>) {
-        let mut flow = Self::record();
-        let task = flow.load_file(path);
-        (flow, task)
-    }
-
     pub fn subscription(&self) -> Subscription<Message> {
         let every = match &self.step {
             Step::Record {
@@ -1122,6 +1116,7 @@ mod tests {
             id: name.clone(),
             name: name.clone(),
             language: "en".into(),
+            preset_voice_id: None,
             voice_type: "cloned".into(),
         };
         let missing = MissingModel {
@@ -1158,6 +1153,7 @@ mod tests {
             id: name.into(),
             name: name.into(),
             language: "en".into(),
+            preset_voice_id: None,
             voice_type: "cloned".into(),
         };
         let mut prompt = Line::new(LINES[0]);

@@ -373,6 +373,7 @@ mod tests {
             id: "Host".into(),
             name: "Host".into(),
             language: "en".into(),
+            preset_voice_id: None,
             voice_type: "cloned".into(),
         };
         drop(queue.update(Message::Retry(first), &project, &[profile], 0));

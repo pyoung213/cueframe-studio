@@ -4,18 +4,30 @@
 use crate::engine::{self, Preset, Profile};
 use crate::new_voice::{self, Flow};
 use crate::style;
-use iced::widget::{
-    Space, button, column, container, pick_list, row, scrollable, text, text_input,
-};
+use iced::widget::{button, column, container, pick_list, row, scrollable, text, text_input};
 use iced::{Alignment, Element, Length, Subscription, Task};
-use std::path::PathBuf;
+
 use std::sync::Arc;
+
+#[derive(PartialEq)]
+enum Section {
+    Presets,
+    Links,
+}
 
 pub struct Voices {
     pub profiles: Vec<Profile>,
     presets: Vec<Preset>,
     rename: Option<(String, String)>,
-    preview: Option<String>,
+    preview: Option<(String, uuid::Uuid)>,
+    pub playing: bool,
+    pub picking: bool,
+    loaded: bool,
+    section: Option<Section>,
+    menu: Option<String>,
+    removing: Option<String>,
+    failed: Option<(String, String)>,
+    adding: Option<String>,
     /// Making a new voice takes over the page until it is kept or cancelled.
     flow: Option<Flow>,
     notice: Option<String>,
@@ -30,18 +42,25 @@ pub enum Message {
     Rename(String, String),
     SaveName(String, String),
     Preview(Profile),
-    Previewed(Result<Vec<u8>, String>),
+    Browse,
+    Links,
+    Menu(String),
+    Remove(String),
+    Pick(Profile),
+    Stop,
+    Previewed(uuid::Uuid, Result<Vec<u8>, String>),
     Replace(String, String),
     Delete(String),
     Deleted(Result<(), String>),
     Record,
-    Choose,
-    Chosen(Option<PathBuf>),
+
     NewVoice(new_voice::Message),
 }
 
 pub enum Event {
     /// The list of voices changed.
+    Stop,
+    Pick(Profile),
     Changed,
     Replace(String, String),
     /// Play this audio.
@@ -56,12 +75,23 @@ impl Voices {
             presets: Vec::new(),
             rename: None,
             preview: None,
+            playing: false,
+            picking: false,
+            loaded: false,
+            section: None,
+            menu: None,
+            removing: None,
+            failed: None,
+            adding: None,
             flow: None,
             notice: None,
         }
     }
 
     pub fn stop_loop(&mut self) {
+        self.preview = None;
+        self.playing = false;
+        self.picking = false;
         if let Some(flow) = &mut self.flow {
             flow.stop_loop();
         }
@@ -83,6 +113,7 @@ impl Voices {
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
             Message::Profiles(Ok(profiles)) => {
+                self.loaded = true;
                 self.profiles = profiles;
                 return (Task::none(), Some(Event::Changed));
             }
@@ -94,11 +125,22 @@ impl Voices {
             | Message::Presets(Err(error))
             | Message::Added(Err(error))
             | Message::Deleted(Err(error)) => {
+                self.adding = None;
                 self.notice = Some(error);
                 Task::none()
             }
-            Message::AddPreset(preset) => Task::perform(engine::add_preset(preset), Message::Added),
+            Message::AddPreset(preset) => {
+                if self.adding.is_some() || self.has_preset(&preset) {
+                    return (Task::none(), None);
+                }
+                self.adding = Some(preset.voice_id.clone());
+                Task::perform(engine::add_preset(preset), Message::Added)
+            }
             Message::Added(Ok(voice)) => {
+                self.adding = None;
+                self.menu = None;
+                self.profiles.retain(|v| v.id != voice.id);
+                self.profiles.push(voice.clone());
                 self.rename = None;
                 self.notice = Some(format!("{} is ready to narrate.", voice.name));
                 Task::perform(engine::profiles(), Message::Profiles)
@@ -111,61 +153,100 @@ impl Voices {
                 Task::perform(engine::rename_voice(id, name), Message::Added)
             }
             Message::Replace(old, new) => return (Task::none(), Some(Event::Replace(old, new))),
-            Message::Preview(voice) => {
-                self.preview = Some(voice.id.clone());
-                self.notice = None;
-                Task::perform(preview(voice), Message::Previewed)
-            }
-            Message::Previewed(result) => {
-                self.preview = None;
-                match result {
-                    Ok(audio) => return (Task::none(), Some(Event::Listen(Arc::new(audio)))),
-                    Err(error) => self.notice = Some(error),
-                }
+            Message::Browse => {
+                self.section = (self.section != Some(Section::Presets)).then_some(Section::Presets);
                 Task::none()
+            }
+            Message::Links => {
+                self.section = (self.section != Some(Section::Links)).then_some(Section::Links);
+                Task::none()
+            }
+            Message::Menu(id) => {
+                self.removing = None;
+                self.rename = None;
+                self.menu = (self.menu.as_ref() != Some(&id)).then_some(id);
+                Task::none()
+            }
+            Message::Remove(id) => {
+                self.removing = Some(id);
+                Task::none()
+            }
+            Message::Pick(voice) => return (Task::none(), Some(Event::Pick(voice))),
+            Message::Stop => {
+                self.preview = None;
+                self.playing = false;
+                return (Task::none(), Some(Event::Stop));
+            }
+            Message::Preview(voice) => {
+                let request = uuid::Uuid::new_v4();
+                self.preview = Some((voice.id.clone(), request));
+                self.failed = None;
+                self.playing = false;
+                return (
+                    Task::perform(preview(voice), move |result| {
+                        Message::Previewed(request, result)
+                    }),
+                    Some(Event::Stop),
+                );
+            }
+            Message::Previewed(request, result) => {
+                return (Task::none(), self.previewed(request, result));
             }
             Message::Delete(id) => Task::perform(engine::delete_voice(id), Message::Deleted),
             Message::Deleted(Ok(())) => Task::perform(engine::profiles(), Message::Profiles),
             Message::Record => {
+                self.preview = None;
+                self.playing = false;
                 self.notice = None;
                 self.flow = Some(Flow::record());
-                Task::none()
+                return (Task::none(), Some(Event::Stop));
             }
-            Message::Choose => new_voice::pick_file().map(Message::Chosen),
-            Message::Chosen(None) => Task::none(),
-            Message::Chosen(Some(path)) => {
-                self.notice = None;
-                let (flow, task) = Flow::from_file(path);
-                self.flow = Some(flow);
-                task.map(Message::NewVoice)
-            }
-            Message::NewVoice(message) => {
-                let Some(flow) = &mut self.flow else {
-                    return (Task::none(), None);
-                };
-                let (task, event) = flow.update(message);
-                let task = task.map(Message::NewVoice);
-                match event {
-                    Some(new_voice::Event::Exchange(prompt, reply)) => {
-                        return (task, Some(Event::Exchange(prompt, reply)));
-                    }
-                    Some(new_voice::Event::Listen(audio)) => {
-                        return (task, Some(Event::Listen(audio)));
-                    }
-                    Some(new_voice::Event::Done(kept)) => {
-                        self.flow = None;
-                        if let Some(voice) = kept {
-                            self.notice = Some(format!("{} is ready to narrate.", voice.name));
-                        }
-                        Task::batch([task, Task::perform(engine::profiles(), Message::Profiles)])
-                    }
-                    None => task,
-                }
-            }
+            Message::NewVoice(message) => return self.update_flow(message),
         };
         (task, None)
     }
 
+    fn previewed(&mut self, request: uuid::Uuid, result: Result<Vec<u8>, String>) -> Option<Event> {
+        let (id, current) = self.preview.as_ref()?;
+        if request != *current {
+            return None;
+        }
+        match result {
+            Ok(audio) => {
+                self.playing = true;
+                return Some(Event::Listen(Arc::new(audio)));
+            }
+            Err(error) => {
+                self.failed = Some((id.clone(), error));
+                self.preview = None;
+            }
+        }
+        None
+    }
+    fn update_flow(&mut self, message: new_voice::Message) -> (Task<Message>, Option<Event>) {
+        let Some(flow) = &mut self.flow else {
+            return (Task::none(), None);
+        };
+        let (task, event) = flow.update(message);
+        let task = task.map(Message::NewVoice);
+        let task = match event {
+            Some(new_voice::Event::Exchange(prompt, reply)) => {
+                return (task, Some(Event::Exchange(prompt, reply)));
+            }
+            Some(new_voice::Event::Listen(audio)) => {
+                return (task, Some(Event::Listen(audio)));
+            }
+            Some(new_voice::Event::Done(kept)) => {
+                self.flow = None;
+                if let Some(voice) = kept {
+                    self.notice = Some(format!("{} is ready to narrate.", voice.name));
+                }
+                Task::batch([task, Task::perform(engine::profiles(), Message::Profiles)])
+            }
+            None => task,
+        };
+        (task, None)
+    }
     pub fn view<'a>(
         &'a self,
         ready: bool,
@@ -180,63 +261,71 @@ impl Voices {
             .height(Length::Fill)
             .into();
         }
-        let library = self.library(ready, project);
-        let presets = self.presets.iter().fold(column![].spacing(4), |c, preset| {
-            c.push(
-                row![
-                    text(&preset.name).size(13).width(140),
-                    style::label(format!("{} · {}", preset.gender, preset.language)),
-                    Space::new().width(Length::Fill),
-                    button(text("Add").size(12))
-                        .style(style::ghost)
-                        .on_press(Message::AddPreset(preset.clone())),
-                ]
-                .spacing(10)
-                .align_y(Alignment::Center),
-            )
-        });
-
-        let page = column![
-            column![
-                text("Voices").size(22).font(style::BOLD),
-                style::label("The voices your narration can use."),
+        let mut page = column![
+            row![
+                text(if self.picking {
+                    "Choose a voice"
+                } else {
+                    "Voices"
+                })
+                .size(25)
+                .font(style::BOLD)
+                .width(Length::Fill),
+                button("+ New voice")
+                    .style(style::primary)
+                    .on_press_maybe(ready.then_some(Message::Record))
             ]
-            .spacing(2),
-            style::heading("Your voices"),
-            library,
-            Self::new_voice(ready),
-            style::heading("Ready-made voices"),
-            style::label("Qwen CustomVoice speakers. Licensed for commercial use (Apache-2.0)."),
-            presets,
+            .align_y(Alignment::Center)
         ]
-        .spacing(16)
-        .max_width(760);
+        .spacing(22);
+        if !ready {
+            page = page.push(style::label("Voice engine unavailable or starting…"));
+        } else if !self.loaded && self.notice.is_none() {
+            page = page.push(style::label("Loading voices…"));
+        }
+        page = page.push(self.library(ready, project)).push(
+            button(if self.section == Some(Section::Presets) {
+                "Hide ready-made voices"
+            } else {
+                "Browse ready-made voices"
+            })
+            .style(style::nav(self.section == Some(Section::Presets)))
+            .on_press(Message::Browse),
+        );
+        if self.section == Some(Section::Presets) {
+            for preset in &self.presets {
+                let added = self.has_preset(preset);
+                page = page.push(
+                    row![
+                        text(&preset.name).width(Length::Fill),
+                        style::label(format!("{} · {}", preset.language, preset.gender)),
+                        button(if added {
+                            "Added"
+                        } else if self.adding.as_ref() == Some(&preset.voice_id) {
+                            "Adding…"
+                        } else {
+                            "Add"
+                        })
+                        .style(style::nav(false))
+                        .on_press_maybe(
+                            (ready && self.loaded && !added && self.adding.is_none())
+                                .then(|| Message::AddPreset(preset.clone()))
+                        )
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(16),
+                );
+            }
+        }
         scrollable(container(page).padding(28).width(Length::Fill))
             .height(Length::Fill)
             .into()
     }
 
-    fn new_voice<'a>(ready: bool) -> Element<'a, Message> {
-        let body = column![
-            style::label(
-                "Use 5 to 30 seconds of one person speaking clearly. Cueframe writes down what they say; you check it, then hear the new voice before keeping it."
-            ),
-            row![
-                button(text("Record my voice").size(13))
-                    .style(style::primary)
-                    .on_press_maybe(ready.then_some(Message::Record)),
-                button(text("Choose a recording…").size(13))
-                    .style(style::ghost)
-                    .on_press_maybe(ready.then_some(Message::Choose)),
-            ]
-            .spacing(8),
-        ]
-        .spacing(10);
-        container(column![style::heading("New voice"), body].spacing(10))
-            .padding(16)
-            .width(Length::Fill)
-            .style(style::card)
-            .into()
+    fn has_preset(&self, preset: &Preset) -> bool {
+        self.profiles
+            .iter()
+            .any(|voice| voice.preset_voice_id.as_ref() == Some(&preset.voice_id))
     }
 }
 
@@ -257,55 +346,86 @@ async fn preview(voice: Profile) -> Result<Vec<u8>, String> {
 
 impl Voices {
     fn saved_voices(&self, ready: bool) -> Element<'_, Message> {
-        let mine: Element<'_, Message> = if self.profiles.is_empty() {
-            style::label("No voices yet. Make one from a recording, or add a ready-made one.")
-        } else {
-            self.profiles
-                .iter()
-                .fold(column![].spacing(8), |c, voice| {
-                    c.push(
-                        container(
-                            row![
-                                column![
-                                    text(&voice.name).size(14).font(style::BOLD),
-                                    style::label(match voice.voice_type.as_str() {
-                                        "cloned" => "Made from a recording",
-                                        "preset" => "Ready-made",
-                                        other => other,
-                                    }),
-                                ]
-                                .spacing(2)
-                                .width(Length::Fill),
-                                button(if self.preview.as_ref() == Some(&voice.id) {
-                                    "Preparing…"
-                                } else {
-                                    "Preview"
-                                })
+        let mut list = column![].spacing(8);
+        if self.loaded && self.profiles.is_empty() {
+            list = list.push(style::label("No saved voices"));
+        }
+        for voice in &self.profiles {
+            let id = &voice.id;
+            let active = self
+                .preview
+                .as_ref()
+                .is_some_and(|(current, _)| current == id);
+            let failure = self.failed.as_ref().filter(|(failed, _)| failed == id);
+            let label = if active {
+                if self.playing {
+                    "Stop"
+                } else {
+                    "Cancel preview"
+                }
+            } else if failure.is_some() {
+                "Retry"
+            } else {
+                "Play"
+            };
+            let mut entry = row![
+                button(label)
+                    .style(style::nav(active))
+                    .on_press_maybe(ready.then(|| if active {
+                        Message::Stop
+                    } else {
+                        Message::Preview(voice.clone())
+                    })),
+                text(&voice.name).size(17).width(Length::Fill)
+            ]
+            .align_y(Alignment::Center)
+            .spacing(16);
+            if self.picking {
+                entry = entry.push(
+                    button("Use voice")
+                        .style(style::primary)
+                        .on_press(Message::Pick(voice.clone())),
+                );
+            }
+            entry = entry.push(
+                button("…")
+                    .style(style::nav(false))
+                    .on_press(Message::Menu(id.clone())),
+            );
+            list = list.push(iced::widget::rule::horizontal(1)).push(entry);
+            if let Some((_, error)) = failure {
+                list = list.push(text(error).size(13).color(style::WARNING));
+            }
+            if self.menu.as_ref() == Some(id) {
+                if self.removing.as_ref() == Some(id) {
+                    list = list.push(
+                        row![
+                            style::label("Remove from your library?"),
+                            button("Cancel")
+                                .style(style::nav(false))
+                                .on_press(Message::Menu(id.clone())),
+                            button("Confirm removal")
                                 .style(style::ghost)
-                                .on_press_maybe(
-                                    (ready && self.preview.is_none())
-                                        .then(|| Message::Preview(voice.clone()))
-                                ),
-                                button("Rename")
-                                    .style(style::ghost)
-                                    .on_press(Message::Rename(
-                                        voice.id.clone(),
-                                        voice.name.clone()
-                                    )),
-                                button(text("Remove").size(12))
-                                    .style(style::ghost)
-                                    .on_press(Message::Delete(voice.id.clone())),
-                            ]
-                            .align_y(Alignment::Center),
-                        )
-                        .padding([10, 14])
-                        .style(style::card),
-                    )
-                })
-                .into()
-        };
-
-        mine
+                                .on_press(Message::Delete(id.clone()))
+                        ]
+                        .spacing(8),
+                    );
+                } else {
+                    list = list.push(
+                        row![
+                            button("Rename")
+                                .style(style::nav(false))
+                                .on_press(Message::Rename(id.clone(), voice.name.clone())),
+                            button("Remove")
+                                .style(style::nav(false))
+                                .on_press(Message::Remove(id.clone()))
+                        ]
+                        .spacing(10),
+                    );
+                }
+            }
+        }
+        list.into()
     }
     fn library<'a>(
         &'a self,
@@ -344,11 +464,17 @@ impl Voices {
             )
             .collect();
         if !used.is_empty() {
-            library = library
-                .push(style::heading("Voices in this project"))
-                .push(style::label(
-                    "Replace a voice for future takes. Existing audio stays unchanged.",
-                ));
+            library = library.push(
+                button("Project voice links")
+                    .style(style::nav(self.section == Some(Section::Links)))
+                    .on_press(Message::Links),
+            );
+            if self.section != Some(Section::Links) {
+                return library.into();
+            }
+            library = library.push(style::label(
+                "Replace a voice for future takes. Existing audio stays unchanged.",
+            ));
         }
         for id in used {
             let profile = self.profiles.iter().find(|profile| profile.id == id);
@@ -381,4 +507,18 @@ impl Voices {
 
         library.into()
     }
+}
+
+#[test]
+fn stopped_preview_cannot_start_later() {
+    let mut library = Voices::new();
+    let id = uuid::Uuid::new_v4();
+    library.preview = Some(("first".into(), id));
+    let _ = library.update(Message::Stop);
+    assert!(
+        library
+            .update(Message::Previewed(id, Ok(vec![1])))
+            .1
+            .is_none()
+    );
 }

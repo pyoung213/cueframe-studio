@@ -105,6 +105,7 @@ pub struct Profile {
     pub name: String,
     pub language: String,
     pub voice_type: String,
+    pub preset_voice_id: Option<String>,
 }
 
 impl std::fmt::Display for Profile {

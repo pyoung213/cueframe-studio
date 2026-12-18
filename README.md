@@ -161,3 +161,5 @@ See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md), [nativ
 Switch between Editor and Voices in the header. Voice drafts stay open while editing the project. Cancel asks before discarding a draft.
 
 Voice previews start with one neutral line. The local engine checks delivery options before showing them. Speech downloads and transcription have separate progress states.
+
+Use Browse in Narration to audition library voices, then Use voice to return to the speaker. Open the row menu to rename or remove a voice.

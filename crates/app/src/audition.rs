@@ -354,6 +354,7 @@ mod tests {
             id: "one".into(),
             name: "Trial".into(),
             language: "en".into(),
+            preset_voice_id: None,
             voice_type: "cloned".into(),
         };
         let mut line = Line::new(("Test", "Hello", Emotion::Neutral, 0.0));

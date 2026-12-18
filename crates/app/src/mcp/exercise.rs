@@ -593,6 +593,7 @@ fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
         id: id.to_owned(),
         name: name.to_owned(),
         language: "en".to_owned(),
+        preset_voice_id: None,
         voice_type: "cloned".to_owned(),
     };
     client.view.voices = vec![voice("v-ana", "Ana"), voice("v-ben", "Ben")];
@@ -711,6 +712,7 @@ fn an_agent_translates_one_line_of_a_dub_and_leaves_the_rest_in_the_original() {
         id: "v-es".into(),
         name: "Lucía".into(),
         language: "es".into(),
+        preset_voice_id: None,
         voice_type: "cloned".into(),
     }];
     let host = Speaker::new("Host".into(), Some("v-es".into()));
@@ -806,6 +808,7 @@ fn a_sixty_second_highlight_protects_the_regenerated_line() {
         id: "host".into(),
         name: "Host".into(),
         language: "en".into(),
+        preset_voice_id: None,
         voice_type: "cloned".into(),
     });
     let scenes = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];

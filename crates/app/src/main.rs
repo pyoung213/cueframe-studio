@@ -282,6 +282,7 @@ enum Message {
     EngineStarted(Result<(), String>),
     Narration(narration::Message),
     NarrationResult(Uuid, narration::Message),
+    VoicePlayback,
     Voices(voices::Message),
     Page(Page),
     Timeline(Gesture),
@@ -503,6 +504,11 @@ impl Studio {
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
+        if self.voices.playing {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(100)).map(|_| Message::VoicePlayback),
+            );
+        }
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
         }
@@ -552,28 +558,16 @@ impl Studio {
                 }
             }
             Message::Narration(message) => return self.narration_update(message),
-            Message::Voices(message) => {
-                let (task, event) = self.voices.update(message);
-                let mut tasks = vec![task.map(Message::Voices)];
-                match event {
-                    Some(voices::Event::Listen(_) | voices::Event::Exchange(..))
-                        if self.page != Page::Voices => {}
-                    Some(voices::Event::Changed) => tasks.push(
-                        self.narration
-                            .voices_changed(&self.voices.profiles)
-                            .map(Message::Narration),
-                    ),
-                    Some(voices::Event::Replace(old, new)) => {
-                        self.edit(|project| project.replace_voice(&old, &new));
-                        tasks.push(self.refresh_voice_link());
-                    }
-                    Some(voices::Event::Exchange(prompt, reply)) => {
-                        self.preview_sequence([prompt.to_vec(), reply.to_vec()]);
-                    }
-                    Some(voices::Event::Listen(audio)) => self.preview(audio.to_vec()),
-                    None => {}
+            Message::Voices(message) => return self.voice_update(message),
+            Message::VoicePlayback => {
+                if self
+                    .speaker
+                    .as_ref()
+                    .and_then(|speaker| speaker.preview.as_ref())
+                    .is_none_or(rodio::Player::empty)
+                {
+                    return self.voice_update(voices::Message::Stop);
                 }
-                return Task::batch(tasks);
             }
             Message::Page(page) => self.navigate(page),
             Message::Timeline(gesture) => self.gesture(gesture),
@@ -1243,6 +1237,39 @@ impl Studio {
             },
             Message::Imported,
         )
+    }
+
+    fn voice_update(&mut self, message: voices::Message) -> Task<Message> {
+        let (task, event) = self.voices.update(message);
+        let mut tasks = vec![task.map(Message::Voices)];
+        match event {
+            Some(voices::Event::Stop) => {
+                if let Some(speaker) = &mut self.speaker {
+                    speaker.preview = None;
+                }
+            }
+            Some(voices::Event::Pick(voice)) => {
+                self.navigate(Page::Narration);
+                return self.narration_update(narration::Message::PickVoice(voice));
+            }
+            Some(voices::Event::Listen(_) | voices::Event::Exchange(..))
+                if self.page != Page::Voices => {}
+            Some(voices::Event::Changed) => tasks.push(
+                self.narration
+                    .voices_changed(&self.voices.profiles)
+                    .map(Message::Narration),
+            ),
+            Some(voices::Event::Replace(old, new)) => {
+                self.edit(|project| project.replace_voice(&old, &new));
+                tasks.push(self.refresh_voice_link());
+            }
+            Some(voices::Event::Exchange(prompt, reply)) => {
+                self.preview_sequence([prompt.to_vec(), reply.to_vec()]);
+            }
+            Some(voices::Event::Listen(audio)) => self.preview(audio.to_vec()),
+            None => {}
+        }
+        Task::batch(tasks)
     }
 
     fn navigate(&mut self, page: Page) {
@@ -3269,6 +3296,11 @@ impl Studio {
     }
 
     fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
+        if matches!(message, narration::Message::BrowseVoices) {
+            self.navigate(Page::Voices);
+            self.voices.picking = true;
+            return Task::none();
+        }
         let (task, event) = self.narration.update(message);
         match event {
             Some(narration::Event::SaveTurn) => {
