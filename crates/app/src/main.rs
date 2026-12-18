@@ -35,7 +35,7 @@ use media::Pcm;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use timeline::{ClipRef, Gesture, LANE_H, Timeline};
 use uuid::Uuid;
 
@@ -94,7 +94,7 @@ struct Speaker {
 }
 
 struct Playing {
-    started: Instant,
+    clock: mixer::Clock,
     from: Micros,
 }
 
@@ -146,6 +146,8 @@ enum Message {
     Add(Uuid, TrackKind),
     PlayPause,
     ToStart,
+    /// One frame forward (`true`) or back.
+    Step(bool),
     Frame,
     Zoom(f32),
     Split,
@@ -420,10 +422,13 @@ impl Studio {
                 }
             }
             Message::ToStart => self.seek(0),
+            Message::Step(forward) => {
+                self.stop();
+                self.playhead = self.step_target(forward);
+            }
             Message::Frame => {
                 if let Some(playing) = &self.playing {
-                    let elapsed = playing.started.elapsed().as_micros() as Micros;
-                    self.playhead = playing.from + elapsed;
+                    self.playhead = playing.clock.now(playing.from);
                     if self.playhead >= self.session.project().duration_us() {
                         self.playhead = self.session.project().duration_us();
                         self.stop();
@@ -742,6 +747,8 @@ impl Studio {
             Key::Named(Named::Space) => Message::PlayPause,
             Key::Named(Named::Delete | Named::Backspace) => Message::Delete,
             Key::Named(Named::Home) => Message::ToStart,
+            Key::Named(Named::ArrowRight) => Message::Step(true),
+            Key::Named(Named::ArrowLeft) => Message::Step(false),
             Key::Character("z") if modifiers.command() && modifiers.shift() => Message::Redo,
             Key::Character("z") if modifiers.command() => Message::Undo,
             Key::Character("s") if !modifiers.command() => Message::Split,
@@ -839,6 +846,8 @@ impl Studio {
     /// Starts decoding the frame under the playhead unless it is showing or a decode is running.
     fn refresh_frame(&mut self) -> Task<Message> {
         let Some((asset, pts, path, info)) = self.wanted_frame() else {
+            // Nothing to show here: drop the old picture rather than leave it standing in a gap.
+            self.frame = None;
             return Task::none();
         };
         let showing = self.frame.as_ref().map(|(a, t, _)| (*a, *t));
@@ -1007,6 +1016,43 @@ impl Studio {
                     end_us: end,
                 });
             }
+        }
+    }
+
+    /// The next or previous frame of the video under the playhead, or a 30 fps grid step where
+    /// no video is showing. Grid steps are computed from frame numbers, so they never drift.
+    fn step_target(&self, forward: bool) -> Micros {
+        let project = self.session.project();
+        let probe = if forward {
+            self.playhead
+        } else {
+            self.playhead.saturating_sub(1)
+        };
+        let showing = project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video)
+            .flat_map(|t| &t.clips)
+            .find(|c| c.start_us <= probe && probe < c.end_us())
+            .and_then(|c| Some((c, self.videos.get(&c.asset_id)?)));
+        if let Some((clip, info)) = showing {
+            let placed = video::Placed {
+                start_us: clip.start_us,
+                end_us: clip.end_us(),
+                source_in_us: clip.source_in_us,
+            };
+            if let Some(at) = video::step(info, placed, self.playhead, forward) {
+                return at;
+            }
+        }
+        let grid = |frame: u64| frame * 1_000_000 / 30;
+        let frame = self.playhead * 30 / 1_000_000;
+        if forward {
+            grid(frame + 1).min(project.duration_us().max(self.playhead))
+        } else if grid(frame) < self.playhead {
+            grid(frame)
+        } else {
+            grid(frame.saturating_sub(1))
         }
     }
 
@@ -1284,12 +1330,10 @@ impl Studio {
         };
         speaker.preview = None;
         let player = rodio::Player::connect_new(speaker.sink.mixer());
-        player.append(mixer::Playback::new(mix));
+        let clock = mixer::Clock::default();
+        player.append(mixer::Playback::new(mix, clock.clone()));
         speaker.timeline = Some(player);
-        self.playing = Some(Playing {
-            started: Instant::now(),
-            from,
-        });
+        self.playing = Some(Playing { clock, from });
     }
 
     fn stop(&mut self) {

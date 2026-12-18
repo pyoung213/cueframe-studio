@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::num::NonZero;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 pub type Audio = HashMap<Uuid, Arc<Pcm>>;
@@ -17,6 +18,21 @@ const BLOCK: usize = 1024;
 
 pub fn to_frames(us: Micros) -> u64 {
     us * u64::from(RATE) / 1_000_000
+}
+
+/// The playback clock: how many frames the output has pulled since playback started. The
+/// editor reads the playhead from it, so picture follows sound and never drifts from it.
+#[derive(Clone, Debug, Default)]
+pub struct Clock(Arc<AtomicU64>);
+
+impl Clock {
+    /// The timeline time reached when playback started at `from_us`. Exact integer arithmetic
+    /// from the start point, so long plays and many resumes cannot accumulate error.
+    pub fn now(&self, from_us: Micros) -> Micros {
+        let start = to_frames(from_us);
+        let played = self.0.load(Ordering::Relaxed);
+        from_us.max((start + played) * 1_000_000 / u64::from(RATE))
+    }
 }
 
 fn gain(db: f32) -> f32 {
@@ -157,15 +173,17 @@ pub struct Playback {
     block: Vec<Frame>,
     len: usize,
     at: usize,
+    clock: Clock,
 }
 
 impl Playback {
-    pub fn new(mix: Mix) -> Self {
+    pub fn new(mix: Mix, clock: Clock) -> Self {
         Self {
             mix,
             block: vec![[0.0; 2]; BLOCK],
             len: 0,
             at: 0,
+            clock,
         }
     }
 }
@@ -182,6 +200,9 @@ impl Iterator for Playback {
             }
         }
         let sample = self.block[self.at / 2][self.at % 2];
+        if self.at % 2 == 1 {
+            self.clock.0.fetch_add(1, Ordering::Relaxed);
+        }
         self.at += 1;
         Some(sample)
     }
@@ -303,6 +324,24 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_follows_frames_played_from_any_start() {
+        let (project, audio) = project_with_music(0.0, 0);
+        let clock = Clock::default();
+        let from = 234_567;
+        let mut playback = Playback::new(Mix::new(&project, &audio, from, None), clock.clone());
+        assert_eq!(clock.now(from), from);
+        let rate = u64::from(RATE);
+        // Half a second of stereo samples.
+        for _ in 0..rate {
+            playback.next().unwrap();
+        }
+        let expected = (to_frames(from) + rate / 2) * 1_000_000 / rate;
+        assert_eq!(clock.now(from), expected);
+        // Within one output frame of the ideal time, set only by where the start frame falls.
+        assert!(expected.abs_diff(from + 500_000) <= 1_000_000 / rate);
+    }
+
+    #[test]
     fn clips_sound_where_they_sit_with_their_gain() {
         let (project, audio) = project_with_music(-6.0, 0);
         let out = render(&project, &audio, 0);
@@ -342,7 +381,8 @@ mod tests {
             .insert_clip(voice, Media::Audio, Clip::new(source, 0, 0, S))
             .unwrap();
         let original = project.clone();
-        let samples: Vec<_> = Playback::new(Mix::new(&project, &audio, 0, Some(voice))).collect();
+        let samples: Vec<_> =
+            Playback::new(Mix::new(&project, &audio, 0, Some(voice)), Clock::default()).collect();
         assert!(samples.iter().any(|sample| sample.abs() > 0.001));
         let mut isolated = project.clone();
         isolated.tracks[2].muted = true;

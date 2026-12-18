@@ -110,7 +110,12 @@ frame shown at a source time (the last frame presented at or before it) as RGBA,
 FFmpeg is found in `CUEFRAME_FFMPEG_DIR`, beside the Studio executable, then on the PATH. Import
 probes before copying, so a corrupt or picture-less file leaves nothing behind; mp4 or mov with
 only sound imports as audio. The preview decodes the frame under the playhead off the UI thread,
-one decode at a time, and skips requests that the playhead has already moved past.
+one decode at a time, and skips requests that the playhead has already moved past; a gap or a
+non-video clip drops the previous picture. During playback the playhead comes from one clock,
+`mixer::Clock`, counting the frames the audio output has pulled from the start point with integer
+arithmetic, so the picture follows the sound and resumes never accumulate drift. ← and → step to
+the exact previous or next presentation time of the video under the playhead (`video::step`),
+stopping at cuts; where no video shows they step a 30 fps grid computed from frame numbers.
 
 **Footage sound.** A video with sound imports as two library assets: its first sound stream,
 extracted by `ffmpeg` to a 48 kHz float WAV, and the video, whose `sound` names that audio asset

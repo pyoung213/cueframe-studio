@@ -26,6 +26,39 @@ impl VideoInfo {
     }
 }
 
+/// Where one placed clip of this video sits: its timeline start and end and its source in-point,
+/// all in microseconds.
+#[derive(Clone, Copy, Debug)]
+#[allow(clippy::struct_field_names)]
+pub struct Placed {
+    pub start_us: Micros,
+    pub end_us: Micros,
+    pub source_in_us: Micros,
+}
+
+/// One frame forward or back from `playhead` inside a placed clip, as a timeline time. Forward
+/// stops at the clip's end, the next cut; back stops at its start. Only exact presentation times
+/// are used, so repeated steps never drift. `None` when there is no frame to go to.
+pub fn step(info: &VideoInfo, clip: Placed, playhead: Micros, forward: bool) -> Option<Micros> {
+    let source = clip.source_in_us + playhead.checked_sub(clip.start_us)?;
+    let timeline = |pts: Micros| clip.start_us + pts.saturating_sub(clip.source_in_us);
+    if forward {
+        let next = info.frames.partition_point(|&t| t <= source);
+        let at = info
+            .frames
+            .get(next)
+            .map_or(clip.end_us, |&pts| timeline(pts).min(clip.end_us));
+        (at > playhead).then_some(at)
+    } else {
+        let before = info.frames.partition_point(|&t| t < source).checked_sub(1);
+        let at = before
+            .map(|i| info.frames[i])
+            .filter(|&pts| pts >= clip.source_in_us)
+            .map_or(clip.start_us, timeline);
+        (at < playhead).then_some(at)
+    }
+}
+
 /// One decoded picture, 8-bit RGBA.
 #[derive(Clone)]
 pub struct Frame {
@@ -213,6 +246,43 @@ mod tests {
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/vfr-red-green.mp4")
+    }
+
+    #[test]
+    fn frame_steps_land_on_exact_frames_and_stop_at_cuts() {
+        let info = VideoInfo {
+            width: 2,
+            height: 2,
+            duration_us: 1_000_000,
+            // 10 fps, then 20 fps.
+            frames: vec![0, 100_000, 200_000, 300_000, 350_000, 400_000],
+            has_audio: false,
+        };
+        // The clip shows source 0.15 s – 0.375 s from timeline 2 s.
+        let clip = Placed {
+            start_us: 2_000_000,
+            end_us: 2_225_000,
+            source_in_us: 150_000,
+        };
+        let mut at = clip.start_us;
+        let mut forward = vec![];
+        while let Some(next) = step(&info, clip, at, true) {
+            forward.push(next);
+            at = next;
+        }
+        assert_eq!(forward, [2_050_000, 2_150_000, 2_200_000, 2_225_000]);
+        let mut back = vec![];
+        while let Some(previous) = step(&info, clip, at, false) {
+            back.push(previous);
+            at = previous;
+        }
+        assert_eq!(back, [2_200_000, 2_150_000, 2_050_000, 2_000_000]);
+        // Many round trips come back to exactly the same time.
+        for _ in 0..1000 {
+            at = step(&info, clip, at, true).unwrap();
+            at = step(&info, clip, at, false).unwrap();
+        }
+        assert_eq!(at, clip.start_us);
     }
 
     #[test]
