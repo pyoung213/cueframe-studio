@@ -60,6 +60,17 @@ const IMAGE_US: Micros = 5_000_000;
 /// The app icon, rendered from `assets/brand/icon.svg` by `scripts/render-icons.sh`.
 const ICON: &[u8] = include_bytes!("../../../assets/brand/png/icon-256.png");
 
+fn preview_time(position: Micros, duration: Micros) -> Micros {
+    position.min(duration.saturating_sub(1))
+}
+
+#[test]
+fn hold_last_frame_only_at_end() {
+    assert_eq!(preview_time(0, 0), 0);
+    assert_eq!(preview_time(99, 200), 99);
+    assert_eq!(preview_time(200, 200), 199);
+}
+
 fn main() -> iced::Result {
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--portal-record")) {
@@ -1732,12 +1743,23 @@ impl Studio {
     /// Decodes the next thumbnail the visible timeline is missing, one at a time.
     fn refresh_thumbs(&mut self) -> Task<Message> {
         self.thumbs.retain_assets(self.session.project());
-        let wanted = thumbs::wanted(
+        let mut wanted = thumbs::wanted(
             self.session.project(),
             &self.videos,
             self.px_per_s,
             self.timeline_view,
         );
+        if self.story_open {
+            for scene in &self.shown().scenes {
+                if let Some(compose::Shot::Video(id, pts, _)) =
+                    compose::shot_at(self.shown(), &self.videos, scene.start_us)
+                    && !wanted.contains(&(id, pts))
+                    && wanted.len() < thumbs::CAPACITY
+                {
+                    wanted.push((id, pts));
+                }
+            }
+        }
         self.thumbs.touch(&wanted);
         if self.thumbs.decoding.is_some() {
             return Task::none();
@@ -1768,7 +1790,11 @@ impl Studio {
     /// Composes the picture under the playhead, as a render would at preview size, unless it is
     /// showing or a composition is running.
     fn refresh_frame(&mut self) -> Task<Message> {
-        let shot = compose::shot_at(self.shown(), &self.videos, self.playhead);
+        let shot = compose::shot_at(
+            self.shown(),
+            &self.videos,
+            preview_time(self.playhead, self.shown().duration_us()),
+        );
         let style = self.shown().caption_style;
         if style.burn_in && self.preview_cues.0 != self.shown_key() {
             self.preview_cues = (self.shown_key(), self.shown().captions().0);
@@ -3881,13 +3907,13 @@ impl Studio {
                 .push(
                     button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
                         .padding([2, 6])
-                        .style(style::chip(track.muted))
+                        .style(style::nav(track.muted))
                         .on_press(Message::Mute(track.id)),
                 )
                 .push(
                     button(text("Solo").size(11))
                         .padding([2, 6])
-                        .style(style::chip(self.solo == Some(track.id)))
+                        .style(style::nav(self.solo == Some(track.id)))
                         .on_press(Message::Solo(track.id)),
                 );
         }
@@ -3901,7 +3927,7 @@ impl Studio {
                 .wrapping(iced::widget::text::Wrapping::None),
         )
         .padding(0)
-        .style(style::ghost)
+        .style(style::nav(false))
         .on_press(Message::TrackEditor(Some((track.id, track.name.clone()))));
         container(column![name, controls].spacing(4))
             .height(LANE_H)
@@ -3917,15 +3943,23 @@ impl Studio {
         } else {
             "▶"
         };
-        row![
+        let mut bar = row![
             button(text("Story").size(13))
-                .style(style::chip(self.story_open))
+                .style(style::nav(self.story_open))
                 .on_press(Message::ToggleStory),
-            button(text("⏮").size(14))
-                .style(style::ghost)
+            button(text("● Record").size(13))
+                .style(style::nav(false))
+                .on_press_maybe(
+                    self.take
+                        .is_none()
+                        .then_some(Message::Take(take::Message::Start))
+                ),
+            Space::new().width(Length::Fill),
+            button("Start")
+                .style(style::nav(false))
                 .on_press(Message::ToStart),
-            button(text(play).size(14))
-                .style(style::primary)
+            button(text(play).size(16))
+                .style(style::nav(false))
                 .on_press(Message::PlayPause),
             text(format!(
                 "{} / {}",
@@ -3934,32 +3968,45 @@ impl Studio {
             ))
             .size(13),
             Space::new().width(Length::Fill),
-            button(text("● Record").size(13))
-                .style(style::ghost)
-                .on_press_maybe(
-                    self.take
-                        .is_none()
-                        .then_some(Message::Take(take::Message::Start))
-                ),
-            button(text("Split").size(13))
-                .style(style::ghost)
-                .on_press_maybe(self.selected.map(|_| Message::Split)),
-            button(text("Delete").size(13))
-                .style(style::ghost)
-                .on_press_maybe(self.selected.map(|_| Message::Delete)),
-            Space::new().width(16),
-            button(text("−").size(14))
-                .style(style::ghost)
-                .on_press(Message::Zoom(self.px_per_s / 1.25)),
-            slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(120),
-            button(text("+").size(14))
-                .style(style::ghost)
-                .on_press(Message::Zoom(self.px_per_s * 1.25)),
         ]
-        .spacing(8)
         .align_y(Alignment::Center)
-        .wrap()
+        .spacing(5);
+        if self.selected.is_some() {
+            bar = bar
+                .push(
+                    button(text("Split").size(13))
+                        .style(style::nav(false))
+                        .on_press(Message::Split),
+                )
+                .push(
+                    button(text("Delete").size(13))
+                        .style(style::nav(false))
+                        .on_press(Message::Delete),
+                );
+        }
+        bar.push(
+            button("−")
+                .style(style::nav(false))
+                .on_press(Message::Zoom(self.px_per_s / 1.25)),
+        )
+        .push(slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(85))
+        .push(
+            button("+")
+                .style(style::nav(false))
+                .on_press(Message::Zoom(self.px_per_s * 1.25)),
+        )
         .into()
+    }
+
+    fn scene_image(&self, at: Micros) -> Option<image::Handle> {
+        match compose::shot_at(self.shown(), &self.videos, at)? {
+            compose::Shot::Still(id, _) => Some(image::Handle::from_path(store::media_path(
+                self.session.dir(),
+                self.shown().asset(id)?,
+            ))),
+            compose::Shot::Video(id, pts, _) => self.thumbs.get((id, pts)).cloned(),
+            compose::Shot::Empty => None,
+        }
     }
 
     fn editor(&self) -> Element<'_, Message> {
@@ -4028,7 +4075,10 @@ impl Studio {
         } else if shown.story {
             let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
             layout = layout.push(
-                story::view(self.shown(), self.playhead, self.selected, pick).map(Message::Story),
+                story::view(self.shown(), self.playhead, self.selected, pick, |at| {
+                    self.scene_image(at)
+                })
+                .map(Message::Story),
             );
         }
         layout = layout.push(main);
@@ -4039,8 +4089,20 @@ impl Studio {
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
-        let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
+        let shot = compose::shot_at(
+            self.shown(),
+            &self.videos,
+            preview_time(self.playhead, self.shown().duration_us()),
+        );
         let content: Element<'_, Message> = match (shot, &self.frame) {
+            (Some(compose::Shot::Empty), None) if self.shown().duration_us() != 0 => center(
+                style::label(if self.playhead >= self.shown().duration_us() {
+                    "End of project"
+                } else {
+                    "Audio only"
+                }),
+            )
+            .into(),
             (Some(compose::Shot::Empty), None) => center(
                 column![
                     text("Nothing on the Video track here").size(15),
@@ -5251,7 +5313,7 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             Space::new().width(Length::Fill),
             button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
                 .padding([2, 8])
-                .style(style::chip(track.muted))
+                .style(style::nav(track.muted))
                 .on_press(Message::Mute(id)),
         ]
         .align_y(Alignment::Center),

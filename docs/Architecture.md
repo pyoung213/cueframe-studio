@@ -854,3 +854,5 @@ The audition stores one editable line and an optional conversation prompt. Editi
 Session::open resets agent permissions to the default before announcing the new project.
 
 The editor allocates inspector width only during selection, review or recording. Settings uses a separate workspace and the existing project command handlers.
+
+Story reuses cached thumbnails and renders timed words as links. The preview clamps its frame lookup to the last in-range microsecond without changing the timeline or export duration.

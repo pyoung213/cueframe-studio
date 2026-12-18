@@ -171,3 +171,5 @@ Generate a single test line. Compare the preview with the original sample or the
 Opening another project resets agent access to Suggest.
 
 Settings groups project format and access, captions, tools and the local engine. Select a clip or track for its inspector and press Escape to dismiss it.
+
+Story shows scene thumbnails and clickable transcript text. Split and Delete appear when a clip is selected. Playback holds the last frame at the end.

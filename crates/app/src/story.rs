@@ -6,7 +6,7 @@
 use crate::style;
 use crate::timeline::ClipRef;
 use cueframe_core::{Command, Media, Micros, Project, TrackKind};
-use iced::widget::{Row, button, column, container, row, scrollable, text};
+use iced::widget::{button, column, container, image, rich_text, row, scrollable, span, text};
 use iced::{Element, Length};
 use uuid::Uuid;
 
@@ -161,6 +161,7 @@ pub fn view<'a>(
     playhead: Micros,
     selected: Option<ClipRef>,
     pick: Option<(ClipRef, usize)>,
+    thumbnail: impl Fn(Micros) -> Option<image::Handle>,
 ) -> Element<'a, Action> {
     let sections = outline(project);
     let lit = current(&sections, playhead);
@@ -175,9 +176,19 @@ pub fn view<'a>(
             .scene
             .as_ref()
             .map_or("Outside scenes", |s| s.1.as_str());
+        let active = section.start_us <= playhead && playhead < section.end_us;
+        let picture: Element<'_, Action> = match thumbnail(section.start_us) {
+            Some(handle) => image(handle)
+                .width(62)
+                .height(36)
+                .content_fit(iced::ContentFit::Cover)
+                .into(),
+            None => iced::widget::Space::new().into(),
+        };
         let mut part = column![
             button(
                 row![
+                    picture,
                     text(title.to_owned())
                         .size(14)
                         .font(style::BOLD)
@@ -185,9 +196,10 @@ pub fn view<'a>(
                     style::label(style::time(section.end_us.saturating_sub(section.start_us))),
                 ]
                 .spacing(8)
+                .align_y(iced::Alignment::Center)
             )
-            .style(style::ghost)
-            .padding([2, 0])
+            .style(style::nav(active))
+            .padding([5, 6])
             .on_press_maybe(
                 section
                     .scene
@@ -204,16 +216,12 @@ pub fn view<'a>(
             let chosen = selected == Some(line.clip);
             let picked = pick.filter(|p| p.0 == line.clip).map(|p| p.1);
             let words = said_view(line, lit, picked);
-            let who = line
-                .speaker
-                .clone()
-                .unwrap_or_else(|| "Unassigned".to_owned());
-            let card = column![
-                style::label(format!("{who} · {}", style::time(line.start_us))),
-                words
-            ]
-            .spacing(4);
-            part = part.push(container(card).padding(8).style(if chosen {
+            let mut transcript = column![].spacing(4);
+            if let Some(name) = &line.speaker {
+                transcript = transcript.push(style::label(name.clone()));
+            }
+            transcript = transcript.push(words);
+            part = part.push(container(transcript).padding([5, 7]).style(if chosen {
                 style::card
             } else {
                 style::panel
@@ -227,7 +235,7 @@ pub fn view<'a>(
                 style::heading("Story"),
                 iced::widget::Space::new().width(Length::Fill),
                 button(text("Hide").size(12))
-                    .style(style::ghost)
+                    .style(style::nav(false))
                     .on_press(Action::Close),
             ],
             scrollable(body).height(Length::Fill),
@@ -241,27 +249,30 @@ pub fn view<'a>(
     .into()
 }
 
-/// A line's words as buttons, lit when current or picked, or its untimed text.
+/// A line's words as links, lit when current or picked, or its untimed text.
 fn said_view<'a>(
     line: &Line,
     lit: Option<(ClipRef, usize)>,
     picked: Option<usize>,
 ) -> Element<'a, Action> {
     match &line.said {
-        Said::Timed(words) => words
-            .iter()
-            .enumerate()
-            .fold(Row::new().spacing(2), |row, (i, word)| {
-                let now = lit == Some((line.clip, i)) || picked == Some(i);
-                row.push(
-                    button(text(word.text.clone()).size(13))
-                        .padding([1, 3])
-                        .style(style::chip(now))
-                        .on_press(Action::Pick(line.clip, i, word.start_us)),
-                )
-            })
-            .wrap()
-            .into(),
+        Said::Timed(words) => {
+            let clip = line.clip;
+            let spans = words
+                .iter()
+                .enumerate()
+                .map(|(index, word)| {
+                    let active = lit == Some((clip, index)) || picked == Some(index);
+                    span(format!("{} ", word.text))
+                        .link((index, word.start_us))
+                        .color(if active { style::ACCENT } else { style::TEXT })
+                })
+                .collect::<Vec<_>>();
+            rich_text(spans)
+                .size(15)
+                .on_link_click(move |(index, at)| Action::Pick(clip, index, at))
+                .into()
+        }
         Said::Untimed(said) => button(
             column![
                 text(said.chars().take(400).collect::<String>()).size(13),
