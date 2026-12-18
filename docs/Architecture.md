@@ -183,6 +183,18 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Window capture (macOS).** `crates/app/capture/macos.swift` is a small ScreenCaptureKit program,
+`cueframe-capture`, that `crates/app/build.rs` compiles with `swiftc` (Xcode command line tools;
+without them Studio builds and says capture is missing). Like ffmpeg it runs as a separate process:
+`windows` prints recordable windows as JSON (Studio's own left out), `record ID OUT.mov` records one
+window with `SCRecordingOutput` (H.264, 30 fps, cursor shown, `scalesToFit` so a resized window
+stays whole) until it reads `stop` or stdin closes, and prints `started`, then `finished` (seconds,
+and a reason when the window closed or the stream stopped) or `failed` (permission off, window
+gone). `capture.rs` treats only a `finished` with a file of at least 0.5 s as a recording, removes
+anything else, and Studio imports the file through `store::import` and deletes the temporary copy.
+A packaged app puts `cueframe-capture` beside the Studio executable, where it is looked for first.
+Windows and Linux capture are #60 and #61.
+
 **Fitting footage to narration.** `Project::plan_fit(scene)` (core `fit.rs`) says what fitting a
 scene would do: the scene should end `TAIL_US` (0.5 s) after its last narration word; its picture
 clips, and sound linked to them, are retimed about the scene start by one factor, so shot order

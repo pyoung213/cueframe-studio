@@ -20,10 +20,16 @@ own repository and keeps working. Nothing here is released yet.
 | MCP | `cueframe mcp` connects an MCP client to the running Studio: `connect` returns a handle bound to the open project; agents read its tracks, media, selection, scenes and timeline ranges, read and add camera zooms and highlights (`get_camera`, `camera_focus`), apply command batches to live work or drafts (by the project inspector's Agent access: Review, Suggest or Edit), undo, redo and use checkpoints. Agent drafts wait in the top bar: review each proposal against the earlier version, accept or reject it on its own or send it back with a note, or accept all (after a checkpoint) or discard. See [Agents](#agents) |
 | Video | Import mp4, mov, m4v, webm, mkv and avi footage (read by a separate FFmpeg process); its sound is extracted into the library and lands on a linked "Footage sound" lane that moves, trims and splits with the picture (silent footage gets none); the Video track holds it beside pictures and the preview follows the audio clock and shows the exact frame under the playhead, variable frame rate included; ← and → step one frame; video clips show cached thumbnails that follow trims and zoom |
 | Artwork | Original app icon and logo in `assets/brand` (SVG source, rendered sizes and a macOS `.icns`); Studio shows the icon on its window |
-| Not yet | Linked footage sound, screen capture, video export, captions, recording narration onto the timeline. See the [roadmap](docs/Roadmap.md) |
+| Not yet | Linked footage sound, screen capture on Windows and Linux, video export, captions, recording narration onto the timeline. See the [roadmap](docs/Roadmap.md) |
 
 Camera moves on picture clips can zoom to a focus area, hold and return. The shared
 `set_camera` command drives preview and video export. Canvas controls are still planned.
+
+**Capture window…** on the Media page (macOS) lists open windows, counts down from 3 and records
+the chosen one until Stop, then imports the recording like any video. Moving or resizing the window
+keeps recording (a resized window scales into the first size); closing it stops the recording and
+imports what was captured; refused Screen Recording permission imports nothing and says how to
+turn it on.
 
 A scene's **Fit footage to narration** retimes its footage (and linked sound) between 0.75× and
 1.5×, trimming the end if needed, so the scene ends just after its last narration word; the

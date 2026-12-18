@@ -4,6 +4,7 @@
 
 mod audition;
 mod burn;
+mod capture;
 mod compose;
 mod cuts;
 mod dialogue;
@@ -217,6 +218,8 @@ struct Studio {
     /// The last editorial check's findings, until the next check.
     edit_check: Option<Vec<cueframe_core::issues::Finding>>,
     /// Suggested cuts and whether each is chosen; `None` until asked, `Err` if measuring failed.
+    /// Window capture: choosing, counting down or recording.
+    capture: Capture,
     /// Saved brand styles, read at start and after saving one.
     styles: Vec<cueframe_core::brand::BrandStyle>,
     style_name: String,
@@ -322,6 +325,7 @@ enum Message {
     ReviseNote(String),
     CheckEdit,
     SuggestCuts,
+    Capture(Capturing),
     /// Preview fitting a scene's footage to its narration in a draft.
     FitScene(Uuid),
     Brand(BrandEdit),
@@ -415,6 +419,7 @@ impl Studio {
             review: None,
             revise_note: String::new(),
             edit_check: None,
+            capture: Capture::Idle,
             styles: store::styles(),
             style_name: String::new(),
             font_typed: None,
@@ -987,6 +992,7 @@ impl Studio {
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
             Message::Brand(edit) => return self.brand_message(edit),
+            Message::Capture(step) => return self.capture_message(step),
             Message::FitScene(scene) => {
                 let note = self.session.project().plan_fit(scene).map_or_else(
                     |e| e.to_string(),
@@ -1930,6 +1936,189 @@ impl Studio {
         } else {
             grid(frame.saturating_sub(1))
         }
+    }
+
+    /// Window capture: list windows, count down from 3, record until Stop, import the file.
+    fn capture_message(&mut self, step: Capturing) -> Task<Message> {
+        let tick = || {
+            Task::perform(
+                tokio::time::sleep(std::time::Duration::from_secs(1)),
+                |()| Message::Capture(Capturing::Tick),
+            )
+        };
+        match step {
+            Capturing::List => {
+                self.capture = Capture::Listing;
+                return Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(capture::windows)
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    |windows| Message::Capture(Capturing::Listed(windows)),
+                );
+            }
+            Capturing::Listed(Ok(windows)) if !windows.is_empty() => {
+                self.capture = Capture::Choosing(windows);
+            }
+            Capturing::Listed(result) => {
+                self.capture = Capture::Idle;
+                self.notice = Some(
+                    result
+                        .err()
+                        .unwrap_or_else(|| "No windows can be recorded.".into()),
+                );
+            }
+            Capturing::Choose(window) => {
+                self.capture = Capture::Counting { window, left: 3 };
+                return tick();
+            }
+            Capturing::Tick => match std::mem::take(&mut self.capture) {
+                Capture::Counting { window, left } if left > 1 => {
+                    self.capture = Capture::Counting {
+                        window,
+                        left: left - 1,
+                    };
+                    return tick();
+                }
+                Capture::Counting { window, .. } => {
+                    let file = std::env::temp_dir()
+                        .join(format!("cueframe-capture-{}.mov", Uuid::new_v4()));
+                    match capture::start(window.id, &file) {
+                        Ok(mut recording) => {
+                            let stopper = recording.stopper();
+                            self.capture = Capture::Recording { window, stopper };
+                            return Task::perform(
+                                async move {
+                                    tokio::task::spawn_blocking(move || recording.wait())
+                                        .await
+                                        .map_err(|e| e.to_string())?
+                                },
+                                |done| Message::Capture(Capturing::Done(done)),
+                            );
+                        }
+                        Err(error) => self.notice = Some(error),
+                    }
+                }
+                other => self.capture = other,
+            },
+            Capturing::Stop => {
+                if let Capture::Recording { stopper, .. } = &mut self.capture {
+                    if let Some(stopper) = stopper.take() {
+                        capture::stop(stopper);
+                    }
+                    self.capture = Capture::Stopping;
+                }
+            }
+            Capturing::Cancel => {
+                if matches!(
+                    self.capture,
+                    Capture::Choosing(_) | Capture::Counting { .. }
+                ) {
+                    self.capture = Capture::Idle;
+                }
+            }
+            Capturing::Done(result) => return self.import_capture(result),
+        }
+        Task::none()
+    }
+
+    /// Imports a finished window recording, or says why there is none.
+    fn import_capture(&mut self, result: Result<capture::Recorded, String>) -> Task<Message> {
+        self.capture = Capture::Idle;
+        let recorded = match result {
+            Ok(recorded) => recorded,
+            Err(error) => {
+                self.notice = Some(error);
+                return Task::none();
+            }
+        };
+        self.notice = Some(match &recorded.early {
+            Some(why) => format!("{why} Imported the {:.1} s recorded.", recorded.seconds),
+            None => format!("Imported a {:.1} s window recording.", recorded.seconds),
+        });
+        let dir = self.session.dir().to_path_buf();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let imported = store::import(&dir, &recorded.file).map(|assets| {
+                        assets
+                            .into_iter()
+                            .map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
+                            .collect()
+                    });
+                    let _ = std::fs::remove_file(&recorded.file);
+                    vec![imported]
+                })
+                .await
+                .unwrap_or_default()
+            },
+            Message::Imported,
+        )
+    }
+
+    /// The capture bar under the top bar: the window list, the countdown or Stop.
+    fn capture_view(&self) -> Option<Element<'_, Message>> {
+        let send = |step| Message::Capture(step);
+        let cancel = || {
+            button(text("Cancel").size(12))
+                .style(style::ghost)
+                .on_press(send(Capturing::Cancel))
+        };
+        let bar: Element<'_, Message> = match &self.capture {
+            Capture::Idle => return None,
+            Capture::Listing => style::label("Looking for windows…"),
+            Capture::Choosing(windows) => {
+                let mut list = column![
+                    row![
+                        text("Choose a window to record")
+                            .size(13)
+                            .font(style::BOLD)
+                            .width(Length::Fill),
+                        cancel(),
+                    ]
+                    .align_y(Alignment::Center)
+                ]
+                .spacing(4);
+                for window in windows {
+                    list = list.push(
+                        button(text(window.label()).size(12))
+                            .width(Length::Fill)
+                            .style(style::ghost)
+                            .on_press(send(Capturing::Choose(window.clone()))),
+                    );
+                }
+                scrollable(list).height(Length::Shrink).into()
+            }
+            Capture::Counting { window, left } => row![
+                text(format!("Recording {} in {left}…", window.app))
+                    .size(13)
+                    .width(Length::Fill),
+                cancel(),
+            ]
+            .align_y(Alignment::Center)
+            .into(),
+            Capture::Recording { window, .. } => row![
+                text("●").size(12).color(style::DANGER),
+                text(format!("Recording {}", window.label()))
+                    .size(13)
+                    .width(Length::Fill),
+                button(text("Stop").size(12))
+                    .style(style::primary)
+                    .on_press(send(Capturing::Stop)),
+            ]
+            .spacing(8)
+            .align_y(Alignment::Center)
+            .into(),
+            Capture::Stopping => style::label("Finishing the recording…"),
+        };
+        Some(
+            container(bar)
+                .padding([8, 16])
+                .style(style::panel)
+                .max_height(320)
+                .into(),
+        )
     }
 
     /// Applies `commands` to a new draft of the person's and opens it in Review, so the change is
@@ -3074,7 +3263,9 @@ impl Studio {
             Some(palette) => iced::widget::stack![page, palette].into(),
             None => page,
         };
-        let mut body = column![self.top_bar(), container(page).height(Length::Fill)];
+        let mut body = column![self.top_bar()];
+        body = body.extend(self.capture_view());
+        body = body.push(container(page).height(Length::Fill));
         if let Some(notice) = &self.notice {
             body = body.push(
                 container(
@@ -4245,6 +4436,13 @@ impl Studio {
             ]
             .spacing(2),
             Space::new().width(Length::Fill),
+            button(text("Capture window…").size(13))
+                .padding([8, 16])
+                .style(style::ghost)
+                .on_press_maybe(
+                    matches!(self.capture, Capture::Idle)
+                        .then_some(Message::Capture(Capturing::List)),
+                ),
             button(text("Import…").size(13))
                 .padding([8, 16])
                 .style(style::primary)
@@ -4968,6 +5166,36 @@ fn transition_view(
         ));
     }
     part.into()
+}
+
+/// Where window capture stands.
+#[derive(Default)]
+enum Capture {
+    #[default]
+    Idle,
+    Listing,
+    Choosing(Vec<capture::Window>),
+    Counting {
+        window: capture::Window,
+        left: u8,
+    },
+    Recording {
+        window: capture::Window,
+        stopper: Option<std::process::ChildStdin>,
+    },
+    Stopping,
+}
+
+/// Steps of a window capture.
+#[derive(Clone, Debug)]
+enum Capturing {
+    List,
+    Listed(Result<Vec<capture::Window>, String>),
+    Choose(capture::Window),
+    Tick,
+    Stop,
+    Cancel,
+    Done(Result<capture::Recorded, String>),
 }
 
 /// Changes to the project's look and the saved styles.

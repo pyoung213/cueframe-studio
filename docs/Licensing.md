@@ -9,6 +9,7 @@ the shipped app must allow that.
 |---|---|---|---|
 | `cueframe-studio`, `cueframe` (our crates, `crates/dsp`) | Yes | Ours (`UNLICENSED`, closed) | None |
 | Third-party Rust crates linked into those two binaries | Yes | See below; checked by `cargo x licenses` | Licence texts (and Apache NOTICE files) in the app's credits; MPL-2.0 symphonia: say where its source is |
+| `cueframe-capture` (macOS window capture, `crates/app/capture/macos.swift`) | Yes | Ours; uses Apple's ScreenCaptureKit and AVFoundation system frameworks | None |
 | FFmpeg `ffmpeg` / `ffprobe` executables | Yes, as separate processes | LGPL build required (see FFmpeg) | LGPL notice and source offer |
 | Voice engine (`voicebox/backend`, Python runtime and packages) | Not yet decided: today it is a development sidecar | MIT source; GPL packages inside | See "Voicebox components" |
 | Model weights | Not bundled; downloaded on first use | Per model, below | Per model, below |
