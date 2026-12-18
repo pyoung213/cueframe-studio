@@ -270,7 +270,16 @@ impl Flow {
                 self.notice = Some("No words returned. Retry or type the transcript.".into());
             }
             Ok(text) if review => self.suggestion = Some(text),
-            Ok(text) => self.transcript = text_editor::Content::with_text(&text),
+            Ok(text) => {
+                self.transcript = text_editor::Content::with_text(&text);
+                let mut words = text.split_whitespace().rev();
+                if let Some(last) = words.next()
+                    && words.take_while(|word| *word == last).count() >= 4
+                {
+                    self.notice =
+                        Some("Check the repeated words at the end of the transcript.".into());
+                }
+            }
             Err(error) => self.notice = Some(error),
         }
     }
@@ -1038,6 +1047,19 @@ mod tests {
         assert_eq!(flow.transcript_text(), "Corrected");
         let _ = flow.use_sample();
         assert_eq!(flow.previous.as_deref(), Some("Corrected"));
+    }
+
+    #[test]
+    fn repeated_transcript_tail_is_flagged_without_removing_words() {
+        let mut flow = sample_flow();
+        let text = "The lake echoes back back back back back";
+        flow.receive_words(flow.request.unwrap(), Ok(text.into()));
+        assert_eq!(flow.transcript_text(), text);
+        assert!(flow.notice.is_some());
+        let _ = flow.update(Message::Transcript(text_editor::Action::Edit(
+            text_editor::Edit::Insert('A'),
+        )));
+        assert!(flow.notice.is_none());
     }
 
     #[test]

@@ -164,7 +164,7 @@ Voice previews start with one neutral line. The local engine checks delivery opt
 
 Use Browse in Narration to audition library voices, then Use voice to return to the speaker. Open the row menu to rename or remove a voice.
 
-Choose New voice to record or import audio. Trim a 5–30 second sample and choose Transcribe selection. Check the words alongside the waveform, name the voice and generate a preview.
+Choose New voice to record or import audio. Trim a 5–30 second sample and choose Transcribe selection. Check the words alongside the waveform. Studio flags repeated endings for review. Then name the voice and generate a preview.
 
 Generate a single test line. Compare the preview with the original sample or the previous take. Expand Voice settings for pitch, supported delivery and pauses.
 
