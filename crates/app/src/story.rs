@@ -147,6 +147,7 @@ pub enum Action {
     Pick(ClipRef, usize, Micros),
     /// Play a range with a second of context before it.
     Preview(Micros, Micros),
+    Retake(ClipRef, usize),
     /// Apply a shared timeline command as one undo step.
     Edit(Command),
     /// Select a scene and seek to its start.
@@ -304,6 +305,14 @@ fn edits<'a>(project: &Project, order: &[&Line], line: &Line, word: usize) -> El
     if let Some(clip) = clip {
         match project.sentence_range(clip, word) {
             Ok((_, _, start, end)) => {
+                if project
+                    .track(line.clip.track)
+                    .is_ok_and(|track| track.kind == cueframe_core::TrackKind::Narration)
+                    && clip.link.is_none()
+                {
+                    panel = panel
+                        .push(small("Retake sentence").on_press(Action::Retake(line.clip, word)));
+                }
                 panel = panel.push(style::label(format!(
                     "Sentence {} – {}",
                     style::time(start),

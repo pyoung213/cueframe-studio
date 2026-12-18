@@ -51,6 +51,11 @@ In **Try it out**, choose a saved voice to open a conversation. Direct a candida
 reply and compare the current and previous versions against the same opening line.
 Only **Keep voice** adds the candidate to the library.
 
+Pick a timed narration word in Story and choose **Retake sentence**. Edit the words
+and delivery, generate, then listen in context before keeping the existing timing or
+moving the rest of that narration lane. **Emphasize** raises the selected words by
+two semitones, up to the normal pitch limit.
+
 ## Run it
 
 ```bash

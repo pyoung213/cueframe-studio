@@ -59,6 +59,8 @@ pub struct Narration {
     pub ready: bool,
     /// The narration clip being edited, if it was opened from the timeline.
     pub target: Option<ClipRef>,
+    pub sentence: Option<cueframe_core::retake::Sentence>,
+    pub request: Uuid,
     voice: Option<Profile>,
     pub role: Option<Speaker>,
     pub role_name: String,
@@ -95,6 +97,8 @@ pub enum Message {
     Emotion(Emotion),
     Pitch(f32),
     PitchDone,
+    Emphasize,
+    SentenceTake(bool, cueframe_core::TurnTiming),
     InsertCue(Cue),
     RemoveCue,
     Unsupported(Result<Vec<String>, String>),
@@ -113,6 +117,13 @@ pub enum Message {
 
 /// What the narration page asks of the rest of the app.
 pub enum Event {
+    SentenceTake {
+        audio: Arc<Vec<u8>>,
+        script: Performance,
+        voice: String,
+        timing: cueframe_core::TurnTiming,
+        preview: bool,
+    },
     SaveTurn,
     OpenTurn(Uuid),
     Reorder(Uuid, usize),
@@ -129,6 +140,8 @@ impl Narration {
         Self {
             ready: false,
             target: None,
+            sentence: None,
+            request: Uuid::new_v4(),
             voice: None,
             role: None,
             role_name: String::new(),
@@ -197,6 +210,25 @@ impl Narration {
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
         let task = match message {
+            Message::SentenceTake(preview, timing) => {
+                if let (Take::Ready(audio), Some(voice)) = (&self.take, &self.take_voice) {
+                    return (
+                        Task::none(),
+                        Some(Event::SentenceTake {
+                            audio: audio.clone(),
+                            script: self.performance.clone(),
+                            voice: voice.id.clone(),
+                            timing,
+                            preview,
+                        }),
+                    );
+                }
+                Task::none()
+            }
+            Message::Emphasize => {
+                self.style.pitch_semitones = (self.style.pitch_semitones + 2.).min(6.);
+                self.apply_style()
+            }
             Message::SaveTurn => return (Task::none(), Some(Event::SaveTurn)),
             Message::OpenTurn(id) => return (Task::none(), Some(Event::OpenTurn(id))),
             Message::Reorder(id, index) => return (Task::none(), Some(Event::Reorder(id, index))),
@@ -204,6 +236,7 @@ impl Narration {
                 self.linked_id.clone_from(&role.voice_id);
                 self.role = Some(role);
                 self.voice = voice;
+                self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 self.check()
             }
@@ -214,10 +247,12 @@ impl Narration {
             Message::NewRole => {
                 self.role = None;
                 self.role_name.clear();
+                self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 Task::none()
             }
             Message::PickVoice(voice) => {
+                self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 self.linked_id = Some(voice.id.clone());
                 self.voice = Some(voice);
@@ -239,6 +274,10 @@ impl Narration {
                 }
             }
             Message::Write(action) => {
+                if action.is_edit() {
+                    self.request = Uuid::new_v4();
+                    self.take = Take::Empty;
+                }
                 self.words.perform(action);
                 Task::none()
             }
@@ -324,6 +363,7 @@ impl Narration {
                 _ => Task::none(),
             },
             Message::Downloaded(Ok(true)) => {
+                self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 self.generate()
             }
@@ -379,6 +419,7 @@ impl Narration {
             } else {
                 Performance::from_text(&words)
             };
+            self.request = Uuid::new_v4();
             self.take = Take::Empty;
         }
     }
@@ -457,6 +498,7 @@ impl Narration {
         match change(&mut self.performance) {
             Ok(()) => {
                 self.notice = None;
+                self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 self.refresh();
                 self.select(start, end);
@@ -494,6 +536,7 @@ impl Narration {
         }
         self.notice = None;
         self.take_voice = Some(voice.clone());
+        self.request = Uuid::new_v4();
         self.take = Take::Queuing;
         Task::perform(
             engine::generate(voice, self.performance.clone()),
@@ -519,7 +562,9 @@ impl Narration {
                 .on_press(Message::Mode(Mode::Direct)),
         ]
         .spacing(4);
-        let subtitle = if self.target.is_some() {
+        let subtitle = if self.sentence.is_some() {
+            "Retaking one sentence"
+        } else if self.target.is_some() {
             "Editing a narration clip on the timeline"
         } else {
             "A new narration for the timeline"
@@ -800,10 +845,13 @@ impl Narration {
             )
         });
         let pitch = row![
+            button(text("Emphasize").size(12))
+                .style(style::ghost)
+                .on_press_maybe(picked.then_some(Message::Emphasize)),
             slider(-6.0..=6.0, self.style.pitch_semitones, Message::Pitch)
                 .step(0.5_f32)
                 .on_release(Message::PitchDone)
-                .width(240),
+                .width(130),
             text(format!("{:+.1} semitones", self.style.pitch_semitones)).size(12),
         ]
         .spacing(10)
@@ -851,17 +899,8 @@ impl Narration {
             .into()
     }
 
-    fn take_panel<'a>(
-        &'a self,
-        project: &'a Project,
-        queue: &'a crate::dialogue::Queue,
-    ) -> Element<'a, Message> {
-        let ready = matches!(self.take, Take::Ready(_));
-        let busy = matches!(
-            self.take,
-            Take::Queuing | Take::Generating(_) | Take::Downloading(_)
-        );
-        let status: Element<'_, Message> = match &self.take {
+    fn take_status(&self) -> Element<'_, Message> {
+        match &self.take {
             Take::Empty => style::label("No take yet."),
             Take::Queuing | Take::Generating(_) => style::label("Generating…"),
             Take::Ready(_) => text("Take ready.").size(12).color(style::ACCENT).into(),
@@ -888,7 +927,57 @@ impl Narration {
             ]
             .spacing(8)
             .into(),
-        };
+        }
+    }
+
+    fn take_panel<'a>(
+        &'a self,
+        project: &'a Project,
+        queue: &'a crate::dialogue::Queue,
+    ) -> Element<'a, Message> {
+        let ready = matches!(self.take, Take::Ready(_));
+        let busy = matches!(
+            self.take,
+            Take::Queuing | Take::Generating(_) | Take::Downloading(_)
+        );
+        let status = self.take_status();
+        if let Some(sentence) = &self.sentence {
+            use cueframe_core::TurnTiming;
+            let action = |label, preview, timing| {
+                button(text(label).size(12))
+                    .style(style::ghost)
+                    .on_press_maybe(ready.then_some(Message::SentenceTake(preview, timing)))
+            };
+            return container(
+                column![
+                    style::heading("Sentence"),
+                    style::label(format!(
+                        "{} – {}",
+                        style::time(sentence.start_us),
+                        style::time(sentence.end_us)
+                    )),
+                    button("Generate")
+                        .style(style::primary)
+                        .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
+                    status,
+                    style::label("Keep later clips in place. Longer takes need enough room."),
+                    row![
+                        action("Listen in context", true, TurnTiming::Keep),
+                        action("Keep timing", false, TurnTiming::Keep)
+                    ],
+                    style::label("Move later clips on this lane by the length change."),
+                    row![
+                        action("Listen in context", true, TurnTiming::Ripple),
+                        action("Ripple lane", false, TurnTiming::Ripple)
+                    ]
+                ]
+                .spacing(10),
+            )
+            .width(320)
+            .padding(16)
+            .style(style::panel)
+            .into();
+        }
         let place = if self.target.is_some() {
             "Replace the clip's take"
         } else {

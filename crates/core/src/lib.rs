@@ -21,6 +21,7 @@ pub mod performance;
 pub mod picture;
 pub mod redact;
 pub mod reframe;
+pub mod retake;
 mod ripple;
 mod scene;
 pub mod spoken;

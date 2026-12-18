@@ -56,6 +56,14 @@ anywhere but the project list, as Space plays.
   only later script clips. Lane collisions leave the prior take and buffered audio
   available. The session records each timing decision as one undoable edit.
 
+- **Sentence retakes.** Core derives the selected sentence from heard words and
+  cuts at silence midpoints. The editor reuses Write and Direct for this excerpt.
+  Emphasis adds two semitones. Preview mixes the proposed edit with one second of
+  surrounding audio on each side without committing it. Keep timing leaves later
+  clips in place and refuses collisions. Ripple moves the rest of the same lane.
+  Split neighbors keep their source windows and original timed cues. The session
+  commits the replacement once, after checking that the source clip is unchanged.
+
 - **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
   code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
   at the playhead. The take is reviewed before anything changes: play it with or without cleanup

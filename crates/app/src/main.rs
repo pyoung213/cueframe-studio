@@ -22,6 +22,7 @@ mod palette;
 mod peaks;
 mod record;
 mod render;
+mod retake;
 mod sample_trim;
 mod script;
 mod session;
@@ -258,6 +259,7 @@ struct Studio {
 enum Message {
     EngineStarted(Result<(), String>),
     Narration(narration::Message),
+    NarrationResult(Uuid, narration::Message),
     Voices(voices::Message),
     Page(Page),
     Timeline(Gesture),
@@ -506,38 +508,12 @@ impl Studio {
             Message::Narration(narration::Message::Dialogue(message)) => {
                 return self.dialogue_update(message);
             }
-            Message::Narration(message) => {
-                let (task, event) = self.narration.update(message);
-                match event {
-                    Some(narration::Event::SaveTurn) => {
-                        let narration = &mut self.narration;
-                        match self
-                            .session
-                            .edit(None, |project| narration.save_turn(project))
-                        {
-                            Ok(()) => self.restart(),
-                            Err(error) => self.notice = Some(error.to_string()),
-                        }
-                    }
-                    Some(narration::Event::OpenTurn(id)) => {
-                        return self
-                            .narration
-                            .open_turn(id, self.session.project(), &self.voices.profiles)
-                            .map(Message::Narration);
-                    }
-                    Some(narration::Event::Reorder(turn, index)) => {
-                        self.command(Command::ReorderTurn { turn, index });
-                    }
-                    Some(narration::Event::Preview(audio)) => self.preview(audio.to_vec()),
-                    Some(narration::Event::Place {
-                        audio,
-                        performance,
-                        voice,
-                    }) => self.place_take(&audio, performance, &voice),
-                    None => {}
+            Message::NarrationResult(id, message) => {
+                if id == self.narration.request {
+                    return self.handle(Message::Narration(message));
                 }
-                return task.map(Message::Narration);
             }
+            Message::Narration(message) => return self.narration_update(message),
             Message::Voices(message) => {
                 let (task, event) = self.voices.update(message);
                 let mut tasks = vec![task.map(Message::Voices)];
@@ -2918,6 +2894,7 @@ impl Studio {
                 self.scene = Some((id, name));
                 self.seek(at);
             }
+            story::Action::Retake(at, word) => return self.open_sentence(at, word),
             story::Action::Preview(start, end) => {
                 self.seek(start.saturating_sub(1_000_000));
                 if self.playing.is_none() {
@@ -3108,6 +3085,51 @@ impl Studio {
         } else {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
+        let (task, event) = self.narration.update(message);
+        match event {
+            Some(narration::Event::SaveTurn) => {
+                let narration = &mut self.narration;
+                match self
+                    .session
+                    .edit(None, |project| narration.save_turn(project))
+                {
+                    Ok(()) => self.restart(),
+                    Err(error) => self.notice = Some(error.to_string()),
+                }
+            }
+            Some(narration::Event::OpenTurn(id)) => {
+                return self
+                    .narration
+                    .open_turn(id, self.session.project(), &self.voices.profiles)
+                    .map(Message::Narration);
+            }
+            Some(narration::Event::Reorder(turn, index)) => {
+                self.command(Command::ReorderTurn { turn, index });
+            }
+            Some(narration::Event::SentenceTake {
+                audio,
+                script,
+                voice,
+                timing,
+                preview,
+            }) => {
+                if let Err(error) = self.sentence_take(&audio, script, voice, timing, preview) {
+                    self.notice = Some(error);
+                }
+            }
+            Some(narration::Event::Preview(audio)) => self.preview(audio.to_vec()),
+            Some(narration::Event::Place {
+                audio,
+                performance,
+                voice,
+            }) => self.place_take(&audio, performance, &voice),
+            None => {}
+        }
+        let request = self.narration.request;
+        task.map(move |result| Message::NarrationResult(request, result))
     }
 
     fn dialogue_update(&mut self, message: dialogue::Message) -> Task<Message> {

@@ -441,6 +441,49 @@ mod tests {
     }
 
     #[test]
+    fn sentence_retake_keeps_the_other_audio_and_cues_or_changes_nothing() {
+        use crate::{ClipAt, Speaker, TurnTiming};
+        let (mut project, asset, track, clip) = two_sentences();
+        let role = Speaker::new("Host".into(), Some("voice".into()));
+        project.set_speaker(role.clone()).unwrap();
+        let mut original = Performance::from_text("First one. Second one!");
+        original.insert_cue(17, Cue::Breath).unwrap();
+        let line = &mut project.track_mut(track).unwrap().clips[0];
+        line.speaker_id = Some(role.id);
+        line.performance = Some(original);
+        let selection = project.sentence(ClipAt { track, clip }, 0).unwrap();
+        assert_eq!(selection.script.plain_text(), "First one.");
+        let before = project.clone();
+        let replacement = Asset {
+            id: Uuid::new_v4(),
+            name: "Replacement".into(),
+            file: "new.wav".into(),
+            duration_us: Some(2 * S),
+            kind: AssetKind::Audio,
+            sound: None,
+        };
+        let replace = |project: &mut Project, timing| {
+            project.replace_sentence(
+                &selection,
+                replacement.clone(),
+                Performance::from_text("Changed."),
+                "voice".into(),
+                timing,
+            )
+        };
+        assert!(replace(&mut project, TurnTiming::Keep).is_err());
+        assert_eq!(project, before);
+        replace(&mut project, TurnTiming::Ripple).unwrap();
+        let clips = &project.track(track).unwrap().clips;
+        assert_eq!(clips[0].speaker_id, Some(role.id));
+        assert_eq!(clips[1].asset_id, asset);
+        assert_eq!(clips[1].source_in_us, 1_750 * MS);
+        assert_eq!(clips[1].start_us, 2 * S);
+        assert_eq!(cues(&project, asset), 1);
+        assert!(replace(&mut project, TurnTiming::Ripple).is_err());
+    }
+
+    #[test]
     fn deleting_a_sentence_cuts_words_sound_and_picture_together() {
         let (mut project, asset, narration, clip) = two_sentences();
         let before = project.clone();
