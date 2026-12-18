@@ -97,6 +97,14 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Video.** `video.rs` runs `ffprobe` to read a file's size, length, whether it has sound and
+the presentation time of every frame of its first video stream, and `ffmpeg` to decode the one
+frame shown at a source time (the last frame presented at or before it) as RGBA, scaled to fit.
+FFmpeg is found in `CUEFRAME_FFMPEG_DIR`, beside the Studio executable, then on the PATH. Import
+probes before copying, so a corrupt or picture-less file leaves nothing behind; mp4 or mov with
+only sound imports as audio. The preview decodes the frame under the playhead off the UI thread,
+one decode at a time, and skips requests that the playhead has already moved past.
+
 **Agents (MCP).** `mcp.rs` listens on `127.0.0.1` at a random port and writes the port, a fresh
 random token and its PID to `mcp.json` in the user's config folder with owner-only permissions;
 the file is removed on quit. `cueframe mcp` (crates/cli/src/mcp.rs) is the stdio server an MCP

@@ -22,7 +22,18 @@ Voicebox's *source* is MIT, but its released binaries are GPL-3.0 because the Py
 | pykakasi | GPL-3.0+ | Japanese readings | Drop or replace |
 
 LGPL pieces (FFmpeg/LAME as separate executables, soxr, num2words) are acceptable if they stay
-dynamically linked or separate processes, with their notices and source offers. MPL-2.0 crates
+dynamically linked or separate processes, with their notices and source offers.
+
+## FFmpeg
+
+Studio reads video by running `ffprobe` and `ffmpeg` as separate processes (`crates/app/src/video.rs`);
+nothing links against FFmpeg's libraries. For development `.mise.toml` installs conda-forge's
+FFmpeg 8.1.2, whose current macOS build is configured with `--enable-gpl` (x264, x265). That is
+acceptable on a developer machine but **must not ship**: release builds must bundle an FFmpeg built
+without `--enable-gpl` and `--enable-nonfree` (decoders only; no x264/x265), place `ffmpeg` and
+`ffprobe` beside the Studio executable (Studio looks there before the PATH; `CUEFRAME_FFMPEG_DIR`
+overrides both), and include FFmpeg's LGPL notice and source offer. H.264/HEVC decoding may still
+need patent review per market. MPL-2.0 crates
 (symphonia, cssparser) are acceptable with their notices.
 
 ## Model weights

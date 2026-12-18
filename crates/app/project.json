@@ -1,10 +1,10 @@
 {
-  "schema_version": 6,
-  "id": "49c22284-c46b-4d16-a6c8-a04fbb0f8499",
+  "schema_version": 7,
+  "id": "0d2dd7a2-ad16-40bf-9d4e-c046fcbb7918",
   "title": "Agent edits",
   "tracks": [
     {
-      "id": "eca85636-eb54-4376-8e12-c3b10c7fab31",
+      "id": "be735e16-9325-4f1f-9e21-e818b1bdd7e0",
       "name": "Video",
       "kind": "video",
       "muted": false,
@@ -18,7 +18,7 @@
       "clips": []
     },
     {
-      "id": "6516daec-c8f0-4861-9e03-1ec2a0d757e7",
+      "id": "ada8d93f-d3fa-437c-822d-0c6f4df77232",
       "name": "Narration",
       "kind": "narration",
       "muted": false,
@@ -31,8 +31,8 @@
       },
       "clips": [
         {
-          "id": "7937451f-4a7c-4136-b164-2cb06ce030a3",
-          "asset_id": "1acc1815-91de-40c5-8b9e-0b79e3384c3c",
+          "id": "a9777020-175d-4a23-b70f-9df176444590",
+          "asset_id": "a5d947de-a855-49f9-a9c3-eb7b70cd19ba",
           "start_us": 0,
           "source_in_us": 0,
           "duration_us": 8000000,
@@ -43,7 +43,7 @@
       ]
     },
     {
-      "id": "33f05621-1096-46e7-9cab-c863bc7d5719",
+      "id": "0b5ea554-e023-43da-9dd0-6b011a73c253",
       "name": "Music",
       "kind": "music",
       "muted": false,
@@ -57,7 +57,7 @@
       "clips": []
     },
     {
-      "id": "3fd0495e-c007-4be4-90d1-4d858bb0274e",
+      "id": "6f6b3ba6-040b-4085-9dfa-a6497a99db09",
       "name": "My Voice",
       "kind": "recording",
       "muted": false,
@@ -76,13 +76,13 @@
   "assets": [],
   "scenes": [
     {
-      "id": "1433f99e-769c-41a6-a8e6-f80ecaeaa9ac",
+      "id": "d036aadd-bb2b-4d76-84fd-51348460501b",
       "name": "Scene 0",
       "start_us": 0,
       "end_us": 4000000
     },
     {
-      "id": "4a519d4c-385f-4bce-8dd9-c920134e3e3c",
+      "id": "f289d584-02e2-488f-8fa4-88fea78eb42c",
       "name": "Scene 1",
       "start_us": 4000000,
       "end_us": 8000000

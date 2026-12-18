@@ -20,7 +20,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 6;
+pub const SCHEMA_VERSION: u32 = 7;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -103,13 +103,15 @@ pub enum AssetKind {
     Audio,
     /// A still picture, such as a screenshot. It can be shown for any length.
     Image,
+    /// Moving picture with a known length. Schema 7 added it.
+    Video,
 }
 
 impl AssetKind {
     pub fn media(self) -> Media {
         match self {
             Self::Audio => Media::Audio,
-            Self::Image => Media::Video,
+            Self::Image | Self::Video => Media::Video,
         }
     }
 }
@@ -142,6 +144,9 @@ impl Asset {
         }
         if self.duration_us.is_some_and(|d| d < MIN_CLIP_US) {
             return invalid("Media must last at least 10 ms.");
+        }
+        if self.kind == AssetKind::Video && self.duration_us.is_none() {
+            return invalid("A video needs its length.");
         }
         Ok(())
     }
@@ -606,7 +611,7 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes and 6 clip links; older projects open with neither.
+        // Schema 5 added scenes, 6 clip links and 7 video assets; older projects have none.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

@@ -12,6 +12,8 @@ use uuid::Uuid;
 const PROJECT_FILE: &str = "project.json";
 const AUDIO: [&str; 8] = ["wav", "mp3", "flac", "ogg", "m4a", "aac", "mp4", "mov"];
 const IMAGES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+/// Containers probed for a picture first. mp4 and mov holding only sound import as audio.
+const VIDEO: [&str; 6] = ["mp4", "mov", "m4v", "webm", "mkv", "avi"];
 
 pub fn root() -> PathBuf {
     if let Some(dir) = std::env::var_os("CUEFRAME_PROJECTS") {
@@ -36,7 +38,10 @@ pub fn media_path(dir: &Path, asset: &Asset) -> PathBuf {
 }
 
 pub fn accepted_extensions() -> Vec<&'static str> {
-    AUDIO.iter().chain(IMAGES.iter()).copied().collect()
+    let mut all: Vec<_> = AUDIO.iter().chain(&IMAGES).chain(&VIDEO).copied().collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 fn folder_name(title: &str, id: Uuid) -> String {
@@ -133,25 +138,34 @@ fn extension(path: &Path) -> String {
         .to_lowercase()
 }
 
-/// Copies a file into the media folder and describes it. Audio is decoded once to learn
-/// its length, which also proves it can be played.
+/// Copies a file into the media folder and describes it. Audio is decoded and video probed
+/// before anything is copied, which also proves the file can be used; a refused file leaves no
+/// trace in the project.
 pub fn import(dir: &Path, source: &Path) -> Result<(Asset, Option<Pcm>), String> {
     let ext = extension(source);
-    let kind = if AUDIO.contains(&ext.as_str()) {
-        AssetKind::Audio
-    } else if IMAGES.contains(&ext.as_str()) {
-        AssetKind::Image
+    let ext_str = ext.as_str();
+    let (kind, pcm, duration_us) = if VIDEO.contains(&ext_str) {
+        match crate::video::probe(source) {
+            Ok(info) => (AssetKind::Video, None, Some(info.duration_us)),
+            Err(error) if AUDIO.contains(&ext_str) => {
+                let pcm = media::decode(source).map_err(|_| error)?;
+                let length = pcm.duration_us();
+                (AssetKind::Audio, Some(pcm), Some(length))
+            }
+            Err(error) => return Err(format!("{}: {error}", source.display())),
+        }
+    } else if AUDIO.contains(&ext_str) {
+        let pcm = media::decode(source)?;
+        let length = pcm.duration_us();
+        (AssetKind::Audio, Some(pcm), Some(length))
+    } else if IMAGES.contains(&ext_str) {
+        (AssetKind::Image, None, None)
     } else {
         return Err(format!(
-            "{} is not a sound or a picture Cueframe can use yet.",
+            "{} is not a sound, picture or video Cueframe can use yet.",
             source.display()
         ));
     };
-    let pcm = match kind {
-        AssetKind::Audio => Some(media::decode(source)?),
-        AssetKind::Image => None,
-    };
-    let duration_us = pcm.as_ref().map(Pcm::duration_us);
     let id = Uuid::new_v4();
     let file = format!("{}.{ext}", id.simple());
     std::fs::create_dir_all(media_dir(dir)).map_err(|e| e.to_string())?;
@@ -362,6 +376,24 @@ mod tests {
         assert!(add_wav(&dir, "Broken", b"invalid wave").is_err());
         assert_eq!(std::fs::read_dir(&media).unwrap().count(), 1);
         assert_eq!(std::fs::read(original).unwrap(), b"previous take");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn video_imports_with_its_length_and_corrupt_video_leaves_nothing() {
+        let dir = std::env::temp_dir().join(format!("cueframe-video-{}", Uuid::new_v4()));
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/vfr-red-green.mp4");
+        let (asset, pcm) = import(&dir, &fixture).unwrap();
+        assert_eq!(
+            (asset.kind, asset.duration_us),
+            (AssetKind::Video, Some(1_000_000))
+        );
+        assert!(pcm.is_none());
+        let broken = dir.join("broken.mp4");
+        std::fs::write(&broken, b"not a video").unwrap();
+        assert!(import(&dir, &broken).is_err());
+        assert_eq!(std::fs::read_dir(media_dir(&dir)).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

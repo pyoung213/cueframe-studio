@@ -5,6 +5,7 @@ lockfile = true
 idiomatic_version_file_enable_tools = ["rust"]
 
 [tools]
+"conda:ffmpeg" = "8.1.2"
 # The voice engine's dependencies set the ceiling; see requires-python in voicebox/backend/pyproject.toml.
 python = "3.12"
 uv = "latest"

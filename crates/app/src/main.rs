@@ -18,6 +18,7 @@ mod session;
 mod store;
 mod style;
 mod timeline;
+mod video;
 mod voices;
 
 use cueframe_core::{
@@ -30,7 +31,7 @@ use iced::widget::{
 };
 use iced::{Alignment, Background, Border, Element, Length, Subscription, Task, window};
 use media::Pcm;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -101,6 +102,11 @@ type Imported = Result<(cueframe_core::Asset, Option<Arc<Pcm>>), String>;
 struct Studio {
     session: session::Session,
     agents: mcp::Agents,
+    videos: HashMap<Uuid, Arc<video::VideoInfo>>,
+    /// The decoded preview picture: asset, frame time in the source, image.
+    frame: Option<(Uuid, Micros, iced::widget::image::Handle)>,
+    /// The frame being decoded now, so at most one decode runs and stale ones are skipped.
+    decoding: Option<(Uuid, Micros)>,
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -131,6 +137,8 @@ enum Message {
     Page(Page),
     Timeline(Gesture),
     Decoded(Uuid, Result<Arc<Pcm>, String>),
+    Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
+    FrameDecoded(Uuid, Micros, Result<Arc<video::Frame>, String>),
     Import,
     Imported(Vec<Imported>),
     Add(Uuid, TrackKind),
@@ -185,6 +193,9 @@ impl Studio {
         let mut studio = Self {
             session: session::Session::new(dir, project),
             agents: mcp::Agents::default(),
+            videos: HashMap::new(),
+            frame: None,
+            decoding: None,
             audio: mixer::Audio::new(),
             loading: HashSet::new(),
             page: Page::Editor,
@@ -232,8 +243,13 @@ impl Studio {
         Subscription::batch(subscriptions)
     }
 
-    #[allow(clippy::too_many_lines)]
     fn update(&mut self, message: Message) -> Task<Message> {
+        let task = self.handle(message);
+        Task::batch([task, self.refresh_frame()])
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn handle(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::EngineStarted(Ok(())) => {
                 self.engine = EngineState::Ready;
@@ -335,6 +351,29 @@ impl Studio {
                 match result {
                     Ok(pcm) => {
                         self.audio.insert(id, pcm);
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::Probed(id, result) => {
+                self.loading.remove(&id);
+                match result {
+                    Ok(info) => {
+                        self.videos.insert(id, info);
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::FrameDecoded(asset, at, result) => {
+                self.decoding = None;
+                match result {
+                    Ok(frame) => {
+                        let handle = iced::widget::image::Handle::from_rgba(
+                            frame.width,
+                            frame.height,
+                            frame.rgba.clone(),
+                        );
+                        self.frame = Some((asset, at, handle));
                     }
                     Err(error) => self.notice = Some(error),
                 }
@@ -705,6 +744,9 @@ impl Studio {
         self.track_editor = None;
         self.adding_track = false;
         self.audio.clear();
+        self.videos.clear();
+        self.frame = None;
+        self.decoding = None;
         self.loading.clear();
         self.selected = None;
         self.playhead = 0;
@@ -719,23 +761,83 @@ impl Studio {
             .project()
             .assets
             .iter()
-            .filter(|a| a.kind == AssetKind::Audio)
-            .filter(|a| !self.audio.contains_key(&a.id) && !self.loading.contains(&a.id))
-            .map(|a| (a.id, store::media_path(self.session.dir(), a)))
+            .filter(|a| matches!(a.kind, AssetKind::Audio | AssetKind::Video))
+            .filter(|a| {
+                !self.audio.contains_key(&a.id)
+                    && !self.videos.contains_key(&a.id)
+                    && !self.loading.contains(&a.id)
+            })
+            .map(|a| (a.id, a.kind, store::media_path(self.session.dir(), a)))
             .collect();
         let mut tasks = Vec::new();
-        for (id, path) in wanted {
+        for (id, kind, path) in wanted {
             self.loading.insert(id);
-            tasks.push(Task::perform(
-                async move {
-                    tokio::task::spawn_blocking(move || media::decode(&path).map(Arc::new))
-                        .await
-                        .map_err(|e| e.to_string())?
-                },
-                move |result| Message::Decoded(id, result),
-            ));
+            tasks.push(if kind == AssetKind::Video {
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || video::probe(&path).map(Arc::new))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    move |result| Message::Probed(id, result),
+                )
+            } else {
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || media::decode(&path).map(Arc::new))
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    move |result| Message::Decoded(id, result),
+                )
+            });
         }
         Task::batch(tasks)
+    }
+
+    /// The video frame the preview should show: asset, frame time in the source, file, info.
+    fn wanted_frame(&self) -> Option<(Uuid, Micros, PathBuf, Arc<video::VideoInfo>)> {
+        let project = self.session.project();
+        let clip = project
+            .tracks
+            .iter()
+            .filter(|t| t.kind == TrackKind::Video)
+            .flat_map(|t| &t.clips)
+            .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())?;
+        let asset = project
+            .asset(clip.asset_id)
+            .filter(|a| a.kind == AssetKind::Video)?;
+        let info = self.videos.get(&asset.id)?.clone();
+        let at = clip.source_in_us + (self.playhead - clip.start_us);
+        let pts = info.frames[info.frame_index(at).unwrap_or(0)];
+        Some((
+            asset.id,
+            pts,
+            store::media_path(self.session.dir(), asset),
+            info,
+        ))
+    }
+
+    /// Starts decoding the frame under the playhead unless it is showing or a decode is running.
+    fn refresh_frame(&mut self) -> Task<Message> {
+        let Some((asset, pts, path, info)) = self.wanted_frame() else {
+            return Task::none();
+        };
+        let showing = self.frame.as_ref().map(|(a, t, _)| (*a, *t));
+        if showing == Some((asset, pts)) || self.decoding.is_some() {
+            return Task::none();
+        }
+        self.decoding = Some((asset, pts));
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    video::frame_at(&path, &info, pts, 960).map(Arc::new)
+                })
+                .await
+                .map_err(|e| e.to_string())?
+            },
+            move |result| Message::FrameDecoded(asset, pts, result),
+        )
     }
 
     fn clip(&self, at: ClipRef) -> Option<(&cueframe_core::Track, &Clip)> {
@@ -1409,8 +1511,19 @@ impl Studio {
             .flat_map(|t| &t.clips)
             .find(|c| c.start_us <= self.playhead && self.playhead < c.end_us())
             .and_then(|c| self.session.project().asset(c.asset_id))
-            .filter(|a| a.kind == AssetKind::Image);
+            .filter(|a| a.kind != AssetKind::Audio);
+        let video_frame = picture
+            .filter(|a| a.kind == AssetKind::Video)
+            .and_then(|a| self.frame.as_ref().filter(|(id, _, _)| *id == a.id));
         let content: Element<'_, Message> = match picture {
+            Some(asset) if asset.kind == AssetKind::Video => match video_frame {
+                Some((_, _, handle)) => image(handle.clone())
+                    .content_fit(iced::ContentFit::Contain)
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into(),
+                None => center(style::label("Loading frame…")).into(),
+            },
             Some(asset) => image(store::media_path(self.session.dir(), asset))
                 .content_fit(iced::ContentFit::Contain)
                 .width(Length::Fill)
@@ -1715,6 +1828,9 @@ impl Studio {
             AssetKind::Audio => center(text("♪").size(30).color(style::ACCENT))
                 .height(110)
                 .into(),
+            AssetKind::Video => center(text("▶").size(30).color(style::ACCENT))
+                .height(110)
+                .into(),
         };
         let add = |label, kind| {
             button(text(label).size(11))
@@ -1723,7 +1839,7 @@ impl Studio {
                 .on_press(Message::Add(asset.id, kind))
         };
         let targets: Element<'_, Message> = match asset.kind {
-            AssetKind::Image => row![add("Video", TrackKind::Video)].into(),
+            AssetKind::Image | AssetKind::Video => row![add("Video", TrackKind::Video)].into(),
             AssetKind::Audio => row![
                 add("Music", TrackKind::Music),
                 add("Narration", TrackKind::Narration),

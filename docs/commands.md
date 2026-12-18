@@ -5,7 +5,7 @@ Tools come from `.mise.toml`, installed by `scripts/bootstrap.sh`.
 
 | Command | What it does |
 |---|---|
-| `scripts/bootstrap.sh` | Installs mise (Homebrew, else mise.run), then Rust from `rust-toolchain.toml` and Python 3.12 and uv from `.mise.toml`, then runs `mise run install`, which is `cargo x setup`. Run it again after pulling a tool bump |
+| `scripts/bootstrap.sh` | Installs mise (Homebrew, else mise.run), then Rust from `rust-toolchain.toml` and Python 3.12, uv and FFmpeg (for video) from `.mise.toml`, then runs `mise run install`, which is `cargo x setup`. Run it again after pulling a tool bump |
 | `cargo x setup` | Creates `voicebox/backend/venv` with uv on Python 3.12 (recreating it on the wrong version) and installs the voice engine's requirements: CUDA or ROCm PyTorch on Linux machines with those GPUs, MLX on Apple Silicon, Qwen3-TTS, and pytest. Then builds the `cueframe` tool the engine calls |
 | `cargo x app` | Builds the `cueframe` tool and runs Cueframe Studio. The app starts the voice engine (`voicebox/backend/venv`, port 17493, `voicebox/data`) unless one is already answering, logs it to `cueframe-voice-engine.log` in the temp folder, and stops it on quit; the engine also exits within seconds if the app dies |
 | `cargo x voice` | Builds the `cueframe` tool and runs the voice engine headless on http://localhost:17493 with reload; API docs at http://localhost:17493/docs |
