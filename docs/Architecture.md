@@ -169,6 +169,21 @@ fitting the picture inside without cropping (centered, even sizes) on black. The
 at half the 1920 × 1080 canvas and an offline render composes at full size with the same code;
 `frame_time` gives exact output frame times for fractional rates such as 30000/1001.
 
+**Placement and speed.** A clip may carry a `speed` (0.25–4×) and a picture clip a `picture`
+(schema 15): its centre's offset from the canvas centre in fractions of the canvas, a size
+relative to fitting the canvas (0.1–4) and a crop as fractions of each edge (at most 0.9 per
+axis). `Clip::source_at` and `timeline_at` are the one mapping between timeline and source time,
+used by composition, the mixer (which reads the source faster or slower, interpolating, so pitch
+follows speed), word timings, frame stepping, thumbnails, waveforms, splits, trims and ripples.
+`clip_speed` keeps the source a clip plays, so its length changes; every linked clip takes the same
+speed and keeps its distance from the addressed clip scaled the same way, so footage and its sound
+stay together. It is refused whole when any clip would collide or run past a source of known
+length; trims past a source's end are refused too. `compose::place` positions, scales and crops the
+fitted picture before the camera move, so preview and export match at any size. In the editor the
+selected picture clip gets handles over the preview (drag to move, drag the corner to scale, one
+undo step per drag), and the clip inspector has Speed (0.5×–2× in one click, or a slider) and
+Picture (size, position and crop sliders, Reset).
+
 **Video export.** `render.rs` writes WebM with VP9 video and Opus audio: royalty-free codecs with
 BSD-licensed encoders, chosen so a commercial build can ship the encoder. Each output frame (30 fps
 by default, exact for fractional rates) is composed by `compose::render` at the canvas size, reusing

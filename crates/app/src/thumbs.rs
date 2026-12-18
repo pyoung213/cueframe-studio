@@ -89,6 +89,7 @@ pub fn slots(
     start_us: Micros,
     end_us: Micros,
     source_in_us: Micros,
+    speed: f64,
     px_per_s: f32,
     view: (f32, f32),
 ) -> Vec<(f32, Micros)> {
@@ -100,7 +101,11 @@ pub fn slots(
         .filter(|offset| left + offset + SLOT_PX >= view.0 && left + offset <= view.1)
         .map(|offset| {
             let into = (f64::from(offset) / f64::from(px_per_s) * 1e6) as Micros;
-            (offset, source_in_us + into.min(end_us - start_us - 1))
+            let into = into.min(end_us - start_us - 1);
+            (
+                offset,
+                source_in_us + (into as f64 * speed).round() as Micros,
+            )
         })
         .collect()
 }
@@ -126,6 +131,7 @@ pub fn wanted(
             clip.start_us,
             clip.end_us(),
             clip.source_in_us,
+            clip.speed,
             px_per_s,
             view,
         ) {
@@ -147,15 +153,15 @@ mod tests {
     fn the_first_thumbnail_shows_the_in_point_and_only_visible_slots_are_sampled() {
         let s = 1_000_000;
         // 4 s at 40 px/s is 160 px: two slots.
-        let all = slots(10 * s, 14 * s, 0, 40.0, (0.0, 10_000.0));
+        let all = slots(10 * s, 14 * s, 0, 1.0, 40.0, (0.0, 10_000.0));
         assert_eq!(all, vec![(0.0, 0), (80.0, 2 * s)]);
         // Trimming the start moves the in-point, and the first slot follows it.
-        let trimmed = slots(11 * s, 14 * s, s, 40.0, (0.0, 10_000.0));
+        let trimmed = slots(11 * s, 14 * s, s, 1.0, 40.0, (0.0, 10_000.0));
         assert_eq!(trimmed[0], (0.0, s));
         // Off screen, nothing is wanted.
-        assert_eq!(slots(10 * s, 14 * s, 0, 40.0, (0.0, 300.0)), vec![]);
+        assert_eq!(slots(10 * s, 14 * s, 0, 1.0, 40.0, (0.0, 300.0)), vec![]);
         // A long clip zoomed in only samples what shows.
-        let long = slots(0, 600 * s, 0, 400.0, (1_000.0, 2_000.0));
+        let long = slots(0, 600 * s, 0, 1.0, 400.0, (1_000.0, 2_000.0));
         assert!(long.len() <= 14, "{}", long.len());
     }
 

@@ -42,7 +42,7 @@ fn surviving(clip: &Clip, start: Micros, end: Micros) -> Vec<Clip> {
             right.id = Uuid::new_v4();
         }
         right.start_us = start;
-        right.source_in_us = clip.source_in_us + (end - s);
+        right.source_in_us = clip.source_in_us + clip.scaled(end - s);
         right.duration_us = e - end;
         right.fade_in_us = 0;
         right.fade_out_us = right.fade_out_us.min(right.duration_us);
@@ -220,7 +220,7 @@ fn inside(clip: &Clip, start: Micros, end: Micros) -> Option<Clip> {
         return None;
     }
     let mut piece = clip.clone();
-    piece.source_in_us = clip.source_in_us + (s - clip.start_us);
+    piece.source_in_us = clip.source_at(s);
     piece.start_us = s - start;
     piece.duration_us = e - s;
     piece.fade_in_us = if s == clip.start_us {

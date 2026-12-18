@@ -179,6 +179,51 @@ impl Project {
         Ok(())
     }
 
+    /// Plays a clip and every linked clip at `speed`. Each keeps the source it plays, so its
+    /// length changes, and linked clips keep their distance from the addressed clip scaled the
+    /// same way, so picture and sound stay in sync. Refused whole if any clip would collide or
+    /// run past its source.
+    pub(crate) fn speed_linked(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        speed: f64,
+    ) -> Result<(), EditError> {
+        crate::picture::check_speed(speed)?;
+        let members = self.linked(track, clip)?;
+        let anchor = self.clip_at(members[0])?;
+        let (origin, ratio) = (anchor.start_us, anchor.speed / speed);
+        let mut draft = self.clone();
+        let mut changed = Vec::new();
+        for at in &members {
+            let mut member = draft.remove_clip(at.track, at.clip)?;
+            let span = member.source_len();
+            let distance = (i128::from(member.start_us) - i128::from(origin)) as f64 * ratio;
+            member.start_us = shift(origin, distance.round() as i128)?;
+            member.speed = speed;
+            member.duration_us = member.unscaled(span).max(crate::MIN_CLIP_US);
+            let length = draft
+                .asset(member.asset_id)
+                .and_then(|asset| asset.duration_us);
+            if length.is_some_and(|length| member.source_in_us + member.source_len() > length) {
+                member.duration_us -= 1;
+            }
+            if length.is_some_and(|length| member.source_in_us + member.source_len() > length) {
+                return invalid("That speed would run past the end of the source.");
+            }
+            member.fade_in_us = member.fade_in_us.min(member.duration_us);
+            member.fade_out_us = member
+                .fade_out_us
+                .min(member.duration_us - member.fade_in_us);
+            changed.push((at.track, member));
+        }
+        for (track, member) in changed {
+            draft.track_mut(track)?.place(member)?;
+        }
+        *self = draft;
+        Ok(())
+    }
+
     /// Splits a clip and every linked clip that spans the same position. The right halves are
     /// linked to each other. Returns the right halves' IDs, the given clip's first.
     pub(crate) fn split_linked(

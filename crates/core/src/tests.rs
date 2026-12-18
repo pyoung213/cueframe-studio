@@ -667,7 +667,14 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 14);
+    assert_eq!(SCHEMA_VERSION, 15);
+    assert!(
+        migrated
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .all(|c| picture::is_normal_speed(&c.speed) && c.picture.is_default())
+    );
     assert!(migrated.tracks.iter().all(|t| t.effects.is_none()));
     assert_eq!(
         migrated.caption_style,
@@ -681,10 +688,163 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .flat_map(|t| &t.clips)
             .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
     );
-    for version in [9, 10, 11, 12, 13] {
+    for version in [9, 10, 11, 12, 13, 14] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
+}
+
+#[test]
+fn speed_keeps_linked_picture_and_sound_in_sync_and_refuses_impossible_lengths() {
+    let (mut project, picture, sound) = linked_pair();
+    let at = |project: &Project, at: ClipAt| {
+        let lane = project.tracks.iter().find(|t| t.id == at.track).unwrap();
+        lane.clips.iter().find(|c| c.id == at.clip).unwrap().clone()
+    };
+    project
+        .apply(Command::ClipSpeed {
+            track: picture.track,
+            clip: picture.clip,
+            speed: 2.,
+        })
+        .unwrap();
+    let (p, s) = (at(&project, picture), at(&project, sound));
+    assert_eq!((p.start_us, p.duration_us, p.speed), (2 * S, 5 * S, 2.));
+    assert_eq!((s.start_us, s.duration_us, s.speed), (2 * S, 5 * S, 2.));
+    // Every moment shows the same instant of picture and sound as before, 2x sooner.
+    for t in [2 * S, 3 * S, 6 * S + 1] {
+        assert_eq!(
+            s.source_at(t) - s.source_in_us,
+            p.source_at(t) - p.source_in_us
+        );
+    }
+    assert_eq!(p.source_at(4 * S), 4 * S);
+    assert_eq!(p.timeline_at(4 * S), 4 * S);
+    // Splitting and trimming at speed keep the source moving at that speed.
+    let right = project
+        .apply(Command::Split {
+            track: picture.track,
+            clip: picture.clip,
+            at_us: 3 * S,
+            right: None,
+        })
+        .unwrap()
+        .created[0];
+    let lane = project.track(picture.track).unwrap();
+    let half = lane.clips.iter().find(|c| c.id == right).unwrap();
+    assert_eq!(half.source_in_us, 2 * S);
+    assert_eq!(half.source_at(4 * S), 4 * S);
+
+    // Slowing down into the next clip is refused whole.
+    let before = project.clone();
+    project
+        .insert_clip(
+            picture.track,
+            Media::Video,
+            Clip::new(Uuid::new_v4(), 8 * S, 0, S),
+        )
+        .unwrap();
+    let blocked = project.clone();
+    for speed in [0.5, 0.1, 5.] {
+        assert!(
+            project
+                .apply(Command::ClipSpeed {
+                    track: picture.track,
+                    clip: right,
+                    speed,
+                })
+                .is_err()
+        );
+        assert_eq!(project, blocked);
+    }
+    project = before;
+
+    // A clip whose source has a known end cannot be trimmed or slowed past it.
+    let asset = Asset {
+        id: Uuid::new_v4(),
+        name: "Take".into(),
+        kind: AssetKind::Audio,
+        file: "take.wav".into(),
+        duration_us: Some(4 * S),
+        sound: None,
+    };
+    project.add_asset(asset.clone()).unwrap();
+    let music = project.tracks[2].id;
+    let take = project
+        .insert_clip(music, Media::Audio, Clip::new(asset.id, 20 * S, 0, 4 * S))
+        .unwrap();
+    let refused = project.apply(Command::Trim {
+        track: music,
+        clip: take,
+        start_us: 20 * S,
+        end_us: 25 * S,
+    });
+    assert!(refused.is_err(), "trim past the source end");
+    project
+        .apply(Command::ClipSpeed {
+            track: music,
+            clip: take,
+            speed: 0.5,
+        })
+        .unwrap();
+    let slow = project.track(music).unwrap().clips[0].clone();
+    assert_eq!((slow.duration_us, slow.source_len()), (8 * S, 4 * S));
+}
+
+#[test]
+fn pictures_are_placed_only_within_bounds_and_only_on_picture_clips() {
+    let (mut project, picture, sound) = linked_pair();
+    let placed = Picture {
+        x: -0.25,
+        y: 0.1,
+        scale: 0.5,
+        crop: Crop {
+            left: 0.1,
+            ..Crop::default()
+        },
+    };
+    project
+        .apply(Command::ClipPicture {
+            track: picture.track,
+            clip: picture.clip,
+            picture: placed,
+        })
+        .unwrap();
+    let json = Project::from_json(&project.to_json().unwrap()).unwrap();
+    assert_eq!(json, project);
+    let before = project.clone();
+    for bad in [
+        Picture {
+            scale: 0.,
+            ..placed
+        },
+        Picture { x: 1.5, ..placed },
+        Picture {
+            crop: Crop {
+                left: 0.5,
+                right: 0.5,
+                ..Crop::default()
+            },
+            ..placed
+        },
+    ] {
+        let refused = project.apply(Command::ClipPicture {
+            track: picture.track,
+            clip: picture.clip,
+            picture: bad,
+        });
+        assert!(refused.is_err());
+    }
+    assert!(
+        project
+            .apply(Command::ClipPicture {
+                track: sound.track,
+                clip: sound.clip,
+                picture: placed,
+            })
+            .is_err()
+    );
+    assert_eq!(project, before);
 }
 
 /// A picture clip at 2 s with its sound linked, whose source starts 1 s later.

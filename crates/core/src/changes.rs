@@ -195,7 +195,7 @@ fn clip_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
                 t.id == track.id
                     && c.asset_id == clip.asset_id
                     && clip.source_in_us >= c.source_in_us
-                    && clip.source_in_us + clip.duration_us <= c.source_in_us + c.duration_us
+                    && clip.source_in_us + clip.source_len() <= c.source_in_us + c.source_len()
             });
             let text = if split {
                 format!("Split off part of {name} on {}", track.name)
@@ -479,11 +479,11 @@ fn project_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
 /// their IDs (or split parts of them) so it holds across ripple cuts and scene moves. Without
 /// shared content there, it falls back to the end of the last shared clip before `at`.
 pub fn matching_time(from: &Project, to: &Project, at: Micros) -> Micros {
-    let source_time = |clip: &Clip, at: Micros| clip.source_in_us + (at - clip.start_us);
+    let source_time = |clip: &Clip, at: Micros| clip.source_at(at);
     let find = |track: Uuid, clip: &Clip, source: Micros| {
         let lane = to.tracks.iter().find(|t| t.id == track)?;
         let covers =
-            |c: &&Clip| source >= c.source_in_us && source < c.source_in_us + c.duration_us;
+            |c: &&Clip| source >= c.source_in_us && source < c.source_in_us + c.source_len();
         let same = lane.clips.iter().find(|c| c.id == clip.id);
         // The same clip, or a part split from it, still holding this moment of the source.
         if let Some(found) = same.filter(covers).or_else(|| {
@@ -491,7 +491,7 @@ pub fn matching_time(from: &Project, to: &Project, at: Micros) -> Micros {
                 .iter()
                 .find(|c| c.asset_id == clip.asset_id && covers(c))
         }) {
-            return Some(found.start_us + (source - found.source_in_us));
+            return Some(found.timeline_at(source));
         }
         // The same clip, trimmed so this moment is gone: where what is left of it begins or ends.
         let kept = same?;

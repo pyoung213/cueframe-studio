@@ -6,6 +6,7 @@ mod audition;
 mod burn;
 mod compose;
 mod engine;
+mod handles;
 mod jobs;
 mod knob;
 mod layout;
@@ -95,6 +96,8 @@ enum Adjust {
     TrackGain(Uuid, f32),
     Tone(Uuid, Knob, f32),
     Title(String),
+    Picture(cueframe_core::Picture),
+    Speed(f64),
 }
 
 struct Speaker {
@@ -256,6 +259,8 @@ enum Message {
     TrackEditor(Option<(Uuid, String)>),
     NewTrack,
     TrackCommand(Command),
+    /// One edit to the timeline from the inspector, applied as is.
+    ClipCommand(Command),
     EditNarration,
     Export,
     ExportTo(Option<PathBuf>),
@@ -668,6 +673,9 @@ impl Studio {
             Message::NewTrack => {
                 self.track_editor = None;
                 self.adding_track = true;
+            }
+            Message::ClipCommand(command) => {
+                self.command(command);
             }
             Message::TrackCommand(command) => {
                 let reorder = matches!(command, Command::ReorderTrack { .. });
@@ -1581,6 +1589,22 @@ impl Studio {
                 }
             }
             Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
+            Adjust::Picture(picture) => {
+                let Some(ClipRef { track, clip }) = self.selected else {
+                    return;
+                };
+                Command::ClipPicture {
+                    track,
+                    clip,
+                    picture,
+                }
+            }
+            Adjust::Speed(speed) => {
+                let Some(ClipRef { track, clip }) = self.selected else {
+                    return;
+                };
+                Command::ClipSpeed { track, clip, speed }
+            }
             Adjust::Tone(track, knob, value) => {
                 let Ok(lane) = self.session.project().track(track) else {
                     return;
@@ -1696,6 +1720,7 @@ impl Studio {
                 start_us: clip.start_us,
                 end_us: clip.end_us(),
                 source_in_us: clip.source_in_us,
+                speed: clip.speed,
             };
             if let Some(at) = video::step(info, placed, self.playhead, forward) {
                 return at;
@@ -2851,11 +2876,20 @@ impl Studio {
             )
             .into(),
             // The latest composed picture, until the one for this shot is ready.
-            (_, Some((_, handle))) => image(handle.clone())
-                .content_fit(iced::ContentFit::Contain)
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into(),
+            (_, Some((_, handle))) => {
+                let picture = image(handle.clone())
+                    .content_fit(iced::ContentFit::Contain)
+                    .width(Length::Fill)
+                    .height(Length::Fill);
+                match self.picture_handles() {
+                    Some(handles) => iced::widget::stack![
+                        picture,
+                        canvas(handles).width(Length::Fill).height(Length::Fill)
+                    ]
+                    .into(),
+                    None => picture.into(),
+                }
+            }
             (_, None) => center(style::label("Loading frame…")).into(),
         };
         container(content)
@@ -2868,6 +2902,28 @@ impl Studio {
                 ..container::Style::default()
             })
             .into()
+    }
+
+    /// Move and scale handles for the selected picture clip while it is on screen.
+    fn picture_handles(&self) -> Option<handles::Handles<Message>> {
+        if self.review.is_some() {
+            return None;
+        }
+        let (track, clip) = self.selected.and_then(|s| self.clip(s))?;
+        let on_screen = clip.start_us <= self.playhead && self.playhead < clip.end_us();
+        if track.kind != TrackKind::Video || !on_screen {
+            return None;
+        }
+        let source = self
+            .videos
+            .get(&clip.asset_id)
+            .map_or(compose::CANVAS, |info| (info.width, info.height));
+        Some(handles::Handles {
+            picture: clip.picture,
+            source,
+            moved: Box::new(|picture| Message::Adjust(Adjust::Picture(picture))),
+            released: Message::AdjustDone,
+        })
     }
 
     fn inspector(&self) -> Element<'_, Message> {
@@ -3360,38 +3416,11 @@ impl Studio {
         ]
         .spacing(14);
         if track.kind.media() == Media::Audio {
-            let max_fade = (clip.duration_us as f32 / 1e6 / 2.0).min(5.0);
-            parts = parts
-                .push(setting(
-                    "Volume",
-                    format!("{:+.1} dB", clip.gain_db),
-                    slider(-24.0..=12.0, clip.gain_db, |v| {
-                        Message::Adjust(Adjust::ClipGain(v))
-                    })
-                    .step(0.5_f32)
-                    .on_release(Message::AdjustDone)
-                    .into(),
-                ))
-                .push(setting(
-                    "Fade in",
-                    format!("{:.1} s", clip.fade_in_us as f32 / 1e6),
-                    slider(0.0..=max_fade, clip.fade_in_us as f32 / 1e6, |v| {
-                        Message::Adjust(Adjust::FadeIn(v))
-                    })
-                    .step(0.1_f32)
-                    .on_release(Message::AdjustDone)
-                    .into(),
-                ))
-                .push(setting(
-                    "Fade out",
-                    format!("{:.1} s", clip.fade_out_us as f32 / 1e6),
-                    slider(0.0..=max_fade, clip.fade_out_us as f32 / 1e6, |v| {
-                        Message::Adjust(Adjust::FadeOut(v))
-                    })
-                    .step(0.1_f32)
-                    .on_release(Message::AdjustDone)
-                    .into(),
-                ));
+            parts = parts.push(clip_sound(clip));
+        }
+        parts = parts.push(speed_row(track.id, clip));
+        if track.kind == TrackKind::Video {
+            parts = parts.push(picture_panel(clip));
         }
         if let Some(linked) = self.link_row(track, clip) {
             parts = parts.push(linked);
@@ -3772,6 +3801,178 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             );
     }
     container(panel).padding(12).style(style::card).into()
+}
+
+/// A sound clip's volume and fades.
+fn clip_sound(clip: &Clip) -> Element<'_, Message> {
+    let max_fade = (clip.duration_us as f32 / 1e6 / 2.0).min(5.0);
+    let fade = |name, us: Micros, adjust: fn(f32) -> Adjust| {
+        setting(
+            name,
+            format!("{:.1} s", us as f32 / 1e6),
+            slider(0.0..=max_fade, us as f32 / 1e6, move |v| {
+                Message::Adjust(adjust(v))
+            })
+            .step(0.1_f32)
+            .on_release(Message::AdjustDone)
+            .into(),
+        )
+    };
+    column![
+        setting(
+            "Volume",
+            format!("{:+.1} dB", clip.gain_db),
+            slider(-24.0..=12.0, clip.gain_db, |v| {
+                Message::Adjust(Adjust::ClipGain(v))
+            })
+            .step(0.5_f32)
+            .on_release(Message::AdjustDone)
+            .into(),
+        ),
+        fade("Fade in", clip.fade_in_us, Adjust::FadeIn),
+        fade("Fade out", clip.fade_out_us, Adjust::FadeOut),
+    ]
+    .spacing(14)
+    .into()
+}
+
+/// How fast the clip plays: common speeds in one click, or any speed from 0.25× to 4×. Linked
+/// clips follow, so picture and sound stay together.
+fn speed_row(track: Uuid, clip: &Clip) -> Element<'_, Message> {
+    let mut quick = row![].spacing(4);
+    for speed in [0.5, 1.0, 1.5, 2.0] {
+        quick = quick.push(
+            button(text(format!("{speed}×")).size(11))
+                .padding([2, 8])
+                .style(style::chip((clip.speed - speed).abs() < 1e-9))
+                .on_press_maybe(((clip.speed - speed).abs() >= 1e-9).then_some(
+                    Message::ClipCommand(Command::ClipSpeed {
+                        track,
+                        clip: clip.id,
+                        speed,
+                    }),
+                )),
+        );
+    }
+    column![
+        setting(
+            "Speed",
+            format!("{:.2}×", clip.speed),
+            slider(0.25..=4.0, clip.speed, |v| {
+                Message::Adjust(Adjust::Speed((v * 20.0).round() / 20.0))
+            })
+            .step(0.05)
+            .on_release(Message::AdjustDone)
+            .into(),
+        ),
+        quick,
+    ]
+    .spacing(6)
+    .into()
+}
+
+/// A crop slider's name, value and how it changes the picture.
+type CropEdge = (
+    &'static str,
+    f64,
+    fn(cueframe_core::Picture, f64) -> cueframe_core::Picture,
+);
+
+/// Where a picture clip sits: drag it or its corner in the preview, or set it exactly here.
+fn picture_panel(clip: &Clip) -> Element<'_, Message> {
+    use cueframe_core::{Crop, Picture};
+    let picture = clip.picture;
+    let line = |name: &'static str,
+                value: f64,
+                range: std::ops::RangeInclusive<f64>,
+                shown: String,
+                set: fn(Picture, f64) -> Picture| {
+        setting(
+            name,
+            shown,
+            slider(range, value, move |v| {
+                Message::Adjust(Adjust::Picture(set(picture, (v * 100.0).round() / 100.0)))
+            })
+            .step(0.01)
+            .on_release(Message::AdjustDone)
+            .into(),
+        )
+    };
+    let percent = |v: f64| format!("{:.0}%", v * 100.0);
+    let crop = picture.crop;
+    let mut panel = column![
+        row![
+            text("Picture")
+                .size(12)
+                .color(style::MUTED)
+                .width(Length::Fill),
+            button(text("Reset").size(11))
+                .padding([2, 8])
+                .style(style::ghost)
+                .on_press_maybe(
+                    (!picture.is_default())
+                        .then_some(Message::Adjust(Adjust::Picture(Picture::default())))
+                ),
+        ]
+        .align_y(Alignment::Center),
+        style::label("Drag the picture or its corner in the preview."),
+        line(
+            "Size",
+            picture.scale,
+            0.1..=4.0,
+            percent(picture.scale),
+            |p, v| { Picture { scale: v, ..p } }
+        ),
+        line(
+            "Left – right",
+            picture.x,
+            -1.0..=1.0,
+            percent(picture.x),
+            |p, v| { Picture { x: v, ..p } }
+        ),
+        line(
+            "Up – down",
+            picture.y,
+            -1.0..=1.0,
+            percent(picture.y),
+            |p, v| { Picture { y: v, ..p } }
+        ),
+    ]
+    .spacing(10);
+    let edges: [CropEdge; 4] = [
+        ("Crop left", crop.left, |p, v| Picture {
+            crop: Crop {
+                left: v.min(0.9 - p.crop.right),
+                ..p.crop
+            },
+            ..p
+        }),
+        ("Crop right", crop.right, |p, v| Picture {
+            crop: Crop {
+                right: v.min(0.9 - p.crop.left),
+                ..p.crop
+            },
+            ..p
+        }),
+        ("Crop top", crop.top, |p, v| Picture {
+            crop: Crop {
+                top: v.min(0.9 - p.crop.bottom),
+                ..p.crop
+            },
+            ..p
+        }),
+        ("Crop bottom", crop.bottom, |p, v| Picture {
+            crop: Crop {
+                bottom: v.min(0.9 - p.crop.top),
+                ..p.crop
+            },
+            ..p
+        }),
+    ];
+    for (name, value, set) in edges {
+        panel = panel.push(line(name, value, 0.0..=0.9, percent(value), set));
+    }
+    panel.into()
 }
 
 /// The track's sound: the tone knobs (or nothing on music) by default, or a preset whose stage

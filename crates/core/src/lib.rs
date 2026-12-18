@@ -14,6 +14,7 @@ pub mod issues;
 mod link;
 pub mod marks;
 pub mod performance;
+pub mod picture;
 mod ripple;
 mod scene;
 pub mod spoken;
@@ -23,11 +24,12 @@ pub use cast::{Speaker, Turn};
 pub use command::{BatchError, Command, CommandResult};
 pub use link::{ClipAt, FOOTAGE_SOUND};
 pub use performance::Performance;
+pub use picture::{Crop, Picture};
 pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 14;
+pub const SCHEMA_VERSION: u32 = 15;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -195,6 +197,15 @@ pub struct Clip {
     pub color: Option<ClipColor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub camera: Vec<camera::Move>,
+    /// How fast the source plays, 0.25 to 4; 1 is normal. Schema 15.
+    #[serde(
+        default = "picture::normal_speed",
+        skip_serializing_if = "picture::is_normal_speed"
+    )]
+    pub speed: f64,
+    /// Where a picture clip sits on the canvas, its size and crop. Schema 15.
+    #[serde(default, skip_serializing_if = "Picture::is_default")]
+    pub picture: Picture,
 }
 
 /// The colours a clip can be marked with, chosen to stay readable with white text.
@@ -250,6 +261,8 @@ impl Clip {
             label: None,
             color: None,
             camera: Vec::new(),
+            speed: 1.,
+            picture: Picture::default(),
         }
     }
 
@@ -269,7 +282,9 @@ impl Clip {
         if self.duration_us < MIN_CLIP_US || end.is_none_or(|end| end > MAX_PROJECT_US) {
             return invalid("A clip must last at least 10 ms and end within four hours.");
         }
-        if self.source_in_us.checked_add(self.duration_us).is_none() {
+        picture::check_speed(self.speed)?;
+        self.picture.validate()?;
+        if self.source_in_us.checked_add(self.source_len()).is_none() {
             return invalid("The clip extends beyond the supported source range.");
         }
         camera::validate(&self.camera)?;
@@ -546,7 +561,7 @@ impl Project {
         let mut right = left.clone();
         right.id = Uuid::new_v4();
         right.start_us = at_us;
-        right.source_in_us = left.source_in_us + left_duration;
+        right.source_in_us = left.source_in_us + left.scaled(left_duration);
         right.duration_us = left.duration_us - left_duration;
         right.fade_in_us = 0;
         right.fade_out_us = left.fade_out_us.min(right.duration_us);
@@ -569,10 +584,13 @@ impl Project {
         start_us: Micros,
         end_us: Micros,
     ) -> Result<(), EditError> {
+        let lane = self.track(track)?;
+        let asset_id = lane.clips[lane.clip_index(clip)?].asset_id;
+        let length = self.asset(asset_id).and_then(|asset| asset.duration_us);
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let mut trimmed = track.clips[index].clone();
-        let offset = start_us.abs_diff(trimmed.start_us);
+        let offset = trimmed.scaled(start_us.abs_diff(trimmed.start_us));
         let source_in = if start_us >= trimmed.start_us {
             trimmed.source_in_us.checked_add(offset)
         } else {
@@ -587,6 +605,9 @@ impl Project {
         trimmed.source_in_us = source_in;
         trimmed.start_us = start_us;
         trimmed.duration_us = end_us - start_us;
+        if length.is_some_and(|length| source_in.saturating_add(trimmed.source_len()) > length) {
+            return invalid("A clip cannot run past the end of its source.");
+        }
         trimmed.fade_in_us = trimmed.fade_in_us.min(trimmed.duration_us);
         trimmed.fade_out_us = trimmed
             .fade_out_us
@@ -711,7 +732,7 @@ impl Project {
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
-        // moves and 14 track effect presets; older
+        // moves, 14 track effect presets and 15 clip speed and picture placement; older
         // projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;

@@ -54,6 +54,18 @@ pub enum Command {
         track: Uuid,
         tone: Tone,
     },
+    /// Plays a clip, and every clip linked to it, at `speed` (0.25–4).
+    ClipSpeed {
+        track: Uuid,
+        clip: Uuid,
+        speed: f64,
+    },
+    /// Places, scales and crops a picture clip on the canvas.
+    ClipPicture {
+        track: Uuid,
+        clip: Uuid,
+        picture: crate::Picture,
+    },
     /// Picks a sound track's advanced preset and stage order; `None` returns to the tone knobs.
     TrackEffects {
         track: Uuid,
@@ -261,7 +273,7 @@ impl Project {
         }
         let end = replacement
             .source_in_us
-            .checked_add(replacement.duration_us)
+            .checked_add(replacement.source_len())
             .ok_or_else(|| EditError::Invalid("The replacement source range overflows.".into()))?;
         if asset.duration_us.is_some_and(|length| end > length) {
             return invalid("The replacement extends beyond its source.");
@@ -369,6 +381,28 @@ impl Project {
         Ok(())
     }
 
+    fn apply_picture(&mut self, command: Command) -> Result<(), EditError> {
+        let (track, clip, picture) = match command {
+            Command::ClipSpeed { track, clip, speed } => {
+                return self.speed_linked(track, clip, speed);
+            }
+            Command::ClipPicture {
+                track,
+                clip,
+                picture,
+            } => (track, clip, picture),
+            _ => return invalid("Not a picture command."),
+        };
+        picture.validate()?;
+        let lane = self.track_mut(track)?;
+        if lane.kind != TrackKind::Video {
+            return invalid("Only picture clips can be placed on the canvas.");
+        }
+        let index = lane.clip_index(clip)?;
+        lane.clips[index].picture = picture;
+        Ok(())
+    }
+
     fn set_effects(
         &mut self,
         track: Uuid,
@@ -422,6 +456,9 @@ impl Project {
             Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
             Command::Tone { track, tone } => self.set_tone(track, tone)?,
             Command::TrackEffects { track, effects } => self.set_effects(track, effects)?,
+            command @ (Command::ClipSpeed { .. } | Command::ClipPicture { .. }) => {
+                self.apply_picture(command)?;
+            }
             Command::ReplaceClip {
                 track,
                 clip,
@@ -508,7 +545,7 @@ impl Project {
         crate::camera::validate(&moves)?;
         if moves.iter().any(|item| {
             item.end_us <= target.source_in_us
-                || item.start_us >= target.source_in_us + target.duration_us
+                || item.start_us >= target.source_in_us + target.source_len()
         }) {
             return invalid("Each camera move must intersect the clip source range.");
         }

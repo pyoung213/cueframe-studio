@@ -50,9 +50,25 @@ struct ClipMix {
     gain: f32,
     fade_in: u64,
     fade_out: u64,
+    /// Source frames per timeline frame.
+    speed: f64,
 }
 
 impl ClipMix {
+    /// The source sound `t` frames into the clip. At another speed the source is read faster
+    /// or slower, interpolating between frames, so pitch follows speed.
+    fn sample(&self, t: u64) -> Option<Frame> {
+        let frames = &self.pcm.frames;
+        if (self.speed - 1.0).abs() < f64::EPSILON {
+            return frames.get((self.source_in + t) as usize).copied();
+        }
+        let at = self.source_in as f64 + t as f64 * self.speed;
+        let (index, part) = (at.floor() as usize, (at.fract()) as f32);
+        let [l, r] = *frames.get(index)?;
+        let [nl, nr] = frames.get(index + 1).copied().unwrap_or([l, r]);
+        Some([l + (nl - l) * part, r + (nr - r) * part])
+    }
+
     fn envelope(&self, t: u64) -> f32 {
         let mut level = self.gain;
         if t < self.fade_in {
@@ -113,6 +129,7 @@ impl Mix {
                             gain: gain(clip.gain_db),
                             fade_in: to_frames(clip.fade_in_us),
                             fade_out: to_frames(clip.fade_out_us),
+                            speed: clip.speed,
                         })
                     })
                     .collect();
@@ -149,8 +166,7 @@ impl Mix {
                 let (a, b) = (clip.start.max(from), (clip.start + clip.len).min(to));
                 for at in a..b {
                     let t = at - clip.start;
-                    let source = (clip.source_in + t) as usize;
-                    let Some([l, r]) = clip.pcm.frames.get(source) else {
+                    let Some([l, r]) = clip.sample(t) else {
                         break;
                     };
                     let level = clip.envelope(t);
@@ -500,6 +516,41 @@ mod tests {
                 })
                 .is_err()
         );
+    }
+
+    #[test]
+    fn faster_clips_read_their_source_faster_and_end_sooner() {
+        let mut project = Project::new("Speed");
+        let music = project.tracks[2].id;
+        let asset = Uuid::new_v4();
+        let ramp: Vec<Frame> = (0..RATE).map(|i| [i as f32 / RATE as f32; 2]).collect();
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(ramp)))]);
+        let clip = project
+            .insert_clip(music, Media::Audio, Clip::new(asset, 0, 0, S))
+            .unwrap();
+        project
+            .apply(cueframe_core::Command::ClipSpeed {
+                track: music,
+                clip,
+                speed: 2.0,
+            })
+            .unwrap();
+        let out = render(&project, &audio, 0);
+        assert_eq!(out.len(), RATE as usize / 2);
+        let at = RATE as usize / 4;
+        assert!((out[at][0] - 0.5).abs() < 1e-4, "{}", out[at][0]);
+        project
+            .apply(cueframe_core::Command::ClipSpeed {
+                track: music,
+                clip,
+                speed: 0.5,
+            })
+            .unwrap();
+        let slow = render(&project, &audio, 0);
+        assert_eq!(slow.len(), RATE as usize * 2);
+        // Halfway between source frames is the average of the two.
+        let between = slow[2 * 1001 + 1][0];
+        assert!((between - 1001.5 / RATE as f32).abs() < 1e-5, "{between}");
     }
 
     #[test]

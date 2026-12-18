@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn gaps_are_skipped_and_stills_are_marked_as_holds() {
-        let still = Shot::Still(Uuid::nil(), cueframe_core::camera::Framing::default());
+        let still = Shot::Still(Uuid::nil(), crate::compose::Look::default());
         let grey = |v: u8| Some((still, vec![v; 16]));
         let samples: Vec<Sample> = vec![
             (0, grey(10)),

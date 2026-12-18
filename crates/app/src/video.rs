@@ -34,14 +34,21 @@ pub struct Placed {
     pub start_us: Micros,
     pub end_us: Micros,
     pub source_in_us: Micros,
+    /// How fast the source plays.
+    pub speed: f64,
 }
 
 /// One frame forward or back from `playhead` inside a placed clip, as a timeline time. Forward
 /// stops at the clip's end, the next cut; back stops at its start. Only exact presentation times
 /// are used, so repeated steps never drift. `None` when there is no frame to go to.
 pub fn step(info: &VideoInfo, clip: Placed, playhead: Micros, forward: bool) -> Option<Micros> {
-    let source = clip.source_in_us + playhead.checked_sub(clip.start_us)?;
-    let timeline = |pts: Micros| clip.start_us + pts.saturating_sub(clip.source_in_us);
+    let played = playhead.checked_sub(clip.start_us)? as f64 * clip.speed;
+    let source = clip.source_in_us + played.round() as Micros;
+    let timeline = |pts: Micros| {
+        let after = pts.saturating_sub(clip.source_in_us) as f64 / clip.speed;
+        // Round up so stepping forward always lands on or after that frame.
+        clip.start_us + after.ceil() as Micros
+    };
     if forward {
         let next = info.frames.partition_point(|&t| t <= source);
         let at = info
@@ -337,6 +344,7 @@ mod tests {
             start_us: 2_000_000,
             end_us: 2_225_000,
             source_in_us: 150_000,
+            speed: 1.0,
         };
         let mut at = clip.start_us;
         let mut forward = vec![];

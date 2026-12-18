@@ -225,6 +225,8 @@ fn clip_json(project: &Project, track: &Track, clip: &Clip) -> Value {
         "start_us": clip.start_us,
         "end_us": clip.end_us(),
         "source_in_us": clip.source_in_us,
+        "speed": clip.speed,
+        "picture": (!clip.picture.is_default()).then_some(clip.picture),
         "gain_db": clip.gain_db,
         "fade_in_us": clip.fade_in_us,
         "fade_out_us": clip.fade_out_us,

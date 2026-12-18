@@ -189,13 +189,15 @@ impl Timeline<'_> {
                 }
             }
             Grab::Start => {
-                let earliest = clip.start_us.saturating_sub(clip.source_in_us);
+                let earliest = clip
+                    .start_us
+                    .saturating_sub(clip.unscaled(clip.source_in_us));
                 let start = self.snap(pointer, &points).unwrap_or(pointer);
                 drag.start = start.clamp(earliest, clip.end_us() - MIN_CLIP_US);
             }
             Grab::End => {
                 let latest = source_len.map_or(Micros::MAX, |len| {
-                    clip.start_us + len.saturating_sub(clip.source_in_us)
+                    clip.start_us + clip.unscaled(len.saturating_sub(clip.source_in_us))
                 });
                 let end = self.snap(pointer, &points).unwrap_or(pointer);
                 drag.end = end.clamp(
@@ -431,7 +433,8 @@ impl Timeline<'_> {
         // Trimming the start moves into the source; moving the clip does not.
         let trimmed = end == clip.end_us() && start != clip.start_us;
         let source_in = if trimmed {
-            (clip.source_in_us as i64 + start as i64 - clip.start_us as i64).max(0) as u64
+            let moved = (start as f64 - clip.start_us as f64) * clip.speed;
+            (clip.source_in_us as f64 + moved).max(0.0).round() as u64
         } else {
             clip.source_in_us
         };
@@ -442,9 +445,14 @@ impl Timeline<'_> {
             let thumb_h = height - 22.0;
             let thumb_w = (thumb_h * info.width as f32 / info.height.max(1) as f32)
                 .min(crate::thumbs::SLOT_PX - 2.0);
-            for (offset, source) in
-                crate::thumbs::slots(start, end, source_in, self.px_per_s, (0.0, f32::MAX))
-            {
+            for (offset, source) in crate::thumbs::slots(
+                start,
+                end,
+                source_in,
+                clip.speed,
+                self.px_per_s,
+                (0.0, f32::MAX),
+            ) {
                 let pts = info.frames[info.frame_index(source).unwrap_or(0)];
                 let Some(handle) = self.thumbs.get((clip.asset_id, pts)) else {
                     continue;
@@ -475,7 +483,7 @@ impl Timeline<'_> {
             };
             let mut x = 1.0;
             while x < size.width - 1.0 {
-                let source = source_in + self.us(x);
+                let source = source_in + clip.scaled(self.us(x));
                 let index = (source / 10_000) as usize;
                 let peak = peaks.get(index).copied().unwrap_or(0.0).min(1.0);
                 let h = (peak * reach).max(0.5);

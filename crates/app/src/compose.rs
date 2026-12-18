@@ -5,6 +5,7 @@
 use crate::store;
 use crate::video::{self, Frame, VideoInfo};
 use cueframe_core::camera::Framing;
+use cueframe_core::picture::Placement;
 use cueframe_core::{AssetKind, Micros, Project, TrackKind};
 use std::collections::HashMap;
 use std::path::Path;
@@ -14,14 +15,21 @@ use uuid::Uuid;
 /// The project canvas until projects carry their own output size.
 pub const CANVAS: (u32, u32) = (1920, 1080);
 
+/// How a picture is shown: the camera move at that moment and where the clip places it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Look {
+    pub framing: Framing,
+    pub placement: Placement,
+}
+
 /// What the picture shows at one project time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Shot {
     /// No picture: black.
     Empty,
-    Still(Uuid, Framing),
+    Still(Uuid, Look),
     /// A video asset and the presentation time of its frame on screen.
-    Video(Uuid, Micros, Framing),
+    Video(Uuid, Micros, Look),
 }
 
 /// The shot at `t`. Video tracks are read in order and the first clip covering `t` wins; a clip
@@ -44,17 +52,20 @@ pub fn shot_at(
     let Some(asset) = project.asset(clip.asset_id) else {
         return Some(Shot::Empty);
     };
-    let source = clip.source_in_us + (t - clip.start_us);
-    let framing = clip.framing(source);
+    let source = clip.source_at(t);
+    let look = Look {
+        framing: clip.framing(source),
+        placement: clip.picture.placement(),
+    };
     match asset.kind {
-        AssetKind::Image => Some(Shot::Still(asset.id, framing)),
+        AssetKind::Image => Some(Shot::Still(asset.id, look)),
         AssetKind::Video => {
             let info = videos.get(&asset.id)?;
 
             Some(Shot::Video(
                 asset.id,
                 info.frames[info.frame_index(source).unwrap_or(0)],
-                framing,
+                look,
             ))
         }
         AssetKind::Audio => Some(Shot::Empty),
@@ -94,10 +105,10 @@ pub fn render(
         height,
         rgba: [0, 0, 0, 255].repeat((width * height) as usize),
     };
-    let (asset, seek, framing) = match shot {
+    let (asset, seek, look) = match shot {
         Shot::Empty => return Ok(out),
-        Shot::Still(asset, framing) => (asset, None, framing),
-        Shot::Video(asset, pts, framing) => (asset, Some(pts), framing),
+        Shot::Still(asset, look) => (asset, None, look),
+        Shot::Video(asset, pts, look) => (asset, Some(pts), look),
     };
     let asset = project.asset(asset).ok_or("This media is missing.")?;
     let path = store::media_path(dir, asset);
@@ -106,26 +117,61 @@ pub fn render(
         (Some(_), None) => return Err("This video is still being read.".into()),
         (None, _) => video::picture_size(&path)?,
     };
-    let (left, top, scaled_width, scaled_height) = framing.pixels(width, height);
-    let (x, y, w, h) = fit(size, (scaled_width, scaled_height));
+    let (left, top, scaled_width, scaled_height) = look.framing.pixels(width, height);
+    let fitted = fit(size, (scaled_width, scaled_height));
+    let (x, y, w, h, crop) = place(fitted, (scaled_width, scaled_height), look.placement);
     let picture = video::decode_picture(&path, seek, w, h)?;
     blit(
         &mut out,
         &picture,
-        i64::from(x) - i64::from(left),
-        i64::from(y) - i64::from(top),
+        x - i64::from(left),
+        y - i64::from(top),
+        crop,
     );
     Ok(out)
 }
 
-fn blit(out: &mut Frame, picture: &Frame, x: i64, y: i64) {
-    let start = x.max(0);
-    let end = (x + i64::from(picture.width)).min(i64::from(out.width));
+/// Where a fitted picture goes once its clip moves, scales and crops it, in a `canvas`-sized
+/// frame: x and y of the whole (uncropped) picture, its even width and height, and the part of
+/// it that shows as left, top, right and bottom pixel edges.
+pub fn place(
+    (x, y, width, height): (u32, u32, u32, u32),
+    canvas: (u32, u32),
+    placement: Placement,
+) -> (i64, i64, u32, u32, [u32; 4]) {
+    let (w, h) = (width, height);
+    if placement == Placement::default() {
+        return (i64::from(x), i64::from(y), w, h, [0, 0, w, h]);
+    }
+    let millionths =
+        |size: u32, value: i64| (i64::from(size) * value + 500_000).div_euclid(1_000_000);
+    let scale = i64::from(placement.scale);
+    let (pw, ph) = (
+        (millionths(w, scale) as u32 & !1).max(2),
+        (millionths(h, scale) as u32 & !1).max(2),
+    );
+    let cx = i64::from(x) + i64::from(w) / 2 + millionths(canvas.0, i64::from(placement.x));
+    let cy = i64::from(y) + i64::from(h) / 2 + millionths(canvas.1, i64::from(placement.y));
+    let [left, top, right, bottom] = placement.crop.map(i64::from);
+    let crop = [
+        millionths(pw, left) as u32,
+        millionths(ph, top) as u32,
+        pw - millionths(pw, right) as u32,
+        ph - millionths(ph, bottom) as u32,
+    ];
+    (cx - i64::from(pw) / 2, cy - i64::from(ph) / 2, pw, ph, crop)
+}
+
+/// Copies the `[left, top, right, bottom]` part of `picture`, whose upper left lands at `x`, `y`.
+fn blit(out: &mut Frame, picture: &Frame, x: i64, y: i64, [cl, ct, cr, cb]: [u32; 4]) {
+    let start = (x + i64::from(cl)).max(0);
+    let end = (x + i64::from(cr)).min(i64::from(out.width));
     if start >= end {
         return;
     }
     let bytes = ((end - start) * 4) as usize;
-    for line in y.max(0)..(y + i64::from(picture.height)).min(i64::from(out.height)) {
+    let lines = (y + i64::from(ct)).max(0)..(y + i64::from(cb)).min(i64::from(out.height));
+    for line in lines {
         let from = (((line - y) * i64::from(picture.width) + start - x) * 4) as usize;
         let to = ((line * i64::from(out.width) + start) * 4) as usize;
         out.rgba[to..to + bytes].copy_from_slice(&picture.rgba[from..from + bytes]);
@@ -184,12 +230,13 @@ mod tests {
             .unwrap();
         let videos = HashMap::new();
         let at = |n| shot_at(&project, &videos, frame_time(n, 30_000, 1_001));
-        assert_eq!(at(29), Some(Shot::Still(a, Framing::default())));
-        assert_eq!(at(30), Some(Shot::Still(b, Framing::default())));
+        assert_eq!(at(29), Some(Shot::Still(a, Look::default())));
+        assert_eq!(at(30), Some(Shot::Still(b, Look::default())));
         assert_eq!(at(100), Some(Shot::Empty));
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn a_reference_sequence_renders_the_same_picture_at_any_size() {
         let dir = std::env::temp_dir().join(format!("cueframe-compose-{}", Uuid::new_v4()));
         let media = dir.join("media");
@@ -272,6 +319,57 @@ mod tests {
                     .unwrap();
                 assert!(first.abs_diff(edge * scale) <= 1);
             }
+        }
+        // Moved left, halved and cropped on its right: preview and export sizes agree.
+        project.tracks[0].clips[1].camera.clear();
+        project
+            .apply(cueframe_core::Command::ClipPicture {
+                track,
+                clip: project.tracks[0].clips[1].id,
+                picture: cueframe_core::Picture {
+                    x: -0.25,
+                    y: 0.0,
+                    scale: 0.5,
+                    crop: cueframe_core::Crop {
+                        right: 0.5,
+                        ..cueframe_core::Crop::default()
+                    },
+                },
+            })
+            .unwrap();
+        // Twice as fast: a quarter second in shows the source half a second in, green.
+        project
+            .apply(cueframe_core::Command::ClipSpeed {
+                track,
+                clip: project.tracks[0].clips[0].id,
+                speed: 2.0,
+            })
+            .unwrap();
+        assert_eq!(project.tracks[0].clips[0].duration_us, S / 2);
+        for scale in [1, 2] {
+            let size = (160 * scale, 120 * scale);
+            let frame = |t| {
+                render(
+                    shot_at(&project, &videos, t).unwrap(),
+                    &project,
+                    &dir,
+                    &videos,
+                    size,
+                )
+                .unwrap()
+            };
+            let fast = frame(S / 4 + S / 8);
+            assert!(near(pixel(&fast, 80 * scale, 60 * scale), [0, 255, 0]));
+            let still = frame(2 * S);
+            // The 90-wide portrait fits at 45 wide; centred 40 px left of the middle at 40,
+            // only its left half (20 px) shows.
+            let lit: Vec<u32> = (0..still.width)
+                .filter(|&x| pixel(&still, x, still.height / 2)[0] > 200)
+                .collect();
+            let (first, last) = (lit[0], *lit.last().unwrap());
+            assert!(first.abs_diff(18 * scale) <= 1, "{first}");
+            assert!(last.abs_diff(39 * scale) <= 1, "{last}");
+            assert!(near(pixel(&still, 80 * scale, 60 * scale), [0, 0, 0]));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

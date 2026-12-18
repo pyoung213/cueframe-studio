@@ -68,9 +68,9 @@ impl Project {
     pub fn spoken(&self, clip: &Clip) -> Option<Spoken> {
         let alignment = self.alignments.get(&clip.asset_id)?;
         let times = source_times(&alignment.words)?;
-        let (from, to) = (clip.source_in_us, clip.source_in_us + clip.duration_us);
+        let (from, to) = (clip.source_in_us, clip.source_in_us + clip.source_len());
         let inside = |t: Micros| t >= from && t < to;
-        let place = |t: Micros| clip.start_us + t.clamp(from, to) - from;
+        let place = |t: Micros| clip.timeline_at(t.clamp(from, to)).min(clip.end_us());
         let words = alignment
             .words
             .iter()
