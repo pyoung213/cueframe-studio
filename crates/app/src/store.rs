@@ -70,6 +70,41 @@ pub fn create(title: &str) -> Result<(PathBuf, Project), String> {
     Ok((dir, project))
 }
 
+/// Saved brand styles, shared by every project: `<projects folder>/styles/<name>.json`.
+fn styles_dir() -> PathBuf {
+    root().join("styles")
+}
+
+/// Saves `style` under its name, replacing a style of the same name.
+pub fn save_style(style: &cueframe_core::brand::BrandStyle) -> Result<(), String> {
+    save_style_in(&styles_dir(), style)
+}
+
+fn save_style_in(dir: &Path, style: &cueframe_core::brand::BrandStyle) -> Result<(), String> {
+    style.validate().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the style: {e}"))?;
+    let slug = folder_name(&style.name, Uuid::nil());
+    let file = dir.join(format!("{}.json", slug.trim_end_matches("-00000000")));
+    let bytes = serde_json::to_vec_pretty(style).map_err(|e| e.to_string())?;
+    std::fs::write(file, bytes).map_err(|e| format!("Could not save the style: {e}"))
+}
+
+/// Every saved style that reads, by name.
+pub fn styles() -> Vec<cueframe_core::brand::BrandStyle> {
+    styles_in(&styles_dir())
+}
+
+fn styles_in(dir: &Path) -> Vec<cueframe_core::brand::BrandStyle> {
+    let mut found: Vec<cueframe_core::brand::BrandStyle> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok())
+        .collect();
+    found.sort_by(|a, b| a.name.cmp(&b.name));
+    found
+}
+
 /// Alternate cuts live beside the main cut in `cuts/<id>.json` and share its `media` folder.
 const CUTS: &str = "cuts";
 
@@ -711,5 +746,33 @@ mod tests {
         assert!(!media_dir(&dir).join("b.wav").exists());
         assert_eq!(cuts(&dir).len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn styles_save_by_name_and_read_back_for_any_project() {
+        use cueframe_core::brand::{Brand, BrandStyle};
+        let folder = std::env::temp_dir().join(format!("cueframe-styles-{}", Uuid::new_v4()));
+        let mut style = BrandStyle {
+            name: "Acme launch".into(),
+            captions: cueframe_core::captions::Style::default(),
+            brand: Brand {
+                font: Some("Avenir Next".into()),
+                ..Brand::default()
+            },
+        };
+        save_style_in(&folder, &style).unwrap();
+        style.brand.background = [16, 24, 48];
+        save_style_in(&folder, &style).unwrap();
+        assert_eq!(
+            styles_in(&folder),
+            vec![style.clone()],
+            "same name replaces"
+        );
+        let unnamed = BrandStyle {
+            name: String::new(),
+            ..style
+        };
+        assert!(save_style_in(&folder, &unnamed).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

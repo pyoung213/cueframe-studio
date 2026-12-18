@@ -99,6 +99,10 @@ pub enum Command {
         #[serde(default)]
         effects: Option<crate::Effects>,
     },
+    /// Gives the project a saved style's look: captions, font, canvas colour, camera easing.
+    ApplyBrand {
+        style: crate::brand::BrandStyle,
+    },
     /// Dips a music track under audible dialogue by `duck_db`; `None` turns it off.
     Ducking {
         track: Uuid,
@@ -491,6 +495,7 @@ impl Project {
             Command::SceneTransition { scene, transition } => {
                 self.set_transition(scene, transition)
             }
+            Command::ApplyBrand { style } => self.apply_brand(&style),
             _ => unreachable!("only presentation settings reach here"),
         }
     }
@@ -542,7 +547,8 @@ impl Project {
             | Command::Tone { .. }
             | Command::TrackEffects { .. }
             | Command::Ducking { .. }
-            | Command::SceneTransition { .. }) => self.set_presentation(command)?,
+            | Command::SceneTransition { .. }
+            | Command::ApplyBrand { .. }) => self.set_presentation(command)?,
             Command::ReplaceClip {
                 track,
                 clip,
@@ -672,13 +678,16 @@ impl Project {
         if start_us < target.start_us || end_us > target.end_us() || end_us < start_us + 300_000 {
             return invalid("A focus needs at least 0.3 s inside its clip.");
         }
-        let item = crate::camera::Move::around(
-            focus,
-            zoom,
-            dim,
-            target.source_at(start_us),
-            target.source_at(end_us),
-        );
+        let item = crate::camera::Move {
+            motion: self.brand.motion,
+            ..crate::camera::Move::around(
+                focus,
+                zoom,
+                dim,
+                target.source_at(start_us),
+                target.source_at(end_us),
+            )
+        };
         let moves = crate::camera::with(&target.camera, item);
         self.set_camera(track, clip, moves)
     }

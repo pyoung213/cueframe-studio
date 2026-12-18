@@ -160,6 +160,16 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Brand styles.** A project's look besides its edit is `caption_style` plus `brand` (schema 20):
+caption font family, canvas colour (what shows where no picture covers the frame) and the easing
+new camera moves get. The inspector's Brand style section sets them (each change is
+`Command::ApplyBrand`, one undo) and saves them by name to `<projects folder>/styles/<name>.json`,
+shared by every project. Preview on a saved style forks a person's draft with that style applied
+and opens it in Review, so the person compares before and after; accepting is one undo step.
+`burn::caption` uses the named font when the font database has it (any case) and otherwise the
+font it always used, and warns in the inspector; the saved style and project keep the name, so the
+font returns once installed.
+
 **Cut suggestions.** `Project::suggest_cuts` (core, `suggest.rs`) takes measured evidence: the
 mix's silent stretches and the picture's unchanging ones (with whether each is a deliberate
 still). A silence of at least 1 s becomes a cut after removing spoken words (word timings on

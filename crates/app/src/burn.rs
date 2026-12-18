@@ -1,6 +1,7 @@
 //! Burns a caption into a composed frame. Preview, export and agents' frames all call this one
 //! function, so a caption sits in the same place, proportionally, at every size. Text is shaped and
-//! rasterised with cosmic-text and Fira Sans, both already part of iced, and wraps inside safe
+//! rasterised with cosmic-text in the project's caption font when it is installed, else Fira Sans
+//! (bundled with iced), and wraps inside safe
 //! margins: 10% of the width at each side and 7% of the height from the top or bottom edge.
 
 use crate::video::Frame;
@@ -11,6 +12,23 @@ use std::sync::{Mutex, OnceLock};
 const SIDE_MARGIN: f32 = 0.10;
 const EDGE_MARGIN: f32 = 0.07;
 
+/// The installed family called `name`, ignoring case, as the font database spells it.
+fn installed(fonts: &ct::FontSystem, name: &str) -> Option<String> {
+    fonts.db().faces().find_map(|face| {
+        face.families
+            .iter()
+            .find(|(family, _)| family.eq_ignore_ascii_case(name.trim()))
+            .map(|(family, _)| family.clone())
+    })
+}
+
+/// Whether captions can use the font family `name`; when not, they use Fira Sans and the saved
+/// style keeps naming `name`.
+pub fn font_available(name: &str) -> bool {
+    let mut fonts = font_system().write().expect("font system");
+    installed(fonts.raw(), name).is_some()
+}
+
 fn cache() -> &'static Mutex<ct::SwashCache> {
     static CACHE: OnceLock<Mutex<ct::SwashCache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(ct::SwashCache::new()))
@@ -18,7 +36,7 @@ fn cache() -> &'static Mutex<ct::SwashCache> {
 
 /// Draws `text` onto `frame` in `style`. The frame's shorter side sets the type size, so
 /// portrait frames get the same size type as landscape ones of the same width.
-pub fn caption(frame: &mut Frame, text: &str, style: Style) {
+pub fn caption(frame: &mut Frame, text: &str, style: Style, font: Option<&str>) {
     if text.trim().is_empty() || frame.width == 0 || frame.height == 0 {
         return;
     }
@@ -36,7 +54,10 @@ pub fn caption(frame: &mut Frame, text: &str, style: Style) {
     let mut buffer = ct::Buffer::new(fonts, ct::Metrics::new(size, size * 1.25));
     buffer.set_size(fonts, Some(max_width), None);
     buffer.set_wrap(fonts, ct::Wrap::WordOrGlyph);
-    let attrs = ct::Attrs::new().family(ct::Family::Name("Fira Sans"));
+    let family = font
+        .and_then(|name| installed(fonts, name))
+        .unwrap_or_else(|| "Fira Sans".to_owned());
+    let attrs = ct::Attrs::new().family(ct::Family::Name(&family));
     buffer.set_text(
         fonts,
         text,
@@ -172,8 +193,8 @@ mod tests {
         let line = "Open the dashboard\nand choose Reports";
         let mut preview = black(960, 540);
         let mut export = black(1920, 1080);
-        caption(&mut preview, line, style);
-        caption(&mut export, line, style);
+        caption(&mut preview, line, style, None);
+        caption(&mut export, line, style, None);
         let (a, b) = (lit(&preview).unwrap(), lit(&export).unwrap());
         for (p, e) in [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)] {
             assert!((p - e).abs() < 0.01, "preview {a:?} export {b:?}");
@@ -195,6 +216,7 @@ mod tests {
                 preset: Preset::Boxed,
                 ..style
             },
+            None,
         );
         let t = lit(&top).unwrap();
         assert!(t.1 >= EDGE_MARGIN - 0.03 && t.3 < 0.3, "{t:?}");
@@ -209,7 +231,7 @@ mod tests {
         };
         let long = "Every report can be exported, scheduled and shared with your whole team from one place";
         let mut portrait = black(1080, 1920);
-        caption(&mut portrait, long, style);
+        caption(&mut portrait, long, style, None);
         let box_ = lit(&portrait).unwrap();
         assert!(
             box_.0 >= SIDE_MARGIN - 0.05 && box_.2 <= 1.0 - SIDE_MARGIN + 0.05,
@@ -236,5 +258,38 @@ mod tests {
             "a cue ends before its end time"
         );
         assert_eq!(text_at(&cues, Style::default(), 1_500), None, "burn-in off");
+    }
+
+    #[test]
+    fn a_missing_font_falls_back_to_the_bundled_one() {
+        let style = Style {
+            burn_in: true,
+            ..Style::default()
+        };
+        let draw = |font: Option<&str>| {
+            let mut frame = black(640, 360);
+            caption(&mut frame, "Brand check", style, font);
+            frame.rgba
+        };
+        assert!(!font_available("No Such Font Family 9"));
+        assert_eq!(
+            draw(Some("No Such Font Family 9")),
+            draw(None),
+            "drawn as without a font"
+        );
+        // Any installed family is found whatever its case.
+        let family = {
+            let mut fonts = font_system().write().expect("font system");
+            fonts
+                .raw()
+                .db()
+                .faces()
+                .next()
+                .map(|f| f.families[0].0.clone())
+        };
+        if let Some(family) = family {
+            assert!(font_available(&family.to_uppercase()));
+            assert_eq!(draw(Some(&family.to_lowercase())), draw(Some(&family)));
+        }
     }
 }

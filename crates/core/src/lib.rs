@@ -5,6 +5,7 @@ use std::fmt;
 use uuid::Uuid;
 
 pub mod align;
+pub mod brand;
 pub mod camera;
 pub mod captions;
 mod cast;
@@ -32,7 +33,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 19;
+pub const SCHEMA_VERSION: u32 = 20;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -465,6 +466,9 @@ pub struct Project {
     /// Burned-in caption look. Schema 11 added it.
     #[serde(default, skip_serializing_if = "captions::Style::is_default")]
     pub caption_style: captions::Style,
+    /// Caption font, canvas colour and camera easing. Schema 20 added it.
+    #[serde(default, skip_serializing_if = "brand::Brand::is_default")]
+    pub brand: brand::Brand,
 }
 
 impl Project {
@@ -487,6 +491,7 @@ impl Project {
             alignments: std::collections::BTreeMap::new(),
             caption_corrections: Vec::new(),
             caption_style: captions::Style::default(),
+            brand: brand::Brand::default(),
         }
     }
 

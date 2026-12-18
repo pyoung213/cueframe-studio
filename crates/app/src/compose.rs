@@ -228,6 +228,12 @@ fn layer(shot: &Shot) -> Option<Layer> {
     })
 }
 
+/// An empty frame in the project's canvas colour.
+fn canvas(project: &Project, width: u32, height: u32) -> Vec<u8> {
+    let [r, g, b] = project.brand.background;
+    [r, g, b, 255].repeat((width * height) as usize)
+}
+
 /// Where a `source` picture goes inside an `out` frame: as large as fits without cropping,
 /// centered, with even sizes. Returns x, y, width, height.
 pub fn fit(source: (u32, u32), out: (u32, u32)) -> (u32, u32, u32, u32) {
@@ -259,7 +265,7 @@ pub fn render(
     let mut out = Frame {
         width,
         height,
-        rgba: [0, 0, 0, 255].repeat((width * height) as usize),
+        rgba: canvas(project, width, height),
     };
     let (Some(main), blend) = (layer(shot), shot_look(shot).and_then(|l| l.blend)) else {
         return Ok(out);
@@ -273,7 +279,7 @@ pub fn render(
         let mut frame = Frame {
             width,
             height,
-            rgba: [0, 0, 0, 255].repeat((width * height) as usize),
+            rgba: canvas(project, width, height),
         };
         draw(&mut frame, layer, project, dir, videos)?;
         under = Some(frame);
@@ -792,5 +798,27 @@ mod tests {
             assert!(near(centre(t), want), "hidden {t}: {:?}", centre(t));
         }
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_canvas_shows_the_brand_colour_where_no_picture_covers_it() {
+        let mut project = Project::new("Canvas");
+        project.brand.background = [16, 24, 48];
+        let frame = render(
+            &Shot::Empty,
+            &project,
+            Path::new("."),
+            &HashMap::new(),
+            (64, 36),
+        )
+        .unwrap();
+        assert!(
+            frame
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [16, 24, 48, 255])
+        );
     }
 }

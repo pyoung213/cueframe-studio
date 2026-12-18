@@ -149,7 +149,8 @@ fn always_heard(event: &keyboard::Event) -> bool {
 }
 
 /// What the preview shows: the composed shot and the caption burned over it.
-type Look = (compose::Shot, Option<String>);
+/// What the preview frame shows: the shot, the caption, and the caption font and canvas colour.
+type Look = (compose::Shot, Option<String>, (Option<String>, [u8; 3]));
 
 type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
@@ -203,6 +204,11 @@ struct Studio {
     /// The last editorial check's findings, until the next check.
     edit_check: Option<Vec<cueframe_core::issues::Finding>>,
     /// Suggested cuts and whether each is chosen; `None` until asked, `Err` if measuring failed.
+    /// Saved brand styles, read at start and after saving one.
+    styles: Vec<cueframe_core::brand::BrandStyle>,
+    style_name: String,
+    /// The caption font being typed, until Enter.
+    font_typed: Option<String>,
     cut_suggestions: Option<Result<Vec<(cueframe_core::suggest::Suggestion, bool)>, String>>,
     suggesting: bool,
     /// The note sent with "Ask to revise".
@@ -303,6 +309,7 @@ enum Message {
     ReviseNote(String),
     CheckEdit,
     SuggestCuts,
+    Brand(BrandEdit),
     CutsSuggested(Result<Vec<cueframe_core::suggest::Suggestion>, String>),
     ToggleCut(usize),
     ApplyCuts,
@@ -390,6 +397,9 @@ impl Studio {
             review: None,
             revise_note: String::new(),
             edit_check: None,
+            styles: store::styles(),
+            style_name: String::new(),
+            font_typed: None,
             cut_suggestions: None,
             suggesting: false,
             preview_until: None,
@@ -950,6 +960,7 @@ impl Studio {
                 self.label_clip(message);
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
+            Message::Brand(edit) => return self.brand_message(edit),
             Message::SuggestCuts
             | Message::CutsSuggested(_)
             | Message::ToggleCut(_)
@@ -1599,7 +1610,8 @@ impl Studio {
             self.frame = None;
             return Task::none();
         };
-        let look = (shot, caption);
+        let brand = &self.shown().brand;
+        let look = (shot, caption, (brand.font.clone(), brand.background));
         if self.frame.as_ref().is_some_and(|(l, _)| *l == look) || self.decoding.is_some() {
             return Task::none();
         }
@@ -1613,7 +1625,12 @@ impl Studio {
                 tokio::task::spawn_blocking(move || {
                     let mut frame = compose::render(&shot, &project, &dir, &videos, PREVIEW)?;
                     if let Some(text) = &task_look.1 {
-                        crate::burn::caption(&mut frame, text, project.caption_style);
+                        crate::burn::caption(
+                            &mut frame,
+                            text,
+                            project.caption_style,
+                            project.brand.font.as_deref(),
+                        );
                     }
                     Ok::<_, String>(Arc::new(frame))
                 })
@@ -1867,6 +1884,170 @@ impl Studio {
         } else {
             grid(frame.saturating_sub(1))
         }
+    }
+
+    /// Edits the project's look, saves it as a style, or previews a saved style as a draft.
+    fn brand_message(&mut self, edit: BrandEdit) -> Task<Message> {
+        let mut style = self.session.project().brand_style("This project");
+        match edit {
+            BrandEdit::FontTyped(font) => {
+                self.font_typed = Some(font);
+                return Task::none();
+            }
+            BrandEdit::Font => {
+                let typed = self.font_typed.take().unwrap_or_default();
+                style.brand.font = Some(typed.trim().to_owned()).filter(|f| !f.is_empty());
+            }
+            BrandEdit::Background(colour) => style.brand.background = colour,
+            BrandEdit::Motion(motion) => style.brand.motion = motion,
+            BrandEdit::StyleName(name) => {
+                self.style_name = name;
+                return Task::none();
+            }
+            BrandEdit::Save => {
+                let saved = self.session.project().brand_style(&self.style_name);
+                self.notice = Some(match store::save_style(&saved) {
+                    Ok(()) => {
+                        self.styles = store::styles();
+                        self.style_name.clear();
+                        format!("Saved the style “{}”.", saved.name)
+                    }
+                    Err(error) => error,
+                });
+                return Task::none();
+            }
+            BrandEdit::Preview(index) => {
+                let Some(saved) = self.styles.get(index).cloned() else {
+                    return Task::none();
+                };
+                let person = session::Actor::Person;
+                let drafted = self.session.fork_draft(person).and_then(|draft| {
+                    self.session
+                        .edit_draft(
+                            person,
+                            draft,
+                            None,
+                            vec![Command::ApplyBrand {
+                                style: saved.clone(),
+                            }],
+                        )
+                        .map(|_| draft)
+                });
+                return match drafted {
+                    Ok(draft) => {
+                        self.notice = Some(match &saved.brand.font {
+                            Some(font) if !crate::burn::font_available(font) => format!(
+                                "“{font}” is not installed here, so captions use Fira Sans. The style still names {font}."
+                            ),
+                            _ => format!(
+                                "Previewing “{}”. Accept to apply it as one undo step.",
+                                saved.name
+                            ),
+                        });
+                        self.review_message(Message::Review(Some(draft)))
+                    }
+                    Err(error) => {
+                        self.notice = Some(error.to_string());
+                        Task::none()
+                    }
+                };
+            }
+        }
+        self.command(Command::ApplyBrand { style });
+        Task::none()
+    }
+
+    /// The project's look (caption font, canvas colour, camera easing) and the saved styles.
+    fn brand_view(&self) -> Element<'_, Message> {
+        use cueframe_core::camera::Motion;
+        let brand = &self.session.project().brand;
+        let chip = |name: &'static str, on: bool, edit: BrandEdit| {
+            button(text(name).size(11))
+                .padding([2, 8])
+                .style(style::chip(on))
+                .on_press(Message::Brand(edit))
+        };
+        let font = self
+            .font_typed
+            .clone()
+            .or_else(|| brand.font.clone())
+            .unwrap_or_default();
+        let mut panel = column![
+            text("Brand style").size(14).font(style::BOLD),
+            text_input("Caption font (Fira Sans)", &font)
+                .on_input(|f| Message::Brand(BrandEdit::FontTyped(f)))
+                .on_submit(Message::Brand(BrandEdit::Font))
+                .padding(6),
+        ]
+        .spacing(6);
+        if let Some(missing) = brand
+            .font
+            .as_ref()
+            .filter(|f| !crate::burn::font_available(f))
+        {
+            panel = panel.push(
+                text(format!(
+                    "{missing} is not installed; captions use Fira Sans."
+                ))
+                .size(11)
+                .color(style::DANGER),
+            );
+        }
+        let mut colours = row![].spacing(4);
+        for (name, rgb) in [
+            ("Black", [0, 0, 0]),
+            ("Charcoal", [32, 34, 38]),
+            ("Navy", [16, 24, 48]),
+            ("White", [255, 255, 255]),
+        ] {
+            colours = colours.push(chip(
+                name,
+                brand.background == rgb,
+                BrandEdit::Background(rgb),
+            ));
+        }
+        let mut easing = row![].spacing(4);
+        for (name, motion) in [
+            ("Smooth", Motion::Smooth),
+            ("Glide", Motion::Glide),
+            ("Linear", Motion::Linear),
+        ] {
+            easing = easing.push(chip(
+                name,
+                brand.motion == motion,
+                BrandEdit::Motion(motion),
+            ));
+        }
+        panel = panel
+            .push(style::label("Canvas"))
+            .push(row![colours].wrap())
+            .push(style::label("Camera moves"))
+            .push(easing)
+            .push(
+                row![
+                    text_input("Style name", &self.style_name)
+                        .on_input(|n| Message::Brand(BrandEdit::StyleName(n)))
+                        .on_submit(Message::Brand(BrandEdit::Save))
+                        .padding(6),
+                    button(text("Save style").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::Brand(BrandEdit::Save)),
+                ]
+                .spacing(6),
+            );
+        for (index, saved) in self.styles.iter().enumerate() {
+            panel = panel.push(
+                row![
+                    text(&saved.name).size(12).width(Length::Fill),
+                    button(text("Preview").size(11))
+                        .padding([2, 8])
+                        .style(style::ghost)
+                        .on_press(Message::Brand(BrandEdit::Preview(index))),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
+        panel.into()
     }
 
     /// Cut suggestions: measure, choose, and apply the chosen ones as one undoable edit.
@@ -3426,6 +3607,7 @@ impl Studio {
             self.edit_check_view(),
             self.suggestions_view(),
             self.captions_view(),
+            self.brand_view(),
             self.status_view(),
         ]
         .spacing(14)
@@ -4578,6 +4760,19 @@ fn transition_view(
         ));
     }
     part.into()
+}
+
+/// Changes to the project's look and the saved styles.
+#[derive(Clone, Debug)]
+enum BrandEdit {
+    FontTyped(String),
+    Font,
+    Background([u8; 3]),
+    Motion(cueframe_core::camera::Motion),
+    StyleName(String),
+    Save,
+    /// Opens a draft with a saved style applied, for review.
+    Preview(usize),
 }
 
 /// A music track's dip under audible dialogue.

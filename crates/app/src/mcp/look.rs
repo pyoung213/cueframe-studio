@@ -146,7 +146,7 @@ fn compose_at(
     if style.burn_in
         && let Some(text) = crate::burn::text_at(&project.captions().0, style, t)
     {
-        crate::burn::caption(&mut frame, &text, style);
+        crate::burn::caption(&mut frame, &text, style, project.brand.font.as_deref());
     }
     Ok((shot, frame))
 }

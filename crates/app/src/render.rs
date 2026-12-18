@@ -251,7 +251,7 @@ fn feed(
         if last.as_ref().is_none_or(|(l, _)| *l != look) {
             let mut frame = compose::render(&shot, project, dir, videos, settings.size)?;
             if let Some(text) = &look.1 {
-                crate::burn::caption(&mut frame, text, style);
+                crate::burn::caption(&mut frame, text, style, project.brand.font.as_deref());
             }
             last = Some((look, frame));
         }
