@@ -119,8 +119,8 @@ fn pinned<'a>(arguments: &Value, session: &'a Session) -> Result<(&'a Project, u
 fn describe(shot: Shot) -> Value {
     match shot {
         Shot::Empty => json!({ "kind": "empty" }),
-        Shot::Still(asset) => json!({ "kind": "still", "asset": asset }),
-        Shot::Video(asset, pts) => json!({ "kind": "video", "asset": asset, "source_us": pts }),
+        Shot::Still(asset, _) => json!({ "kind": "still", "asset": asset }),
+        Shot::Video(asset, pts, _) => json!({ "kind": "video", "asset": asset, "source_us": pts }),
     }
 }
 

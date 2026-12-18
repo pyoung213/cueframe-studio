@@ -5,6 +5,7 @@ use std::fmt;
 use uuid::Uuid;
 
 pub mod align;
+pub mod camera;
 pub mod captions;
 mod cast;
 pub mod changes;
@@ -25,7 +26,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -191,6 +192,8 @@ pub struct Clip {
     /// A colour people give the clip; without one it keeps its track's colour. Schema 12.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<ClipColor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub camera: Vec<camera::Move>,
 }
 
 /// The colours a clip can be marked with, chosen to stay readable with white text.
@@ -245,6 +248,7 @@ impl Clip {
             link: None,
             label: None,
             color: None,
+            camera: Vec::new(),
         }
     }
 
@@ -267,6 +271,7 @@ impl Clip {
         if self.source_in_us.checked_add(self.duration_us).is_none() {
             return invalid("The clip extends beyond the supported source range.");
         }
+        camera::validate(&self.camera)?;
         if let Some(label) = &self.label
             && (label.trim().is_empty() || label.chars().count() > MAX_LABEL_CHARS)
         {
@@ -330,6 +335,9 @@ impl Track {
     /// Inserts in start order, refusing any overlap.
     fn place(&mut self, clip: Clip) -> Result<(), EditError> {
         clip.validate()?;
+        if self.kind != TrackKind::Video && !clip.camera.is_empty() {
+            return invalid("Camera moves require a picture track.");
+        }
         if self.speaker_id.is_some()
             && clip.speaker_id.is_some()
             && clip.speaker_id != self.speaker_id
@@ -371,6 +379,9 @@ impl Track {
         }
         for clip in &self.clips {
             clip.validate()?;
+            if self.kind != TrackKind::Video && !clip.camera.is_empty() {
+                return invalid("Camera moves require a picture track.");
+            }
         }
         if self
             .clips
@@ -688,7 +699,7 @@ impl Project {
             project.migrate_lanes();
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
-        // 10 caption corrections, 11 the caption style and 12 clip labels and colours; older
+        // 10 caption corrections, 11 the caption style, 12 clip labels and colours and 13 camera moves; older
         // projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;

@@ -17,6 +17,11 @@ pub enum Command {
         turn: Uuid,
         index: usize,
     },
+    SetCamera {
+        track: Uuid,
+        clip: Uuid,
+        moves: Vec<crate::camera::Move>,
+    },
     ClipGain {
         track: Uuid,
         clip: Uuid,
@@ -370,6 +375,7 @@ impl Project {
                 check_gain(gain_db)?;
                 self.audio_clip_mut(track, clip)?.gain_db = gain_db;
             }
+            Command::SetCamera { track, clip, moves } => self.set_camera(track, clip, moves)?,
             Command::ClipLabel {
                 track,
                 clip,
@@ -392,14 +398,7 @@ impl Project {
                 self.track_mut(track)?.gain_db = gain_db;
             }
             Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
-            Command::Tone { track, tone } => {
-                tone.validate()?;
-                let lane = self.track_mut(track)?;
-                if !matches!(lane.kind, TrackKind::Narration | TrackKind::Recording) {
-                    return invalid("Tone is only available on voice tracks.");
-                }
-                lane.tone = tone;
-            }
+            Command::Tone { track, tone } => self.set_tone(track, tone)?,
             Command::ReplaceClip {
                 track,
                 clip,
@@ -459,6 +458,39 @@ impl Project {
             scene => return self.apply_scene(scene),
         }
         Ok(result)
+    }
+
+    fn set_tone(&mut self, track: Uuid, tone: Tone) -> Result<(), EditError> {
+        tone.validate()?;
+        let lane = self.track_mut(track)?;
+        if !matches!(lane.kind, TrackKind::Narration | TrackKind::Recording) {
+            return invalid("Tone is only available on voice tracks.");
+        }
+        lane.tone = tone;
+        Ok(())
+    }
+
+    fn set_camera(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        moves: Vec<crate::camera::Move>,
+    ) -> Result<(), EditError> {
+        let lane = self.track(track)?;
+        if lane.kind != TrackKind::Video {
+            return invalid("Camera moves require a picture track.");
+        }
+        let index = lane.clip_index(clip)?;
+        let target = &lane.clips[index];
+        crate::camera::validate(&moves)?;
+        if moves.iter().any(|item| {
+            item.end_us <= target.source_in_us
+                || item.start_us >= target.source_in_us + target.duration_us
+        }) {
+            return invalid("Each camera move must intersect the clip source range.");
+        }
+        self.track_mut(track)?.clips[index].camera = moves;
+        Ok(())
     }
 
     fn label_clip(

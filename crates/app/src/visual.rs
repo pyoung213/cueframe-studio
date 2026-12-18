@@ -123,7 +123,7 @@ pub fn compare(samples: &[Sample], settings: &Settings) -> Vec<Observation> {
             });
         }
         if step < settings.still_below {
-            let still = matches!(shot_a, Shot::Still(_)) && matches!(shot_b, Shot::Still(_));
+            let still = matches!(shot_a, Shot::Still(..)) && matches!(shot_b, Shot::Still(..));
             run = Some(match run {
                 Some((start, _, sum, steps, was)) => {
                     (start, *t1, sum + step, steps + 1, was && still)
@@ -249,7 +249,7 @@ mod tests {
 
     #[test]
     fn gaps_are_skipped_and_stills_are_marked_as_holds() {
-        let still = Shot::Still(Uuid::nil());
+        let still = Shot::Still(Uuid::nil(), cueframe_core::camera::Framing::default());
         let grey = |v: u8| Some((still, vec![v; 16]));
         let samples: Vec<Sample> = vec![
             (0, grey(10)),

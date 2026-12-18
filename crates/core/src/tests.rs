@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 12);
+    assert_eq!(SCHEMA_VERSION, 13);
     assert_eq!(
         migrated.caption_style,
         captions::Style::default(),
@@ -678,9 +678,9 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .tracks
             .iter()
             .flat_map(|t| &t.clips)
-            .all(|c| c.label.is_none() && c.color.is_none())
+            .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
     );
-    for version in [9, 10, 11] {
+    for version in [9, 10, 11, 12] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -1060,5 +1060,83 @@ fn clip_labels_survive_save_split_and_duplication() {
         clips
             .iter()
             .all(|c| c.label.as_deref() == Some("Hook line") && c.color == Some(ClipColor::Teal))
+    );
+}
+
+#[test]
+fn camera_survives_a_cut_and_scene_move() {
+    use camera::{Focus, Motion, Move};
+    let mut project = Project::new("Director");
+    let track = project.tracks[0].id;
+    let clip = project
+        .insert_clip(track, Media::Video, Clip::new(Uuid::new_v4(), 0, 0, 6 * S))
+        .unwrap();
+    let movement = Move {
+        focus: Focus {
+            x: 0.8,
+            y: 0.8,
+            width: 0.2,
+            height: 0.2,
+        },
+        zoom: 2.,
+        motion: Motion::Smooth,
+        start_us: 0,
+        arrive_us: 2 * S,
+        leave_us: 4 * S,
+        end_us: 6 * S,
+    };
+    let command = |item| Command::SetCamera {
+        track,
+        clip,
+        moves: vec![item],
+    };
+    project.apply(command(movement)).unwrap();
+    let before = project.clone();
+    assert!(
+        project
+            .apply(command(Move {
+                focus: Focus {
+                    x: 0.9,
+                    ..movement.focus
+                },
+                ..movement
+            }))
+            .is_err()
+    );
+    assert!(
+        project
+            .apply(command(Move {
+                leave_us: S,
+                ..movement
+            }))
+            .is_err()
+    );
+    assert_eq!(project, before);
+    let first = scene(&mut project, "A", 0, 3 * S);
+    scene(&mut project, "B", 3 * S, 6 * S);
+    project.split_clip(track, clip, 3 * S).unwrap();
+    project
+        .apply(Command::MoveScene {
+            scene: first,
+            index: 1,
+        })
+        .unwrap();
+    let right = &project.tracks[0].clips[0];
+    assert_eq!(right.source_in_us, 3 * S);
+    for (time, offset) in [
+        (0, 0),
+        (S, 320),
+        (2 * S, 640),
+        (3 * S, 640),
+        (5 * S, 320),
+        (6 * S, 0),
+    ] {
+        let frame = right.framing(time);
+        assert_eq!(frame.pixels(640, 360).0, offset);
+        assert_eq!(frame.pixels(1920, 1080).0, offset * 3);
+    }
+    assert_eq!(
+        Project::from_json(&project.to_json().unwrap()).unwrap(),
+        project
     );
 }

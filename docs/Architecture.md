@@ -391,6 +391,18 @@ by the caller, so a later step in the same batch can address what an earlier ste
 chosen ID already in the project is refused. Applied through the app's edit path, a batch is one
 undo step.
 
+### Camera motion
+
+`set_camera` replaces a picture clip’s ordered moves. Send an empty list to clear them.
+Schema 13 adds `Clip.camera`, empty in older files. Each move uses source microseconds
+(`start_us`, `arrive_us`, `leave_us`, `end_us`) so trims, splits and scene moves sample
+the same path. Focus rectangles use normalized coordinates from the canvas top left.
+Director caps the requested zoom (1–3×) to keep the focus inside 86% of the width and
+62% of the height when possible. Linear, smooth and glide interpolate the affine
+transform. Still jumps to the target for the whole interval. The shot cache includes
+the transform even when the decoded frame stays the same. Preview, inspection and
+export crop the scaled picture before caption burn-in.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

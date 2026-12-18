@@ -21,6 +21,9 @@ own repository and keeps working. Nothing here is released yet.
 | Video | Import mp4, mov, m4v, webm, mkv and avi footage (read by a separate FFmpeg process); its sound is extracted into the library and lands on a linked "Footage sound" lane that moves, trims and splits with the picture (silent footage gets none); the Video track holds it beside pictures and the preview follows the audio clock and shows the exact frame under the playhead, variable frame rate included; ← and → step one frame; video clips show cached thumbnails that follow trims and zoom |
 | Not yet | Linked footage sound, screen capture, video export, captions, recording narration onto the timeline. See the [roadmap](docs/Roadmap.md) |
 
+Camera moves on picture clips can zoom to a focus area, hold and return. The shared
+`set_camera` command drives preview and video export. Canvas controls are still planned.
+
 ## Run it
 
 ```bash

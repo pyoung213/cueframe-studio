@@ -4,6 +4,7 @@
 
 use crate::store;
 use crate::video::{self, Frame, VideoInfo};
+use cueframe_core::camera::Framing;
 use cueframe_core::{AssetKind, Micros, Project, TrackKind};
 use std::collections::HashMap;
 use std::path::Path;
@@ -18,9 +19,9 @@ pub const CANVAS: (u32, u32) = (1920, 1080);
 pub enum Shot {
     /// No picture: black.
     Empty,
-    Still(Uuid),
+    Still(Uuid, Framing),
     /// A video asset and the presentation time of its frame on screen.
-    Video(Uuid, Micros),
+    Video(Uuid, Micros, Framing),
 }
 
 /// The shot at `t`. Video tracks are read in order and the first clip covering `t` wins; a clip
@@ -43,14 +44,17 @@ pub fn shot_at(
     let Some(asset) = project.asset(clip.asset_id) else {
         return Some(Shot::Empty);
     };
+    let source = clip.source_in_us + (t - clip.start_us);
+    let framing = clip.framing(source);
     match asset.kind {
-        AssetKind::Image => Some(Shot::Still(asset.id)),
+        AssetKind::Image => Some(Shot::Still(asset.id, framing)),
         AssetKind::Video => {
             let info = videos.get(&asset.id)?;
-            let source = clip.source_in_us + (t - clip.start_us);
+
             Some(Shot::Video(
                 asset.id,
                 info.frames[info.frame_index(source).unwrap_or(0)],
+                framing,
             ))
         }
         AssetKind::Audio => Some(Shot::Empty),
@@ -90,10 +94,10 @@ pub fn render(
         height,
         rgba: [0, 0, 0, 255].repeat((width * height) as usize),
     };
-    let (asset, seek) = match shot {
+    let (asset, seek, framing) = match shot {
         Shot::Empty => return Ok(out),
-        Shot::Still(asset) => (asset, None),
-        Shot::Video(asset, pts) => (asset, Some(pts)),
+        Shot::Still(asset, framing) => (asset, None, framing),
+        Shot::Video(asset, pts, framing) => (asset, Some(pts), framing),
     };
     let asset = project.asset(asset).ok_or("This media is missing.")?;
     let path = store::media_path(dir, asset);
@@ -102,19 +106,36 @@ pub fn render(
         (Some(_), None) => return Err("This video is still being read.".into()),
         (None, _) => video::picture_size(&path)?,
     };
-    let (x, y, w, h) = fit(size, (width, height));
+    let (left, top, scaled_width, scaled_height) = framing.pixels(width, height);
+    let (x, y, w, h) = fit(size, (scaled_width, scaled_height));
     let picture = video::decode_picture(&path, seek, w, h)?;
-    let row = (w * 4) as usize;
-    for line in 0..h as usize {
-        let to = ((y as usize + line) * width as usize + x as usize) * 4;
-        out.rgba[to..to + row].copy_from_slice(&picture.rgba[line * row..(line + 1) * row]);
-    }
+    blit(
+        &mut out,
+        &picture,
+        i64::from(x) - i64::from(left),
+        i64::from(y) - i64::from(top),
+    );
     Ok(out)
+}
+
+fn blit(out: &mut Frame, picture: &Frame, x: i64, y: i64) {
+    let start = x.max(0);
+    let end = (x + i64::from(picture.width)).min(i64::from(out.width));
+    if start >= end {
+        return;
+    }
+    let bytes = ((end - start) * 4) as usize;
+    for line in y.max(0)..(y + i64::from(picture.height)).min(i64::from(out.height)) {
+        let from = (((line - y) * i64::from(picture.width) + start - x) * 4) as usize;
+        let to = ((line * i64::from(out.width) + start) * 4) as usize;
+        out.rgba[to..to + bytes].copy_from_slice(&picture.rgba[from..from + bytes]);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use cueframe_core::camera::{Focus, Motion, Move};
     use cueframe_core::{Asset, Clip, Media};
 
     const S: Micros = 1_000_000;
@@ -163,8 +184,8 @@ mod tests {
             .unwrap();
         let videos = HashMap::new();
         let at = |n| shot_at(&project, &videos, frame_time(n, 30_000, 1_001));
-        assert_eq!(at(29), Some(Shot::Still(a)));
-        assert_eq!(at(30), Some(Shot::Still(b)));
+        assert_eq!(at(29), Some(Shot::Still(a, Framing::default())));
+        assert_eq!(at(30), Some(Shot::Still(b, Framing::default())));
         assert_eq!(at(100), Some(Shot::Empty));
     }
 
@@ -226,6 +247,31 @@ mod tests {
             assert!(near(pixel(&still, 1, h / 2), [0, 0, 0]), "pillarboxed");
             // Rendering again gives the very same bytes.
             assert_eq!(render_at(2 * S).rgba, still.rgba);
+        }
+        project.tracks[0].clips[1].camera.push(Move {
+            focus: Focus {
+                x: 0.45,
+                y: 0.45,
+                width: 0.1,
+                height: 0.1,
+            },
+            motion: Motion::Smooth,
+            zoom: 2.,
+            start_us: 0,
+            arrive_us: S / 2,
+            leave_us: S / 2,
+            end_us: S,
+        });
+        for (time, edge) in [(0, 35), (S / 4, 13), (S / 2, 0), (3 * S / 4, 13)] {
+            let shot = shot_at(&project, &videos, 3 * S / 2 + time).unwrap();
+            for scale in [1, 2] {
+                let frame =
+                    render(shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
+                let first = (0..frame.width)
+                    .find(|&x| pixel(&frame, x, frame.height / 2)[0] > 200)
+                    .unwrap();
+                assert!(first.abs_diff(edge * scale) <= 1);
+            }
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
