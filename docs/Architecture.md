@@ -239,6 +239,16 @@ gone). `capture.rs` treats only a `finished` with a file of at least 0.5 s as a 
 anything else, and Studio imports the file through `store::import` and deletes the temporary copy.
 A packaged app puts `cueframe-capture` beside the Studio executable, where it is looked for first.
 
+**Windows capture.** The optional `cueframe-capture.exe` checks the selected
+window handle against its process ID after countdown. A free-threaded Windows
+Graphics Capture pool is recreated on size changes. D3D11 rows are fitted into
+the original aspect ratio at up to 1920×1080. Media Foundation writes H.264 at
+frame-relative timestamps. Stop or window closure finalizes the file for import.
+Verify by moving a clock window between displays at 100% and 150%, stopping,
+scrubbing through the change and reopening the project. Repeat with countdown
+cancellation and window closure. Check for leftover helper processes and files.
+The portable scaling check is `clang++ -std=c++17 crates/app/capture/fit_test.cpp -o /tmp/cue-fit-test && /tmp/cue-fit-test`.
+
 **Linux capture.** Studio starts a separate copy with `--portal-record`.
 It subscribes before requesting a window, accepts one explicitly identified
 window stream and gives only the portal's PipeWire file descriptor and node

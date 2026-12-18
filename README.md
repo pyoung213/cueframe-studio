@@ -34,6 +34,11 @@ follow trims, speed and placement, and agents read them with `get_capture_events
 panel's **Suggest from clicks** drafts zooms that arrive before each burst of clicks and hold
 through what the narration says there.
 
+On Windows, build from an MSVC developer prompt with the C++ tools and a recent
+Windows SDK. **Capture window…** uses Windows Graphics Capture and Media Foundation
+to record a silent MP4. This experimental path still needs Windows build, playback
+and display scaling verification (#60).
+
 On Linux, **Capture window…** opens the desktop picker. Choose one window,
 then use **Stop** to import video without audio or click data. This experimental
 path requires a ScreenCast portal with window support, PipeWire, GStreamer

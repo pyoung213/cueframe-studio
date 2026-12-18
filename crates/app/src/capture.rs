@@ -15,6 +15,8 @@ pub mod linux;
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Window {
     pub id: u32,
+    #[serde(default)]
+    pub process: Option<u32>,
     pub app: String,
     #[serde(default)]
     pub title: String,
@@ -73,7 +75,10 @@ const SHORTEST_S: f64 = 0.5;
 fn helper() -> Result<PathBuf, String> {
     let beside = std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("cueframe-capture")))
+        .and_then(|exe| {
+            exe.parent()
+                .map(|dir| dir.join(format!("cueframe-capture{}", std::env::consts::EXE_SUFFIX)))
+        })
         .filter(|path| path.is_file());
     beside
         .or_else(|| option_env!("CUEFRAME_CAPTURE_HELPER").map(PathBuf::from))
@@ -81,6 +86,8 @@ fn helper() -> Result<PathBuf, String> {
         .ok_or_else(|| {
             if cfg!(target_os = "macos") {
                 "The window capture helper is missing; rebuild Studio with Xcode's command line tools installed.".to_owned()
+            } else if cfg!(windows) {
+                "Rebuild Studio from a Visual Studio developer prompt with C++ and the Windows SDK installed.".to_owned()
             } else {
                 "Window capture is not available on this system yet.".to_owned()
             }
@@ -126,10 +133,18 @@ impl std::fmt::Debug for Recording {
 }
 
 /// Starts recording `window` to `file`.
-pub fn start(window: Option<u32>, file: &Path) -> Result<Recording, String> {
-    let mut command = if let Some(id) = window {
+pub fn start(window: Option<&Window>, file: &Path) -> Result<Recording, String> {
+    let mut command = if let Some(selected) = window {
         let mut command = Command::new(helper()?);
-        command.args(["record", &id.to_string()]);
+        command.args(["record", &selected.id.to_string()]);
+        if cfg!(windows) {
+            command.arg(
+                selected
+                    .process
+                    .ok_or("Refresh the window list.")?
+                    .to_string(),
+            );
+        }
         command
     } else if cfg!(target_os = "linux") {
         let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
@@ -281,7 +296,7 @@ mod tests {
             .expect("a window to record");
         let file =
             std::env::temp_dir().join(format!("cueframe-capture-{}.mov", uuid::Uuid::new_v4()));
-        let mut recording = start(Some(window.id), &file).unwrap();
+        let mut recording = start(Some(window), &file).unwrap();
         let stopper = recording.stopper().unwrap();
         std::thread::sleep(std::time::Duration::from_secs(2));
         stop(stopper);

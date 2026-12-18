@@ -1,21 +1,53 @@
-//! Builds the macOS window capture helper (`capture/macos.swift`) with `swiftc`, which comes
-//! with Xcode's command line tools. Without it Studio still builds and says capture is missing.
+//! Build the platform capture helper when the native toolchain is available.
+use std::{path::PathBuf, process::Command};
 
 fn main() {
-    println!("cargo:rerun-if-changed=capture/macos.swift");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("macos") {
-        return;
-    }
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"))
-        .join("cueframe-capture");
-    let built = std::process::Command::new("swiftc")
-        .args(["-O", "capture/macos.swift", "-o"])
-        .arg(&out)
-        .status();
-    match built {
-        Ok(status) if status.success() => {
-            println!("cargo:rustc-env=CUEFRAME_CAPTURE_HELPER={}", out.display());
+    let directory = PathBuf::from(std::env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
+    let (output, built) = match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+        Ok("macos") => {
+            println!("cargo:rerun-if-changed=capture/macos.swift");
+            let output = directory.join("cueframe-capture");
+            let built = Command::new("swiftc")
+                .args(["-O", "capture/macos.swift", "-o"])
+                .arg(&output)
+                .status();
+            (output, built)
         }
-        _ => println!("cargo:warning=swiftc could not build the window capture helper"),
+        Ok("windows") => {
+            println!("cargo:rerun-if-changed=capture/windows.cpp");
+            println!("cargo:rerun-if-changed=capture/fit.h");
+            let output = directory.join("cueframe-capture.exe");
+            let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("capture/windows.cpp");
+            let built = Command::new("cl.exe")
+                .current_dir(directory)
+                .args([
+                    "/nologo",
+                    "/std:c++17",
+                    "/EHsc",
+                    "/O2",
+                    "/Fe:cueframe-capture.exe",
+                ])
+                .arg(source)
+                .args([
+                    "/link",
+                    "windowsapp.lib",
+                    "user32.lib",
+                    "d3d11.lib",
+                    "mfplat.lib",
+                    "mfreadwrite.lib",
+                    "mfuuid.lib",
+                ])
+                .status();
+            (output, built)
+        }
+        _ => return,
+    };
+    if built.is_ok_and(|status| status.success()) {
+        println!(
+            "cargo:rustc-env=CUEFRAME_CAPTURE_HELPER={}",
+            output.display()
+        );
+    } else {
+        println!("cargo:warning=Could not build the native window capture helper");
     }
 }

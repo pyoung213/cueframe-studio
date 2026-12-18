@@ -10,6 +10,7 @@ the shipped app must allow that.
 | `cueframe-studio`, `cueframe` (our crates, `crates/dsp`) | Yes | Ours (`UNLICENSED`, closed) | None |
 | Third-party Rust crates linked into those two binaries | Yes | See below; checked by `cargo x licenses` | Licence texts (and Apache NOTICE files) in the app's credits; MPL-2.0 symphonia: say where its source is |
 | `cueframe-capture` (macOS window capture, `crates/app/capture/macos.swift`) | Yes | Ours; uses Apple's ScreenCaptureKit and AVFoundation system frameworks | None |
+| Windows capture helper | Our C++ code using Windows Graphics Capture, D3D11 and Media Foundation system APIs | Ours | No bundled encoder |
 | Linux window capture | zbus and rustix (MIT) for portal D-Bus calls, file descriptor transfer and process signals unavailable in std. GStreamer tools and plugins are external system programs, never bundled or linked. | MIT for both Rust crates | Include their MIT notices |
 | FFmpeg `ffmpeg` / `ffprobe` executables | Yes, as separate processes | LGPL build required (see FFmpeg) | LGPL notice and source offer |
 | Voice engine (`voicebox/backend`, Python runtime and packages) | Not yet decided: today it is a development sidecar | MIT source; GPL packages inside | See "Voicebox components" |

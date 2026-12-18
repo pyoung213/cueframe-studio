@@ -2045,12 +2045,14 @@ impl Studio {
     fn begin_capture(&mut self, window: Option<capture::Window>) -> Task<Message> {
         let extension = if cfg!(target_os = "linux") {
             "webm"
+        } else if cfg!(windows) {
+            "mp4"
         } else {
             "mov"
         };
         let file =
             std::env::temp_dir().join(format!("cueframe-capture-{}.{extension}", Uuid::new_v4()));
-        match capture::start(window.as_ref().map(|w| w.id), &file) {
+        match capture::start(window.as_ref(), &file) {
             Ok(mut recording) => {
                 let stopper = recording.stopper();
                 let label = window.map_or_else(
