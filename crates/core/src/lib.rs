@@ -9,6 +9,8 @@ pub mod brand;
 pub mod camera;
 pub mod captions;
 pub mod capture;
+mod direct;
+pub use direct::Suggested;
 mod fit;
 pub use fit::FitPlan;
 mod cast;

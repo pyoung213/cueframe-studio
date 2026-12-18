@@ -330,6 +330,8 @@ enum Message {
     CheckEdit,
     SuggestCuts,
     Capture(Capturing),
+    /// Preview camera moves suggested from a capture's clicks in a draft.
+    SuggestCamera(Uuid, Uuid),
     /// Preview fitting a scene's footage to its narration in a draft.
     FitScene(Uuid),
     Brand(BrandEdit),
@@ -987,6 +989,15 @@ impl Studio {
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
             Message::Brand(edit) => return self.brand_message(edit),
             Message::Capture(step) => return self.capture_message(step),
+            Message::SuggestCamera(track, clip) => {
+                return match self.suggest_camera(track, clip) {
+                    Ok((commands, note)) => self.preview_in_draft(commands, note),
+                    Err(why) => {
+                        self.notice = Some(why);
+                        Task::none()
+                    }
+                };
+            }
             Message::FitScene(scene) => {
                 let note = self.session.project().plan_fit(scene).map_or_else(
                     |e| e.to_string(),
@@ -2126,6 +2137,35 @@ impl Studio {
                 .max_height(320)
                 .into(),
         )
+    }
+
+    /// Camera moves suggested from the clip's recorded clicks, with a note for the review, or
+    /// why there are none.
+    fn suggest_camera(&self, track: Uuid, clip: Uuid) -> Result<(Vec<Command>, String), String> {
+        let project = self.session.project();
+        let asset = project
+            .track(track)
+            .ok()
+            .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+            .and_then(|c| project.asset(c.asset_id))
+            .ok_or("Choose a picture clip.")?;
+        let events = store::capture_events(self.session.dir(), asset)?.ok_or(
+            "This clip was not captured with click data, so nothing is suggested; draw a zoom by hand.",
+        )?;
+        let found = project
+            .suggest_camera(track, clip, &events)
+            .map_err(|e| e.to_string())?;
+        if found.is_empty() {
+            return Err(
+                "No clicks show in this clip, so nothing is suggested; draw a zoom by hand.".into(),
+            );
+        }
+        let note = format!(
+            "{} suggested camera moves from {} clicks. Accept, adjust or discard them.",
+            found.len(),
+            found.iter().map(|s| s.clicks).sum::<usize>()
+        );
+        Ok((found.into_iter().map(|s| s.command).collect(), note))
     }
 
     /// Applies `commands` to a new draft of the person's and opens it in Review, so the change is
@@ -5051,6 +5091,10 @@ fn camera_panel(track: Uuid, clip: &Clip, tool: Option<FocusTool>) -> Element<'_
             pick("Hide…", FocusTool::Redact),
         ]
         .spacing(4),
+        button(text("Suggest from clicks").size(11))
+            .padding([2, 8])
+            .style(style::ghost)
+            .on_press(Message::SuggestCamera(track, clip.id)),
     ]
     .spacing(8);
     match tool {

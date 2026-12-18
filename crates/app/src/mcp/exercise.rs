@@ -478,6 +478,9 @@ fn recorded_clicks_follow_trims_and_say_what_is_missing() {
 
     // A clip without events says so rather than inventing any.
     let none = client.ok("get_capture_events", range.clone());
+    let nothing = client.ok("suggest_camera", json!({ "track": track, "clip": clip }));
+    assert_eq!(nothing["suggestions"], json!([]));
+    assert!(nothing["reason"].as_str().unwrap().contains("by hand"));
     assert_eq!(none["clips"], json!([]));
     assert_eq!(none["without_events"][0]["clip"], json!(clip));
 
@@ -518,4 +521,22 @@ fn recorded_clicks_follow_trims_and_say_what_is_missing() {
 
     let backwards = client.tool("get_capture_events", json!({ "start_us": S, "end_us": 0 }));
     assert!(backwards.is_err());
+
+    // The click becomes a suggested move the agent can apply; it is not applied by asking.
+    let asked = client.ok(
+        "suggest_camera",
+        json!({ "track": track, "clip": listed["clip"] }),
+    );
+    let suggestions = asked["suggestions"].as_array().unwrap();
+    assert_eq!(suggestions.len(), 1);
+    assert_eq!(suggestions[0]["command"]["command"], "camera_focus");
+    assert_eq!(suggestions[0]["clicks"], 1);
+    assert!(
+        client
+            .session
+            .project()
+            .tracks
+            .iter()
+            .all(|t| t.clips.iter().all(|c| c.camera.is_empty()))
+    );
 }

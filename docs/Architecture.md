@@ -225,6 +225,16 @@ speed and picture placement onto timeline time and canvas fractions (null where 
 canvas edge hides them). MCP `get_capture_events {start_us, end_us, limit?}` answers up to 2000
 events with `more`, each clip's `unavailable` signals, and `without_events` for picture clips that
 have none, so an agent never invents targets.
+
+**Suggested camera moves.** `Project::suggest_camera(track, clip, events)` (core `direct.rs`) turns
+a capture's clicks into `camera_focus` commands: clicks within 1.5 s and 0.2 of the canvas are one
+target (the camera holds still through a burst instead of chasing each click), centred on their
+mean; a move starts 0.8 s before the first click so its 0.6 s ease has arrived, holds 1.2 s past
+the last, and keeps holding to the end of the narration phrase spoken over it (a sentence end or
+a 0.4 s pause, at most 6 s after the last click). A move hands over before the next target, skips
+time an existing move covers, and the set is checked to apply together. No clicks, no
+suggestions: the inspector says to draw a zoom by hand. The camera panel's Suggest from clicks
+opens them as a draft in Review; MCP `suggest_camera {track, clip}` returns them unapplied.
 Windows and Linux capture are #60 and #61.
 
 **Fitting footage to narration.** `Project::plan_fit(scene)` (core `fit.rs`) says what fitting a

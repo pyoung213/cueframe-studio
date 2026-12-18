@@ -64,6 +64,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "get_capture_events",
             "description": "Pointer positions and clicks recorded with window captures, for picture clips overlapping start_us..end_us: each event's kind (cursor or click), timeline at_us, source (fractions of the recorded frame from the upper left) and canvas (fractions of the canvas, null where a crop or the canvas edge hides it). Trims, speed and picture placement are applied. At most limit events (default and cap 2000), with more: true when some were left out. unavailable names signals a recording lacks (keys are never recorded); without_events lists picture clips in range that have no recorded events.",
             "inputSchema": with(json!({ "revision": revision["revision"], "start_us": range["start_us"], "end_us": range["end_us"], "limit": { "type": "integer", "minimum": 1, "maximum": 2000 } }), &["start_us", "end_us"]) }),
+        json!({ "name": "suggest_camera",
+            "description": "Suggested camera_focus commands for a picture clip from its recording's clicks: clicks close in time and place merged into one target, each move starting early enough to arrive by the first click and holding through the narration phrase spoken over it; no overlap with each other or existing moves. Nothing is applied: pass them to apply_edits (in a draft for review). A clip with no recorded clicks gets none and a reason, never invented targets.",
+            "inputSchema": with(json!({ "track": { "type": "string" }, "clip": { "type": "string" }, "revision": revision["revision"] }), &["track", "clip"]) }),
         json!({ "name": "check_edit",
             "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed. Pass draft to check a draft instead of live work.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
@@ -116,6 +119,7 @@ pub fn call(
                 })
             }
             "get_capture_events" => capture_events(project, session.dir(), arguments)?,
+            "suggest_camera" => suggest_camera(project, session.dir(), arguments)?,
             "get_camera" => {
                 let shown = match arguments["draft"].as_str() {
                     Some(_) => {
@@ -172,6 +176,7 @@ pub fn call(
             | "get_captions"
             | "get_camera"
             | "get_capture_events"
+            | "suggest_camera"
             | "check_edit"
     )
     .then(run)
@@ -312,6 +317,35 @@ fn selection(project: &Project, view: &View) -> Value {
         "clip": selected.map(|(track, clip)| clip_json(project, track, clip)),
         "scene": project.scene_at(anchor).map(scene_json),
     })
+}
+
+/// Camera moves suggested from a picture clip's recorded clicks, unapplied, or why there are none.
+fn suggest_camera(
+    project: &Project,
+    dir: &std::path::Path,
+    arguments: &Value,
+) -> Result<Value, ToolError> {
+    let (track, clip) = (uuid(arguments, "track")?, uuid(arguments, "clip")?);
+    let asset = project
+        .track(track)
+        .ok()
+        .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+        .and_then(|c| project.asset(c.asset_id))
+        .ok_or_else(|| ToolError(format!("No clip {clip} on track {track}.")))?;
+    Ok(
+        match crate::store::capture_events(dir, asset).map_err(ToolError)? {
+            None => {
+                json!({ "suggestions": [], "reason": "This clip was not captured with click data; add camera_focus by hand." })
+            }
+            Some(events) => {
+                let found = project
+                    .suggest_camera(track, clip, &events)
+                    .map_err(|e| ToolError(e.to_string()))?;
+                let reason = found.is_empty().then_some("No clicks show in this clip.");
+                json!({ "suggestions": found, "reason": reason })
+            }
+        },
+    )
 }
 
 /// Recorded pointer and click events under picture clips in a range, mapped onto the timeline
