@@ -99,6 +99,11 @@ fn assignable(
     command: Command,
     voices: &[crate::engine::Profile],
 ) -> Result<Command, ToolError> {
+    if matches!(command, Command::RenderTurn { .. }) {
+        return Err(ToolError(format!(
+            "Step {index}: use generate_turns to create dialogue media."
+        )));
+    }
     if let Command::SetSpeaker { speaker } = &command
         && let Some(voice) = &speaker.voice_id
         && !voices.iter().any(|v| &v.id == voice)
@@ -437,4 +442,15 @@ mod tests {
             "accepting kept the draft current"
         );
     }
+}
+
+#[test]
+fn callers_cannot_register_a_file_as_a_generated_take() {
+    let input = json!({"commands":[{"command":"render_turn","turn":uuid::Uuid::new_v4(),"timing":"keep","asset":{"id":uuid::Uuid::new_v4(),"name":"Take","file":"take.wav","kind":"audio","duration_us":100_000}}]});
+    assert!(
+        commands(&input, &super::View::default())
+            .unwrap_err()
+            .0
+            .contains("generate_turns")
+    );
 }
