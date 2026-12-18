@@ -63,6 +63,11 @@ first, then use `retake_sentence` with a word ID, the draft revision, a replacem
 performance and `keep` or `ripple`. Poll `get_job` for unsupported marks and the
 range to audition with `render_preview` on that draft.
 
+For a highlight, create a draft, regenerate any revised dialogue and wait for the
+jobs to finish. Call `make_highlight` with the latest draft revision, `target_us`
+(60000000 for a minute), ranked scene IDs in `scenes` and optional `priority_turns`.
+Check `actual_us` before review. Whole scenes may leave time unused.
+
 ## Run it
 
 ```bash

@@ -796,3 +796,69 @@ fn an_agent_translates_one_line_of_a_dub_and_leaves_the_rest_in_the_original() {
             .any(|f| f["check"] == "untranslated")
     );
 }
+
+#[test]
+fn a_sixty_second_highlight_protects_the_regenerated_line() {
+    use cueframe_core::{Asset, AssetKind, Clip, Command, Media, Performance, Speaker};
+    let mut client = rough_cut();
+    let speaker = Speaker::new("Host".into(), Some("host".into()));
+    client.view.voices.push(crate::engine::Profile {
+        id: "host".into(),
+        name: "Host".into(),
+        language: "en".into(),
+        voice_type: "cloned".into(),
+    });
+    let scenes = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let turn = client
+        .session
+        .edit(None, |project| {
+            let image = Uuid::new_v4();
+            project.add_asset(Asset {
+                id: image,
+                kind: AssetKind::Image,
+                name: "Screen".into(),
+                file: "screen.png".into(),
+                duration_us: None,
+                sound: None,
+            })?;
+            project.insert_clip(
+                project.tracks[0].id,
+                Media::Video,
+                Clip::new(image, 3 * S, 0, 87 * S),
+            )?;
+            for (index, id) in scenes.iter().enumerate() {
+                let start = index as u64 * 30 * S;
+                project.apply(Command::AddScene {
+                    id: Some(*id),
+                    name: format!("Part {index}"),
+                    start_us: start,
+                    end_us: start + 30 * S,
+                })?;
+            }
+            project.set_speaker(speaker.clone())?;
+            project.add_turn(speaker.id, Performance::from_text("Watch this."))
+        })
+        .unwrap();
+    let source = client.session.project().clone();
+    let draft = client.ok("create_draft", json!({}))["draft"].clone();
+    let generate = |client: &mut Client| {
+        let job = client.ok("generate_turns", json!({"draft":draft,"turns":[turn]}))["job"].clone();
+        client.finish(&job)["result"]["revision"].clone()
+    };
+    let revision = generate(&mut client);
+    client.ok("apply_edits",json!({"draft":draft,"expected_revision":revision,"commands":[Command::EditTurn{turn,speaker_id:speaker.id,performance:Performance::from_text("Shorter.")}]}));
+    let revision = generate(&mut client);
+    let mut args = json!({"draft":draft,"expected_revision":revision,"target_us":20*S,"scenes":[scenes[2],scenes[1],scenes[0]],"priority_turns":[turn]});
+    assert!(
+        client
+            .tool("make_highlight", args.clone())
+            .unwrap_err()
+            .contains("priority narration")
+    );
+    args["target_us"] = json!(60 * S);
+    let result = client.ok("make_highlight", args);
+    assert_eq!(result["actual_us"], 60 * S);
+    assert_eq!(result["kept_scenes"], json!([scenes[0], scenes[2]]));
+    assert_eq!(client.session.project(), &source);
+    std::fs::remove_dir_all(client.dir).unwrap();
+}

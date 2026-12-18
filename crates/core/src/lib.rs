@@ -17,6 +17,7 @@ pub use fit::FitPlan;
 mod cast;
 pub mod changes;
 mod command;
+mod highlight;
 pub mod issues;
 mod link;
 pub mod marks;

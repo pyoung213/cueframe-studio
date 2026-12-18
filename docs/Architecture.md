@@ -71,6 +71,11 @@ anywhere but the project list, as Space plays.
   before committing. Only Studio creates the internal media command. Stable split
   IDs keep replayed proposals consistent and a failed placement removes its WAV.
 
+- **Highlight drafts.** Core reserves scenes containing required turns, fills
+  remaining time in priority order and keeps story order. Cuts through narration
+  or recordings are refused. MCP applies the intervening ripple deletes from
+  right to left in one revision-checked draft edit. Live work stays untouched.
+
 - **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
   code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
   at the playhead. The take is reviewed before anything changes: play it with or without cleanup

@@ -35,6 +35,8 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "inputSchema": schema(json!({}), &[]) }),
         json!({ "name": "redo", "description": "Redo the last undone live change. Needs Edit.",
             "inputSchema": schema(json!({}), &[]) }),
+        json!({"name":"make_highlight","description":"Shorten an existing draft to at most target_us. Generate any revised turns first. Supply scene IDs in priority order and optionally priority_turns that must survive. Fits whole scenes, preserving chronology. Returns actual_us or a constraint without editing.",
+            "inputSchema":schema(json!({"draft":draft,"expected_revision":{"type":"integer"},"target_us":{"type":"integer"},"scenes":{"type":"array","items":{"type":"string"}},"priority_turns":{"type":"array","items":{"type":"string"}}}),&["draft","expected_revision","target_us","scenes"])}),
         json!({ "name": "create_draft", "description": "Copy live work into a draft to propose changes the person reviews. Needs Suggest.",
             "inputSchema": schema(json!({}), &[]) }),
         json!({ "name": "get_draft", "description": "A draft's revision, the live revision it was forked from, whether promoting it is still possible, and what it changes: by scene, each change with its kind (added, removed, moved, trimmed, changed), ids, timeline range, duration delta and a description, plus the total duration delta.",
@@ -142,6 +144,51 @@ fn decide(arguments: &Value, session: &mut Session) -> Result<Value, ToolError> 
     Ok(json!({ "decided": proposal, "draft_revision": revision }))
 }
 
+fn highlight(arguments: &Value, session: &mut Session) -> Result<Value, ToolError> {
+    let draft = uuid(arguments, "draft")?;
+    let revision = arguments["expected_revision"]
+        .as_u64()
+        .ok_or_else(|| ToolError("Pass the draft revision.".into()))?;
+    let target = arguments["target_us"]
+        .as_u64()
+        .ok_or_else(|| ToolError("Pass target_us.".into()))?;
+    let ids = |field: &str| {
+        serde_json::from_value::<Vec<uuid::Uuid>>(arguments[field].clone())
+            .map_err(|_| ToolError(format!("Pass {field} as a list of IDs.")))
+    };
+    let scenes = ids("scenes")?;
+    let turns = if arguments.get("priority_turns").is_some() {
+        ids("priority_turns")?
+    } else {
+        Vec::new()
+    };
+    let current = session
+        .draft(draft)
+        .ok_or_else(|| session_error(SessionError::NoDraft(draft)))?;
+    if revision != current.revision {
+        return Err(session_error(SessionError::Stale {
+            expected: revision,
+            current: current.revision,
+        }));
+    }
+    let source = current.project.duration_us();
+    let edits = current
+        .project
+        .highlight_edits(target, &scenes, &turns)
+        .map_err(|e| ToolError(e.to_string()))?;
+    session
+        .edit_draft(Actor::Agent, draft, Some(revision), edits)
+        .map_err(session_error)?;
+    let updated = session
+        .draft(draft)
+        .ok_or_else(|| session_error(SessionError::NoDraft(draft)))?;
+    let actual = updated.project.duration_us();
+    let kept: Vec<_> = updated.project.scenes.iter().map(|s| s.id).collect();
+    Ok(
+        json!({"draft":draft,"draft_revision":updated.revision,"source_us":source,"target_us":target,"actual_us":actual,"kept_scenes":kept,"remaining_us":target.saturating_sub(actual)}),
+    )
+}
+
 /// Runs an editing tool, or returns `None` when `name` is not one.
 pub fn call(
     name: &str,
@@ -151,6 +198,7 @@ pub fn call(
 ) -> Option<Result<Value, ToolError>> {
     let agent = Actor::Agent;
     let result = match name {
+        "make_highlight" => highlight(arguments, session),
         "apply_edits" => (|| {
             let expected = arguments["expected_revision"]
                 .as_u64()
