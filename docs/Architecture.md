@@ -239,6 +239,16 @@ gone). `capture.rs` treats only a `finished` with a file of at least 0.5 s as a 
 anything else, and Studio imports the file through `store::import` and deletes the temporary copy.
 A packaged app puts `cueframe-capture` beside the Studio executable, where it is looked for first.
 
+**Linux capture.** Studio starts a separate copy with `--portal-record`.
+It subscribes before requesting a window, accepts one explicitly identified
+window stream and gives only the portal's PipeWire file descriptor and node
+to gst-launch. Stop sends SIGINT with EOS enabled to finalize WebM. Studio
+reads the duration from ffprobe and uses the same import and cleanup as macOS.
+Closing the picker or revoking the session discards the unfinished recording.
+To verify on Linux, record a visible stopwatch for ten seconds, stop and compare
+the elapsed time in the first and last frames against the timeline. Repeat with
+Cancel and with access revoked and check that neither adds an asset.
+
 **Capture events.** While recording, the helper samples the pointer at 60 Hz and the primary
 button's state, and writes `OUT.mov.events.json`: the frame size, `unavailable: ["keys"]`, pointer
 positions (only when over the window and when moved) and presses over the window, in recording

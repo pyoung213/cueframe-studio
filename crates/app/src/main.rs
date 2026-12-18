@@ -60,6 +60,13 @@ const IMAGE_US: Micros = 5_000_000;
 const ICON: &[u8] = include_bytes!("../../../assets/brand/png/icon-256.png");
 
 fn main() -> iced::Result {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--portal-record")) {
+        if let Some(file) = std::env::args_os().nth(2) {
+            capture::linux::run(std::path::Path::new(&file));
+        }
+        return Ok(());
+    }
     let result = iced::application(Studio::new, Studio::update, Studio::view)
         .title("Cueframe Studio")
         .theme(|_: &Studio| style::theme())
@@ -1976,6 +1983,7 @@ impl Studio {
             )
         };
         match step {
+            Capturing::List if cfg!(target_os = "linux") => return self.begin_capture(None),
             Capturing::List => {
                 self.capture = Capture::Listing;
                 return Task::perform(
@@ -2010,25 +2018,7 @@ impl Studio {
                     };
                     return tick();
                 }
-                Capture::Counting { window, .. } => {
-                    let file = std::env::temp_dir()
-                        .join(format!("cueframe-capture-{}.mov", Uuid::new_v4()));
-                    match capture::start(window.id, &file) {
-                        Ok(mut recording) => {
-                            let stopper = recording.stopper();
-                            self.capture = Capture::Recording { window, stopper };
-                            return Task::perform(
-                                async move {
-                                    tokio::task::spawn_blocking(move || recording.wait())
-                                        .await
-                                        .map_err(|e| e.to_string())?
-                                },
-                                |done| Message::Capture(Capturing::Done(done)),
-                            );
-                        }
-                        Err(error) => self.notice = Some(error),
-                    }
-                }
+                Capture::Counting { window, .. } => return self.begin_capture(Some(window)),
                 other => self.capture = other,
             },
             Capturing::Stop => {
@@ -2048,6 +2038,36 @@ impl Studio {
                 }
             }
             Capturing::Done(result) => return self.import_capture(result),
+        }
+        Task::none()
+    }
+
+    fn begin_capture(&mut self, window: Option<capture::Window>) -> Task<Message> {
+        let extension = if cfg!(target_os = "linux") {
+            "webm"
+        } else {
+            "mov"
+        };
+        let file =
+            std::env::temp_dir().join(format!("cueframe-capture-{}.{extension}", Uuid::new_v4()));
+        match capture::start(window.as_ref().map(|w| w.id), &file) {
+            Ok(mut recording) => {
+                let stopper = recording.stopper();
+                let label = window.map_or_else(
+                    || "Window capture via desktop picker".into(),
+                    |window| format!("Recording {}", window.label()),
+                );
+                self.capture = Capture::Recording { label, stopper };
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || recording.wait())
+                            .await
+                            .map_err(|e| e.to_string())?
+                    },
+                    |done| Message::Capture(Capturing::Done(done)),
+                );
+            }
+            Err(error) => self.notice = Some(error),
         }
         Task::none()
     }
@@ -2140,11 +2160,9 @@ impl Studio {
             ]
             .align_y(Alignment::Center)
             .into(),
-            Capture::Recording { window, .. } => row![
+            Capture::Recording { label, .. } => row![
                 text("●").size(12).color(style::DANGER),
-                text(format!("Recording {}", window.label()))
-                    .size(13)
-                    .width(Length::Fill),
+                text(label.as_str()).size(13).width(Length::Fill),
                 button(text("Stop").size(12))
                     .style(style::primary)
                     .on_press(send(Capturing::Stop)),
@@ -5475,7 +5493,7 @@ enum Capture {
         left: u8,
     },
     Recording {
-        window: capture::Window,
+        label: String,
         stopper: Option<std::process::ChildStdin>,
     },
     Stopping,

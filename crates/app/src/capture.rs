@@ -1,13 +1,15 @@
 //! Window capture. On macOS a small `ScreenCaptureKit` helper, `cueframe-capture`
 //! (`crates/app/capture/macos.swift`, built by `build.rs`), records one window to a .mov as a
 //! separate process, like ffmpeg; Studio picks the window, counts down, stops it and imports the
-//! file. Other systems have no capture yet and say so.
+//! file. Linux uses a private portal session in a separate Studio process.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
 use serde::Deserialize;
+#[cfg(target_os = "linux")]
+pub mod linux;
 
 /// A window that can be recorded.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -124,9 +126,19 @@ impl std::fmt::Debug for Recording {
 }
 
 /// Starts recording `window` to `file`.
-pub fn start(window: u32, file: &Path) -> Result<Recording, String> {
-    let mut child = Command::new(helper()?)
-        .args(["record", &window.to_string()])
+pub fn start(window: Option<u32>, file: &Path) -> Result<Recording, String> {
+    let mut command = if let Some(id) = window {
+        let mut command = Command::new(helper()?);
+        command.args(["record", &id.to_string()]);
+        command
+    } else if cfg!(target_os = "linux") {
+        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        command.arg("--portal-record");
+        command
+    } else {
+        return Err("Choose a window first.".into());
+    };
+    let mut child = command
         .arg(file)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -256,6 +268,7 @@ mod tests {
     /// `cargo test -p cueframe-studio capture -- --ignored`.
     #[test]
     #[ignore = "records the screen"]
+    #[cfg(target_os = "macos")]
     fn lists_windows_and_records_one() {
         // CUEFRAME_CAPTURE_TEST_WINDOW picks the window; otherwise the first listed.
         let windows = windows().unwrap();
@@ -268,7 +281,7 @@ mod tests {
             .expect("a window to record");
         let file =
             std::env::temp_dir().join(format!("cueframe-capture-{}.mov", uuid::Uuid::new_v4()));
-        let mut recording = start(window.id, &file).unwrap();
+        let mut recording = start(Some(window.id), &file).unwrap();
         let stopper = recording.stopper().unwrap();
         std::thread::sleep(std::time::Duration::from_secs(2));
         stop(stopper);

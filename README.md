@@ -34,6 +34,12 @@ follow trims, speed and placement, and agents read them with `get_capture_events
 panel's **Suggest from clicks** drafts zooms that arrive before each burst of clicks and hold
 through what the narration says there.
 
+On Linux, **Capture window…** opens the desktop picker. Choose one window,
+then use **Stop** to import video without audio or click data. This experimental
+path requires a ScreenCast portal with window support, PipeWire, GStreamer
+tools with pipewiresrc, VP8 and WebM plugins, and ffprobe. Real desktop
+verification is pending in #61.
+
 A scene's **Fit footage to narration** retimes its footage (and linked sound) between 0.75× and
 1.5×, trimming the end if needed, so the scene ends just after its last narration word; the
 scene panel shows the resulting length, or why it cannot fit, and Preview fit opens a draft to

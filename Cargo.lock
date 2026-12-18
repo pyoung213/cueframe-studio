@@ -978,10 +978,12 @@ dependencies = [
  "reqwest",
  "rfd",
  "rodio",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "tokio",
  "uuid",
+ "zbus",
 ]
 
 [[package]]
