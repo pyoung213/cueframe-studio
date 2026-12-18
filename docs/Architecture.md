@@ -97,12 +97,9 @@ anywhere but the project list, as Space plays.
   or exit. **Check the
   words** allows manual entry and retries. Editing invalidates the pending request ID. AI
   corrections and retries over existing words require explicit review. A changed range keeps
-  old text for reference only, while an unchanged range preserves the transcript. Name the voice; **Try it out**: five example
-  lines can be individually edited and regenerated. Direct sets emotion, pitch and the pause
-  at each `|` between phrases through the existing performance compiler. Each line retains the
-  current and previous successful take and reports unsupported directions. Editing or dropping
+  old text for reference only, while an unchanged range preserves the transcript. Name the voice and generate one editable preview. Editing
   a line stops local polling and invalidates its request ID. Studio uses the engine’s existing hidden clone owner
-  field with a reserved non-UUID owner, `cueframe:audition`. Auditions poll `/system/readiness` for the requested speech model, show available progress and queue lines until it is ready. A failed download can be retried without losing the sample. Keep saves the same local profile
+  field with a reserved non-UUID owner, `cueframe:audition`. Auditions poll `/system/readiness` for the requested speech model, show available progress and queue lines until it is ready. A failed download can be retried without losing the sample. Save voice retains the same local profile
   once a line is playable. Back removes the trial and retains the WAV and words. Discard exits
   after cleanup. The engine removes interrupted trials on startup. Cleanup checks ownership
   under a SQLite write lock so it cannot delete an already published profile.
@@ -851,3 +848,5 @@ Audition probes supported emotions through narration compilation without generat
 The voice library keys presets by engine identifier and preview requests by UUID. Only an explicit choice returns a profile to the narration picker.
 
 Sample review keeps the waveform mounted during transcription. Moving a handle invalidates pending recognition and retains the last corrected words for reference.
+
+The audition stores one editable line and an optional conversation prompt. Editing moves current audio to the previous take and disables saving until a matching render succeeds.

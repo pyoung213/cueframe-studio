@@ -559,16 +559,7 @@ impl Studio {
             }
             Message::Narration(message) => return self.narration_update(message),
             Message::Voices(message) => return self.voice_update(message),
-            Message::VoicePlayback => {
-                if self
-                    .speaker
-                    .as_ref()
-                    .and_then(|speaker| speaker.preview.as_ref())
-                    .is_none_or(rodio::Player::empty)
-                {
-                    return self.voice_update(voices::Message::Stop);
-                }
-            }
+            Message::VoicePlayback => return self.voice_playback(),
             Message::Page(page) => self.navigate(page),
             Message::Timeline(gesture) => self.gesture(gesture),
             Message::CheckpointName(name) => self.checkpoint_name = name,
@@ -1237,6 +1228,22 @@ impl Studio {
             },
             Message::Imported,
         )
+    }
+
+    fn voice_playback(&mut self) -> Task<Message> {
+        if self.voices.playing {
+            if let Some(player) = self
+                .speaker
+                .as_ref()
+                .and_then(|s| s.preview.as_ref())
+                .filter(|p| !p.empty())
+            {
+                self.voices.position = player.get_pos();
+            } else {
+                return self.voice_update(voices::Message::Stop);
+            }
+        }
+        Task::none()
     }
 
     fn voice_update(&mut self, message: voices::Message) -> Task<Message> {
@@ -3567,6 +3574,14 @@ impl Studio {
                 }
             };
             sources.push(source);
+        }
+        if self.page == Page::Voices {
+            self.voices.duration = sources
+                .iter()
+                .filter_map(rodio::Source::total_duration)
+                .sum();
+            self.voices.position = Duration::ZERO;
+            self.voices.playing = true;
         }
         if let Some(speaker) = self.speaker() {
             let player = rodio::Player::connect_new(speaker.sink.mixer());

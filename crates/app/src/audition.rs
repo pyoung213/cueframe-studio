@@ -12,7 +12,7 @@ use uuid::Uuid;
 #[derive(Clone, Debug)]
 pub enum Edit {
     Supported(Uuid, Vec<Emotion>),
-    Select,
+    Settings,
     Words(String),
     Feeling(Emotion),
     Pitch(f32),
@@ -31,6 +31,7 @@ pub struct Line {
     pub waiting: bool,
     pub current: Option<Arc<Vec<u8>>>,
     pub previous: Option<Arc<Vec<u8>>>,
+    expanded: bool,
     supported: Vec<Emotion>,
     status: String,
 }
@@ -51,6 +52,7 @@ impl Line {
             previous: None,
             job: None,
             waiting: true,
+            expanded: false,
             supported: vec![],
             status: String::new(),
         }
@@ -138,7 +140,11 @@ impl Line {
                 return Task::none();
             }
             Edit::Generate => return self.generate(voice.clone()),
-            Edit::Select | Edit::Play(_) => return Task::none(),
+            Edit::Settings => {
+                self.expanded = !self.expanded;
+                return Task::none();
+            }
+            Edit::Play(_) => return Task::none(),
             Edit::Finished(request, result) => {
                 if self.job.as_ref().map(|job| job.0) != Some(request) {
                     return Task::none();
@@ -146,7 +152,9 @@ impl Line {
                 self.job = None;
                 self.status = match result {
                     Ok((audio, unsupported)) => {
-                        self.previous = self.current.replace(Arc::new(audio));
+                        if let Some(old) = self.current.replace(Arc::new(audio)) {
+                            self.previous = Some(old);
+                        }
                         if unsupported.is_empty() {
                             "Ready".into()
                         } else {
@@ -166,73 +174,111 @@ impl Line {
         }
         self.job = None;
         self.waiting = false;
-        self.status = "Edited · generate to hear changes".into();
+        if let Some(old) = self.current.take() {
+            self.previous = Some(old);
+        }
+        self.status = "Edited".into();
         Task::none()
     }
 
-    pub fn view(&self, editing: bool) -> Element<'_, Edit> {
+    pub fn view(&self, idle: bool) -> Element<'_, Edit> {
+        let mut actions = row![].align_y(Alignment::Center).spacing(12);
+        if self.current.is_some() {
+            actions = actions.push(
+                button("Play preview")
+                    .style(style::primary)
+                    .on_press(Edit::Play(false)),
+            );
+        }
+        if self.previous.is_some() {
+            actions = actions.push(
+                button("Play previous take")
+                    .style(style::nav(false))
+                    .on_press(Edit::Play(true)),
+            );
+        }
+        if self.job.is_none() && !self.waiting {
+            actions = actions.push(
+                button(if self.current.is_some() {
+                    "Regenerate"
+                } else {
+                    "Generate preview"
+                })
+                .style(if self.current.is_some() {
+                    style::ghost
+                } else {
+                    style::primary
+                })
+                .on_press_maybe((idle && !self.words.trim().is_empty()).then_some(Edit::Generate)),
+            );
+        }
         let mut body = column![
-            row![
-                text(self.label).font(style::BOLD).size(13),
-                style::label(&self.status),
-                button("Direct")
-                    .style(style::chip(editing))
-                    .on_press(Edit::Select),
-                button("Previous")
-                    .style(style::ghost)
-                    .on_press_maybe(self.previous.is_some().then_some(Edit::Play(true))),
-                button("Play")
-                    .style(style::ghost)
-                    .on_press_maybe(self.current.is_some().then_some(Edit::Play(false)))
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-            if editing {
-                Element::from(
-                    text_input("Type a line", &self.words)
-                        .on_input(Edit::Words)
-                        .padding(8),
-                )
+            text(self.label).font(style::BOLD).size(14),
+            text_input("Type a line", &self.words)
+                .on_input_maybe(idle.then_some(Edit::Words))
+                .size(18)
+                .padding(12),
+            actions,
+            style::label(&self.status),
+            button(if self.expanded {
+                "Hide voice settings"
             } else {
-                style::label(&self.words)
-            },
+                "Voice settings"
+            })
+            .style(style::nav(self.expanded))
+            .on_press(Edit::Settings)
         ]
-        .spacing(8);
-        if editing {
-            let feelings = self
-                .supported
-                .iter()
-                .fold(row![].spacing(3), |choices, &emotion| {
-                    choices.push(
-                        button(text(format!("{emotion:?}")).size(12))
-                            .padding([5, 6])
-                            .style(style::chip(self.style.emotion == emotion))
-                            .on_press(Edit::Feeling(emotion)),
-                    )
-                });
-            body = body.push(feelings).push(
+        .spacing(12);
+        if self.expanded && idle {
+            if !self.supported.is_empty() {
+                body = body.push(
+                    self.supported
+                        .iter()
+                        .fold(row![].spacing(4), |choices, &emotion| {
+                            choices.push(
+                                button(text(format!("{emotion:?}")).size(12))
+                                    .style(style::nav(self.style.emotion == emotion))
+                                    .on_press(Edit::Feeling(emotion)),
+                            )
+                        })
+                        .wrap(),
+                );
+            }
+            body = body.push(
                 row![
-                    style::label(format!("Pitch {:+.0} st", self.style.pitch_semitones)),
+                    style::label(format!(
+                        "Pitch {:+.0} semitones",
+                        self.style.pitch_semitones
+                    )),
                     slider(
                         cueframe_core::performance::PITCH_RANGE,
                         self.style.pitch_semitones,
                         Edit::Pitch
                     )
                     .step(1.0_f32),
-                    style::label(format!("Pause {} ms", self.pause)),
-                    slider(
-                        cueframe_core::performance::PAUSE_MS,
-                        self.pause,
-                        Edit::Pause
-                    )
-                    .step(50_u32),
-                    button("Generate").style(style::primary).on_press_maybe(
-                        (self.job.is_none() && !self.waiting).then_some(Edit::Generate)
-                    )
+                    button("Reset")
+                        .style(style::nav(false))
+                        .on_press(Edit::Pitch(0.0))
                 ]
-                .align_y(Alignment::Center)
-                .spacing(10),
+                .spacing(12)
+                .align_y(Alignment::Center),
             );
+            if self.words.contains('|') {
+                body = body.push(
+                    row![
+                        style::label(format!("Pause {} ms", self.pause)),
+                        slider(
+                            cueframe_core::performance::PAUSE_MS,
+                            self.pause,
+                            Edit::Pause
+                        )
+                        .step(50_u32)
+                    ]
+                    .spacing(12),
+                );
+            } else {
+                body = body.push(style::label("Use | for a pause."));
+            }
         }
         body.into()
     }
@@ -381,7 +427,10 @@ mod tests {
             }
         }
         assert_eq!(line.status, "offline");
-        assert_eq!(line.previous.unwrap().as_slice(), &[1]);
-        assert_eq!(line.current.unwrap().as_slice(), &[2]);
+        assert_eq!(line.previous.as_deref().unwrap().as_slice(), &[1]);
+        assert_eq!(line.current.as_deref().unwrap().as_slice(), &[2]);
+        let _ = line.edit(Edit::Pitch(2.0), &voice, &mut model);
+        assert!(line.take(false).is_none());
+        assert_eq!(line.take(true).unwrap().as_slice(), &[2]);
     }
 }

@@ -61,7 +61,7 @@ Select a dialogue clip to adjust its pause in 100 ms steps. A negative pause let
 next speaker interrupt. **Listen** plays the edit in context. For a different-length
 retake, keep later lines in place or ripple them by the duration change.
 
-In **Try it out**, choose a saved voice to open a conversation. Direct a candidate
+In **Preview voice**, choose a saved voice to open a conversation. Direct a candidate
 reply and compare the current and previous versions against the same opening line.
 Only **Save voice** adds the candidate to the library.
 
@@ -165,3 +165,5 @@ Voice previews start with one neutral line. The local engine checks delivery opt
 Use Browse in Narration to audition library voices, then Use voice to return to the speaker. Open the row menu to rename or remove a voice.
 
 Choose New voice to record or import audio. Trim a 5–30 second sample and choose Transcribe selection. Check the words alongside the waveform, name the voice and generate a preview.
+
+Generate a single test line. Compare the preview with the original sample or the previous take. Expand Voice settings for pitch, supported delivery and pauses.

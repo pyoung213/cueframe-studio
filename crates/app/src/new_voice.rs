@@ -1,5 +1,5 @@
 //! Making a new voice, one screen at a time: record it here (or choose a file), check the words
-//! the recording says, then hear the new voice say a few different lines before keeping it.
+//! the recording says, then hear the new voice say a test line before keeping it.
 
 use crate::audition::{Edit, Line};
 use crate::engine::{self, MissingModel, Profile};
@@ -22,39 +22,12 @@ const PASSAGE: &str = "Hi there! I'm recording a short sample of my voice. I'll 
     normally do, not too fast and not too slow. Some sentences are questions, aren't they? \
     Others are simple statements, and that's perfectly fine.";
 
-/// What the new voice says on the last screen, to hear its range.
-const LINES: [(&str, &str, Emotion, f32); 5] = [
-    (
-        "Introduction",
-        "Hi, welcome back. Today I'll show you three quick ways to tidy up your timeline.",
-        Emotion::Neutral,
-        0.0,
-    ),
-    (
-        "Excited",
-        "Wait, did that really just work? That's amazing!",
-        Emotion::Excited,
-        0.0,
-    ),
-    (
-        "Calm",
-        "Take your time. There's no rush; we'll go through it one step at a time.",
-        Emotion::Calm,
-        0.0,
-    ),
-    (
-        "Lower",
-        "And that's everything you need to get started.",
-        Emotion::Neutral,
-        -2.0,
-    ),
-    (
-        "Higher",
-        "Ready? Let's make something great together.",
-        Emotion::Neutral,
-        2.0,
-    ),
-];
+const TEST_LINE: (&str, &str, Emotion, f32) = (
+    "Test line",
+    "The lake goes quiet just before dawn.",
+    Emotion::Neutral,
+    0.0,
+);
 
 pub fn pick_file() -> Task<Option<PathBuf>> {
     Task::future(async {
@@ -77,7 +50,7 @@ enum Step {
     Check,
     Listen {
         voice: Profile,
-        lines: Vec<Line>,
+        line: Box<Line>,
         model: Option<(MissingModel, bool)>,
     },
 }
@@ -95,7 +68,7 @@ enum Busy {
 
 pub struct Flow {
     step: Step,
-    active_line: usize,
+
     partner: Option<(Profile, Line)>,
     sample: Option<PathBuf>,
     trim: Option<Trim>,
@@ -139,7 +112,7 @@ pub enum Message {
     Partner(Profile),
     Prompt(Edit),
     Exchange(bool),
-    Line(usize, Edit),
+    Line(Edit),
     Download,
     Setup(String, Result<engine::VoiceSetup, String>),
     Keep,
@@ -160,7 +133,6 @@ pub enum Event {
 impl Flow {
     pub fn record() -> Self {
         Self {
-            active_line: 0,
             partner: None,
             step: Step::Record {
                 recorder: None,
@@ -482,7 +454,7 @@ impl Flow {
                 self.busy = Busy::Idle;
                 self.step = Step::Listen {
                     voice: voice.clone(),
-                    lines: vec![Line::new(LINES[0])],
+                    line: Box::new(Line::new(TEST_LINE)),
                     model: None,
                 };
                 self.generate_waiting()
@@ -510,27 +482,14 @@ impl Flow {
                 line.edit(edit, partner, model).map(Message::Prompt)
             }
             Message::Exchange(previous) => return (Task::none(), self.exchange(previous)),
-            Message::Line(index, Edit::Select) => {
-                self.active_line = index;
-                Task::none()
-            }
-            Message::Line(index, edit) => {
-                let Step::Listen {
-                    lines,
-                    voice,
-                    model,
-                } = &mut self.step
-                else {
-                    return (Task::none(), None);
-                };
-                let Some(line) = lines.get_mut(index) else {
+            Message::Line(edit) => {
+                let Step::Listen { line, voice, model } = &mut self.step else {
                     return (Task::none(), None);
                 };
                 if let Edit::Play(previous) = edit {
                     return (Task::none(), line.take(previous).map(Event::Listen));
                 }
-                line.edit(edit, voice, model)
-                    .map(move |edit| Message::Line(index, edit))
+                line.edit(edit, voice, model).map(Message::Line)
             }
             Message::Download => {
                 if let Step::Listen {
@@ -616,7 +575,7 @@ impl Flow {
     }
 
     fn finish_audition(&mut self, operation: Busy) -> Task<Message> {
-        let Step::Listen { voice, lines, .. } = &self.step else {
+        let Step::Listen { voice, line, .. } = &self.step else {
             return Task::none();
         };
         if self.busy != Busy::Idle {
@@ -624,7 +583,7 @@ impl Flow {
         }
         self.notice = None;
         if operation == Busy::Keeping {
-            if !lines.iter().any(|line| line.current.is_some()) {
+            if line.current.is_none() {
                 self.notice = Some("Wait for a playable line before keeping this voice.".into());
                 return Task::none();
             }
@@ -665,7 +624,7 @@ impl Flow {
 
     /// Asks for every line that has no take yet.
     fn generate_waiting(&mut self) -> Task<Message> {
-        let Step::Listen { voice, lines, .. } = &mut self.step else {
+        let Step::Listen { voice, line, .. } = &mut self.step else {
             return Task::none();
         };
         let partner = self
@@ -673,28 +632,18 @@ impl Flow {
             .as_mut()
             .filter(|(_, line)| line.waiting)
             .map(|(profile, line)| line.generate(profile.clone()).map(Message::Prompt));
-        Task::batch(
-            lines
-                .iter_mut()
-                .enumerate()
-                .filter(|(_, line)| line.waiting)
-                .map(|(index, line)| {
-                    line.generate(voice.clone())
-                        .map(move |edit| Message::Line(index, edit))
-                })
-                .chain(partner),
-        )
+        let reply = line
+            .waiting
+            .then(|| line.generate(voice.clone()).map(Message::Line));
+        Task::batch(reply.into_iter().chain(partner))
     }
 
     fn exchange(&self, previous: bool) -> Option<Event> {
-        let Step::Listen { lines, .. } = &self.step else {
+        let Step::Listen { line, .. } = &self.step else {
             return None;
         };
         let (_, prompt) = self.partner.as_ref()?;
-        Some(Event::Exchange(
-            prompt.take(false)?,
-            lines.get(self.active_line)?.take(previous)?,
-        ))
+        Some(Event::Exchange(prompt.take(false)?, line.take(previous)?))
     }
 
     pub fn view<'a>(&'a self, ready: bool, profiles: &'a [Profile]) -> Element<'a, Message> {
@@ -727,13 +676,9 @@ impl Flow {
                     .spacing(16)
                     .into(),
             ),
-            Step::Listen {
-                voice,
-                lines,
-                model,
-            } => (
+            Step::Listen { voice, line, model } => (
                 "Preview voice",
-                self.listen_view(voice, lines, model.as_ref(), profiles),
+                self.listen_view(voice, line, model.as_ref(), profiles),
             ),
         };
         let mut page = column![
@@ -986,12 +931,21 @@ impl Flow {
     fn listen_view<'a>(
         &'a self,
         voice: &'a Profile,
-        lines: &'a [Line],
+        line: &'a Line,
         model: Option<&'a (MissingModel, bool)>,
         profiles: &'a [Profile],
     ) -> Element<'a, Message> {
         let idle = self.busy == Busy::Idle;
-        let mut body = column![style::heading(format!("Preview {}", voice.name))].spacing(12);
+        let mut body = column![
+            row![
+                text(&voice.name).size(18).width(Length::Fill),
+                button("Play original")
+                    .style(style::nav(false))
+                    .on_press(Message::ListenSample)
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(18);
         if let Some((model, downloading)) = model {
             let size = model
                 .size_mb
@@ -1019,43 +973,24 @@ impl Flow {
                 .into()
             });
         }
-        body = body.push(
-            row![
-                button("Play original")
-                    .style(style::ghost)
-                    .on_press(Message::ListenSample),
-                style::label("Use | for a pause.")
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+        body = body.push(line.view(idle).map(Message::Line));
         body = body.push(self.conversation(profiles, idle));
-        for (index, line) in lines.iter().enumerate() {
+        if self.partner.is_some() {
+            let play = |label, previous| {
+                button(text(label).size(13))
+                    .style(style::ghost)
+                    .on_press_maybe(
+                        (idle && self.exchange(previous).is_some())
+                            .then_some(Message::Exchange(previous)),
+                    )
+            };
             body = body.push(
-                container(
-                    line.view(idle && self.active_line == index)
-                        .map(move |edit| Message::Line(index, edit)),
-                )
-                .padding(12)
-                .style(style::panel),
+                row![
+                    play("Play exchange", false),
+                    play("With previous reply", true)
+                ]
+                .spacing(8),
             );
-            if self.partner.is_some() && index == self.active_line {
-                let play = |label, previous| {
-                    button(text(label).size(13))
-                        .style(style::ghost)
-                        .on_press_maybe(
-                            (idle && self.exchange(previous).is_some())
-                                .then_some(Message::Exchange(previous)),
-                        )
-                };
-                body = body.push(
-                    row![
-                        play("Play exchange", false),
-                        play("With previous reply", true)
-                    ]
-                    .spacing(8),
-                );
-            }
         }
         body.push(
             row![
@@ -1065,10 +1000,7 @@ impl Flow {
                     .on_press_maybe(idle.then_some(Message::Discard)),
                 button(text("Save voice").size(13))
                     .style(style::primary)
-                    .on_press_maybe(
-                        (idle && lines.iter().any(|line| line.current.is_some()))
-                            .then_some(Message::Keep)
-                    ),
+                    .on_press_maybe((idle && line.current.is_some()).then_some(Message::Keep)),
             ]
             .spacing(8),
         )
@@ -1139,21 +1071,19 @@ mod tests {
         };
         flow.step = Step::Listen {
             voice,
-            lines: vec![Line::new(LINES[0])],
+            line: Box::new(Line::new(TEST_LINE)),
             model: Some((missing, true)),
         };
-        let _ = flow.update(Message::Line(0, Edit::Generate));
+        let _ = flow.update(Message::Line(Edit::Generate));
         let _ = flow.update(Message::Setup(
             "other".into(),
             Ok(engine::VoiceSetup::Ready),
         ));
         let _ = flow.update(Message::Setup(name.clone(), Err("Offline".into())));
-        assert!(
-            matches!(&flow.step,Step::Listen{model:Some((_,false)),lines,..} if lines[0].waiting)
-        );
+        assert!(matches!(&flow.step,Step::Listen{model:Some((_,false)),line,..} if line.waiting));
         let _ = flow.update(Message::Download);
         let _ = flow.update(Message::Setup(name, Ok(engine::VoiceSetup::Ready)));
-        assert!(matches!(&flow.step,Step::Listen{model:None,lines,..} if !lines[0].waiting));
+        assert!(matches!(&flow.step,Step::Listen{model:None,line,..} if !line.waiting));
     }
 
     #[test]
@@ -1167,14 +1097,14 @@ mod tests {
             preset_voice_id: None,
             voice_type: "cloned".into(),
         };
-        let mut prompt = Line::new(LINES[0]);
+        let mut prompt = Line::new(TEST_LINE);
         prompt.current = Some(Arc::new(vec![1]));
-        let mut reply = Line::new(LINES[1]);
+        let mut reply = Line::new(TEST_LINE);
         reply.current = Some(Arc::new(vec![2]));
         reply.previous = Some(Arc::new(vec![3]));
         flow.step = Step::Listen {
             voice: profile("Private"),
-            lines: vec![reply],
+            line: Box::new(reply),
             model: None,
         };
         flow.partner = Some((profile("Saved"), prompt));

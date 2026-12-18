@@ -21,6 +21,8 @@ pub struct Voices {
     rename: Option<(String, String)>,
     preview: Option<(String, uuid::Uuid)>,
     pub playing: bool,
+    pub position: std::time::Duration,
+    pub duration: std::time::Duration,
     pub picking: bool,
     loaded: bool,
     section: Option<Section>,
@@ -76,6 +78,8 @@ impl Voices {
             rename: None,
             preview: None,
             playing: false,
+            position: std::time::Duration::ZERO,
+            duration: std::time::Duration::ZERO,
             picking: false,
             loaded: false,
             section: None,
@@ -227,6 +231,18 @@ impl Voices {
         let Some(flow) = &mut self.flow else {
             return (Task::none(), None);
         };
+        let stop = matches!(
+            &message,
+            new_voice::Message::Line(
+                crate::audition::Edit::Words(_)
+                    | crate::audition::Edit::Pitch(_)
+                    | crate::audition::Edit::Pause(_)
+                    | crate::audition::Edit::Feeling(_)
+            ) | new_voice::Message::Discard
+                | new_voice::Message::Keep
+                | new_voice::Message::Cancel
+                | new_voice::Message::Loop
+        );
         let (task, event) = flow.update(message);
         let task = task.map(Message::NewVoice);
         let task = match event {
@@ -245,6 +261,10 @@ impl Voices {
             }
             None => task,
         };
+        if stop {
+            self.playing = false;
+            return (task, Some(Event::Stop));
+        }
         (task, None)
     }
     pub fn view<'a>(
@@ -253,13 +273,29 @@ impl Voices {
         project: &'a cueframe_core::Project,
     ) -> Element<'a, Message> {
         if let Some(flow) = &self.flow {
-            return scrollable(
-                container(flow.view(ready, &self.profiles).map(Message::NewVoice))
-                    .padding(28)
-                    .width(Length::Fill),
-            )
-            .height(Length::Fill)
-            .into();
+            let mut content = column![].spacing(16);
+            if self.playing {
+                content = content.push(
+                    row![
+                        button("Stop").style(style::ghost).on_press(Message::Stop),
+                        iced::widget::progress_bar(
+                            0.0..=self.duration.as_secs_f32().max(0.01),
+                            self.position.as_secs_f32()
+                        ),
+                        text(format!(
+                            "{:.1} / {:.1} s",
+                            self.position.as_secs_f32(),
+                            self.duration.as_secs_f32()
+                        ))
+                    ]
+                    .spacing(16)
+                    .align_y(Alignment::Center),
+                );
+            }
+            content = content.push(flow.view(ready, &self.profiles).map(Message::NewVoice));
+            return scrollable(container(content).padding(28).width(Length::Fill))
+                .height(Length::Fill)
+                .into();
         }
         let mut page = column![
             row![
