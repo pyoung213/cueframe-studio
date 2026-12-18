@@ -8,6 +8,15 @@ use uuid::Uuid;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Only Studio can create media. The command can replay in a draft but never arrive via JSON.
+    #[serde(skip_deserializing)]
+    RenderSentence {
+        selection: Box<crate::retake::Sentence>,
+        asset: Box<crate::Asset>,
+        script: Performance,
+        voice: String,
+        timing: crate::TurnTiming,
+    },
     EditTurn {
         turn: Uuid,
         speaker_id: Uuid,
@@ -777,6 +786,16 @@ impl Project {
     fn apply_scene(&mut self, command: Command) -> Result<CommandResult, EditError> {
         let mut result = CommandResult::default();
         match command {
+            Command::RenderSentence {
+                selection,
+                asset,
+                script,
+                voice,
+                timing,
+            } => {
+                let at = self.replace_sentence(&selection, *asset, script, voice, timing)?;
+                result.created.push(at.clip);
+            }
             Command::AddScene {
                 name,
                 start_us,

@@ -4,13 +4,14 @@ use crate::{
     TurnTiming, invalid, performance::Part,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Sentence {
     pub at: ClipAt,
     pub start_us: Micros,
     pub end_us: Micros,
     pub script: Performance,
     original: Clip,
+    splits: [uuid::Uuid; 2],
 }
 
 impl Project {
@@ -66,6 +67,7 @@ impl Project {
             end_us,
             script,
             original: clip.clone(),
+            splits: [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()],
         })
     }
 
@@ -96,10 +98,22 @@ impl Project {
         let mut next = self.clone();
         let mut target = at.clip;
         if *start_us > original.start_us {
-            target = next.split_clip(at.track, target, *start_us)?;
+            target = next
+                .apply(crate::Command::Split {
+                    track: at.track,
+                    clip: target,
+                    at_us: *start_us,
+                    right: Some(selection.splits[0]),
+                })?
+                .created[0];
         }
         if *end_us < original.end_us() {
-            next.split_clip(at.track, target, *end_us)?;
+            next.apply(crate::Command::Split {
+                track: at.track,
+                clip: target,
+                at_us: *end_us,
+                right: Some(selection.splits[1]),
+            })?;
         }
         let old = next.remove_clip(at.track, target)?;
         if timing == TurnTiming::Ripple {

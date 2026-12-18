@@ -308,6 +308,7 @@ enum Message {
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
     Agent(mcp::Event),
+    SentenceRendered(Uuid, Result<Box<mcp::RenderedSentence>, String>),
     JobRendered(Uuid, Result<mcp::Output, String>),
     AgentAccess(session::Access),
     AcceptDraft(Uuid),
@@ -1066,6 +1067,10 @@ impl Studio {
                 }
             }
             Message::Agent(event) => return self.agent(event),
+            Message::SentenceRendered(job, result) => {
+                self.agents
+                    .publish_sentence(job, result, &mut self.session, &mut self.audio);
+            }
             Message::JobRendered(job, rendered) => {
                 let revision = self.session.revision();
                 let spoken = self.agents.publish(job, rendered, &mut self.session);
@@ -1138,6 +1143,12 @@ impl Studio {
                 if self.session.revision() != revision {
                     self.after_history();
                     tasks.push(self.load_audio());
+                }
+                for request in self.agents.take_retakes() {
+                    let job = request.job;
+                    tasks.push(Task::perform(request.render(), move |result| {
+                        Message::SentenceRendered(job, result)
+                    }));
                 }
                 tasks.push(review);
                 return Task::batch(tasks);

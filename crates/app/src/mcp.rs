@@ -26,7 +26,9 @@ mod edit;
 mod exercise;
 mod inspect;
 mod look;
+mod retakes;
 mod work;
+pub use retakes::RenderedSentence;
 
 const PROTOCOL: &str = "2025-06-18";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -195,6 +197,7 @@ pub struct Agents {
     handles: HashMap<Uuid, Handle>,
     jobs: crate::jobs::Jobs,
     starts: Vec<Start>,
+    retakes: Vec<retakes::Request>,
     /// The person's palette request waiting for an agent.
     requests: Vec<ask::Request>,
     answers: Vec<(String, ask::Answer)>,
@@ -238,6 +241,7 @@ fn tools() -> Value {
     tools.extend(inspect::tools(&handle));
     tools.extend(edit::tools(&handle));
     tools.extend(work::tools(&handle));
+    tools.extend(retakes::tools(&handle));
     tools.extend(look::tools(&handle));
     tools.extend(ask::tools(&handle));
     Value::Array(tools)
@@ -346,6 +350,12 @@ impl Agents {
             }
             other => {
                 self.check(connection, arguments, session)?;
+                if other == "get_timed_words" {
+                    return retakes::words(arguments, session);
+                }
+                if other == "retake_sentence" {
+                    return self.retake(arguments, session);
+                }
                 if let Some(answer) = inspect::call(other, arguments, session, view) {
                     return answer;
                 }

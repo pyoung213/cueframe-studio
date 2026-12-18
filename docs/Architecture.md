@@ -64,6 +64,13 @@ anywhere but the project list, as Space plays.
   Split neighbors keep their source windows and original timed cues. The session
   commits the replacement once, after checking that the source clip is unchanged.
 
+- **MCP retakes.** Word IDs include the draft or project ID, revision, clip ID
+  and word index. An edit invalidates previous IDs. `retake_sentence` requires
+  Suggest or Edit and an existing draft. It resolves the clip's saved voice and
+  renders off the UI thread. Studio checks cancellation, access and revision
+  before committing. Only Studio creates the internal media command. Stable split
+  IDs keep replayed proposals consistent and a failed placement removes its WAV.
+
 - **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
   code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
   at the playhead. The take is reviewed before anything changes: play it with or without cleanup

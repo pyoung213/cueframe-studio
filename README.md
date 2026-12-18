@@ -58,6 +58,11 @@ and delivery, generate, then listen in context before keeping the existing timin
 moving the rest of that narration lane. **Emphasize** raises the selected words by
 two semitones, up to the normal pitch limit.
 
+MCP clients can call `get_timed_words` for a scene or time range. Read the draft
+first, then use `retake_sentence` with a word ID, the draft revision, a replacement
+performance and `keep` or `ripple`. Poll `get_job` for unsupported marks and the
+range to audition with `render_preview` on that draft.
+
 ## Run it
 
 ```bash
