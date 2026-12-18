@@ -116,6 +116,8 @@ struct Studio {
     exporting: bool,
     projects: Vec<store::Listed>,
     new_title: String,
+    checkpoints: Vec<store::Checkpoint>,
+    checkpoint_name: String,
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +153,9 @@ enum Message {
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
+    CheckpointName(String),
+    SaveCheckpoint,
+    RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
     Dismiss,
     Close,
@@ -189,6 +194,8 @@ impl Studio {
             exporting: false,
             projects: Vec::new(),
             new_title: String::new(),
+            checkpoints: Vec::new(),
+            checkpoint_name: String::new(),
         };
         let load = studio.load_audio();
         (
@@ -278,10 +285,39 @@ impl Studio {
                 self.voices.stop_loop();
                 if page == Page::Projects {
                     self.projects = store::list();
+                    self.checkpoints = store::checkpoints(self.session.dir());
                 }
                 self.page = page;
             }
             Message::Timeline(gesture) => self.gesture(gesture),
+            Message::CheckpointName(name) => self.checkpoint_name = name,
+            Message::SaveCheckpoint => {
+                match store::save_checkpoint(
+                    self.session.dir(),
+                    &self.checkpoint_name,
+                    self.session.project(),
+                ) {
+                    Ok(_) => {
+                        self.checkpoint_name.clear();
+                        self.checkpoints = store::checkpoints(self.session.dir());
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::RestoreCheckpoint(id) => {
+                let restored =
+                    store::load_checkpoint(self.session.dir(), id, self.session.project())
+                        .and_then(|project| {
+                            self.session.restore(project).map_err(|e| e.to_string())
+                        });
+                match restored {
+                    Ok(()) => {
+                        self.after_history();
+                        return self.load_audio();
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
             Message::Decoded(id, result) => {
                 self.loading.remove(&id);
                 match result {
@@ -1542,6 +1578,40 @@ impl Studio {
                     .style(style::card),
                 )
             });
+        let saved = self
+            .checkpoints
+            .iter()
+            .fold(column![].spacing(6), |c, checkpoint| {
+                c.push(
+                    row![
+                        text(&checkpoint.name).size(13).width(Length::Fill),
+                        button(text("Restore").size(12))
+                            .style(style::ghost)
+                            .on_press(Message::RestoreCheckpoint(checkpoint.id)),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+            });
+        let checkpoints = container(
+            column![
+                style::heading(format!("Checkpoints of {}", self.session.project().title)),
+                row![
+                    text_input("Checkpoint name", &self.checkpoint_name)
+                        .on_input(Message::CheckpointName)
+                        .on_submit(Message::SaveCheckpoint)
+                        .padding(8)
+                        .width(320),
+                    button(text("Save checkpoint").size(13))
+                        .style(style::ghost)
+                        .on_press(Message::SaveCheckpoint),
+                ]
+                .spacing(8),
+                saved,
+            ]
+            .spacing(10),
+        )
+        .padding([12, 14])
+        .style(style::card);
         let page = column![
             column![
                 text("Projects").size(22).font(style::BOLD),
@@ -1559,6 +1629,7 @@ impl Studio {
                     .on_press(Message::CreateProject),
             ]
             .spacing(8),
+            checkpoints,
             list,
         ]
         .spacing(18)

@@ -196,9 +196,159 @@ pub fn add_wav(dir: &Path, name: &str, bytes: &[u8]) -> Result<(Asset, Pcm), Str
     Ok((asset, pcm))
 }
 
+/// A named snapshot of a project, kept in its `checkpoints` folder. It points at media in the
+/// project's library and never copies it.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Checkpoint {
+    pub id: Uuid,
+    pub name: String,
+    pub created_unix_s: u64,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CheckpointFile {
+    #[serde(flatten)]
+    about: Checkpoint,
+    project: serde_json::Value,
+}
+
+fn checkpoints_dir(dir: &Path) -> PathBuf {
+    dir.join("checkpoints")
+}
+
+pub fn save_checkpoint(dir: &Path, name: &str, project: &Project) -> Result<Checkpoint, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err("Name the checkpoint in up to 100 characters.".into());
+    }
+    let bytes = project.to_json().map_err(|e| e.to_string())?;
+    let about = Checkpoint {
+        id: Uuid::new_v4(),
+        name: name.to_owned(),
+        created_unix_s: SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+    };
+    let file = CheckpointFile {
+        about: about.clone(),
+        project: serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+    };
+    let folder = checkpoints_dir(dir);
+    std::fs::create_dir_all(&folder).map_err(|e| format!("Could not save the checkpoint: {e}"))?;
+    let json = serde_json::to_vec_pretty(&file).map_err(|e| e.to_string())?;
+    let path = folder.join(format!("{}.json", about.id.simple()));
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, json)
+        .and_then(|()| std::fs::rename(&temp, &path))
+        .map_err(|e| format!("Could not save the checkpoint: {e}"))?;
+    Ok(about)
+}
+
+/// The project's checkpoints, newest first. Unreadable files are left out.
+pub fn checkpoints(dir: &Path) -> Vec<Checkpoint> {
+    let Ok(entries) = std::fs::read_dir(checkpoints_dir(dir)) else {
+        return Vec::new();
+    };
+    let mut list: Vec<Checkpoint> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|e| e == "json"))
+        .filter_map(|entry| {
+            let file: CheckpointFile =
+                serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            Some(file.about)
+        })
+        .collect();
+    list.sort_by_key(|c| std::cmp::Reverse(c.created_unix_s));
+    list
+}
+
+/// Reads a checkpoint of the open project. A checkpoint from a newer build, of another
+/// project, or naming media that is no longer in the folder is refused.
+pub fn load_checkpoint(dir: &Path, id: Uuid, current: &Project) -> Result<Project, String> {
+    let path = checkpoints_dir(dir).join(format!("{}.json", id.simple()));
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not read the checkpoint: {e}"))?;
+    let file: CheckpointFile =
+        serde_json::from_slice(&bytes).map_err(|e| format!("The checkpoint is not valid: {e}"))?;
+    let project = serde_json::to_vec(&file.project).map_err(|e| e.to_string())?;
+    let project = Project::from_json(&project).map_err(|e| e.to_string())?;
+    if project.id != current.id {
+        return Err("That checkpoint belongs to another project.".into());
+    }
+    if let Some(missing) = project
+        .assets
+        .iter()
+        .find(|asset| !media_path(dir, asset).is_file())
+    {
+        return Err(format!(
+            "The checkpoint needs {}, which is no longer in the media folder.",
+            missing.name
+        ));
+    }
+    Ok(project)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_project() -> (PathBuf, Project) {
+        let dir = std::env::temp_dir().join(format!("cueframe-checkpoint-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(media_dir(&dir)).unwrap();
+        std::fs::write(media_dir(&dir).join("a.wav"), b"kept").unwrap();
+        let mut project = Project::new("Checkpoints");
+        project
+            .add_asset(Asset {
+                id: Uuid::new_v4(),
+                name: "Intro".into(),
+                kind: AssetKind::Audio,
+                file: "a.wav".into(),
+                duration_us: Some(1_000_000),
+            })
+            .unwrap();
+        (dir, project)
+    }
+
+    #[test]
+    fn a_checkpoint_reopens_and_restores_as_an_undoable_revision() {
+        let (dir, project) = temp_project();
+        let saved = save_checkpoint(&dir, "Before cuts", &project).unwrap();
+        let mut session = crate::session::Session::new(dir.clone(), project.clone());
+        session
+            .edit(None, |p| {
+                p.title = "Changed".into();
+                Ok(())
+            })
+            .unwrap();
+        let listed = checkpoints(&dir);
+        assert_eq!(listed[0].name, "Before cuts");
+        let restored = load_checkpoint(&dir, saved.id, session.project()).unwrap();
+        let revision = session.revision();
+        session.restore(restored).unwrap();
+        assert_eq!(session.project(), &project);
+        assert_eq!(session.revision(), revision + 1);
+        assert!(session.undo());
+        assert_eq!(session.project().title, "Changed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn missing_media_or_a_newer_format_cannot_restore() {
+        let (dir, project) = temp_project();
+        let saved = save_checkpoint(&dir, "Draft", &project).unwrap();
+        std::fs::remove_file(media_dir(&dir).join("a.wav")).unwrap();
+        let missing = load_checkpoint(&dir, saved.id, &project).unwrap_err();
+        assert!(missing.contains("Intro"), "{missing}");
+
+        std::fs::write(media_dir(&dir).join("a.wav"), b"kept").unwrap();
+        let path = checkpoints_dir(&dir).join(format!("{}.json", saved.id.simple()));
+        let newer = std::fs::read_to_string(&path).unwrap().replace(
+            &format!("\"schema_version\": {}", cueframe_core::SCHEMA_VERSION),
+            "\"schema_version\": 99",
+        );
+        std::fs::write(&path, newer).unwrap();
+        assert!(load_checkpoint(&dir, saved.id, &project).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn unreadable_take_leaves_existing_media_alone() {

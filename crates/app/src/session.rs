@@ -168,6 +168,19 @@ impl Session {
         Ok(results)
     }
 
+    /// Replaces the project with a checkpoint of it, as one undoable change.
+    pub fn restore(&mut self, checkpoint: Project) -> Result<(), SessionError> {
+        if checkpoint.id != self.project.id {
+            return Err(SessionError::Edit(EditError::Invalid(
+                "That checkpoint belongs to another project.".into(),
+            )));
+        }
+        self.edit(None, |project| {
+            *project = checkpoint;
+            Ok(())
+        })
+    }
+
     /// A live slider or knob change: shown at once, saved and added to history on release.
     pub fn adjust(
         &mut self,

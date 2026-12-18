@@ -68,6 +68,12 @@ project directly.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
 refused on open and never rewritten.
 
+**Checkpoints.** The Projects page saves a named checkpoint of the open project to
+`checkpoints/<id>.json` (name, time and the project JSON; media stays in `media/` and is never
+copied). Restore reads it back through `Project::from_json`, so a newer format is refused, and
+refuses a checkpoint of another project or one whose media files are gone. A restore replaces the
+project through the session as one new revision that Undo reverses.
+
 **Speaker lanes.** Headers and waveforms use the same cast colors. Click a lane name for
 its inspector. Mute is saved per track. Solo is temporary, respects mute and applies to both
 playback and WAV export. Turning it off leaves the prior mute settings intact.
