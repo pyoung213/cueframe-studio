@@ -254,6 +254,26 @@ pub fn frame_time(n: u64, numerator: u32, denominator: u32) -> Micros {
     (u128::from(n) * 1_000_000 * u128::from(denominator) / u128::from(numerator.max(1))) as Micros
 }
 
+/// `command` with the sizes of the videos Studio has read filled in, when it reframes the cut.
+/// Stills are not read ahead, so a reframe takes them to be the shape of the old canvas.
+pub fn with_sources(
+    command: cueframe_core::Command,
+    videos: &HashMap<Uuid, Arc<VideoInfo>>,
+) -> cueframe_core::Command {
+    match command {
+        cueframe_core::Command::Reframe {
+            aspect,
+            mut sources,
+        } => {
+            for (id, info) in videos {
+                sources.entry(*id).or_insert([info.width, info.height]);
+            }
+            cueframe_core::Command::Reframe { aspect, sources }
+        }
+        other => other,
+    }
+}
+
 /// Composes `shot` into a black `width` × `height` RGBA frame.
 pub fn render(
     shot: &Shot,
@@ -357,8 +377,13 @@ fn darken_outside(out: &mut Frame, [x, y, w, h]: [i64; 4], dim: f32) {
 /// The point of a picture's source, in fractions of the picture, shown at `at` (fractions of
 /// the canvas) under `look`. Lets a box drawn on the preview hide the same content at any
 /// zoom, placement or output size.
-pub fn picture_point(look: &Look, source: (u32, u32), at: (f64, f64)) -> (f64, f64) {
-    let (left, top, zoomed_w, zoomed_h) = look.framing.pixels(CANVAS.0, CANVAS.1);
+pub fn picture_point(
+    look: &Look,
+    canvas: (u32, u32),
+    source: (u32, u32),
+    at: (f64, f64),
+) -> (f64, f64) {
+    let (left, top, zoomed_w, zoomed_h) = look.framing.pixels(canvas.0, canvas.1);
     let fitted = fit(source, (zoomed_w, zoomed_h));
     let (x, y, w, h, _) = place(fitted, (zoomed_w, zoomed_h), look.placement);
     let along = |canvas: u32, offset: u32, start: i64, size: u32, fraction: f64| {
@@ -366,8 +391,8 @@ pub fn picture_point(look: &Look, source: (u32, u32), at: (f64, f64)) -> (f64, f
             .clamp(0.0, 1.0)
     };
     (
-        along(CANVAS.0, left, x, w, at.0),
-        along(CANVAS.1, top, y, h, at.1),
+        along(canvas.0, left, x, w, at.0),
+        along(canvas.1, top, y, h, at.1),
     )
 }
 
@@ -676,6 +701,57 @@ mod tests {
             assert!(last.abs_diff(39 * scale) <= 1, "{last}");
             assert!(near(pixel(&still, 80 * scale, 60 * scale), [0, 0, 0]));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_reframed_portrait_cut_fills_its_frame_where_the_landscape_one_letterboxes() {
+        use cueframe_core::Command;
+        use cueframe_core::reframe::Aspect;
+        let dir = std::env::temp_dir().join(format!("cueframe-reframe-{}", Uuid::new_v4()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video");
+        std::fs::copy(fixtures.join("rough-cut.mp4"), media.join("v.mp4")).unwrap();
+        let mut project = Project::new("Shapes");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "v".into(),
+                kind: AssetKind::Video,
+                file: "v.mp4".into(),
+                duration_us: Some(3 * S),
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        project
+            .insert_clip(track, Media::Video, Clip::new(asset, 0, 0, S))
+            .unwrap();
+        let videos =
+            HashMap::from([(asset, Arc::new(video::probe(&media.join("v.mp4")).unwrap()))]);
+        let corner = |project: &Project| {
+            let (w, h) = project.aspect.canvas();
+            let shot = shot_at(project, &videos, S / 2).unwrap();
+            let frame = render(&shot, project, &dir, &videos, (w / 10, h / 10)).unwrap();
+            assert_eq!((frame.width, frame.height), (w / 10, h / 10));
+            frame.rgba[..3].to_vec()
+        };
+        // Shown as it was made, a landscape picture leaves a portrait frame's top black.
+        let mut tall = project.clone();
+        tall.aspect = Aspect::Portrait;
+        assert_eq!(corner(&tall), [0, 0, 0]);
+        project
+            .apply(with_sources(
+                Command::Reframe {
+                    aspect: Aspect::Portrait,
+                    sources: std::collections::BTreeMap::new(),
+                },
+                &videos,
+            ))
+            .unwrap();
+        assert!(corner(&project)[0] > 200, "red to the corner");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

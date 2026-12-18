@@ -667,12 +667,18 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 20);
+    assert_eq!(SCHEMA_VERSION, 21);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
     );
     assert!(migrated.transitions().is_empty(), "scenes cut");
+    assert_eq!(
+        migrated.aspect,
+        reframe::Aspect::Landscape,
+        "older cuts are landscape"
+    );
+    assert!(saved.get("aspect").is_none(), "landscape is not written");
     assert!(
         migrated.tracks.iter().all(|t| t.duck_db.is_none()),
         "music does not duck"
@@ -697,7 +703,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .flat_map(|t| &t.clips)
             .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
     );
-    for version in [9, 10, 11, 12, 13, 14, 15, 16, 17, 18] {
+    for version in [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -1379,4 +1385,131 @@ fn camera_survives_a_cut_and_scene_move() {
         Project::from_json(&project.to_json().unwrap()).unwrap(),
         project
     );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn reframing_fills_the_new_shape_around_focus_targets_and_flags_ones_that_no_longer_fit() {
+    use camera::{Focus, Move};
+    use reframe::Aspect;
+    let mut project = Project::new("Reframe");
+    let track = project.tracks[0].id;
+    let wide = Uuid::new_v4();
+    let target = |x, width| Focus {
+        x,
+        y: 0.4,
+        width,
+        height: 0.2,
+    };
+    let mut add = |start, moves: Vec<Move>| {
+        let mut clip = Clip::new(wide, start, 0, 4 * S);
+        clip.camera = moves;
+        project.insert_clip(track, Media::Video, clip).unwrap()
+    };
+    // One target on the right; two far apart; one plain shot; one picture in picture.
+    let right = add(0, vec![Move::around(target(0.7, 0.2), 2., 0., 0, 2 * S)]);
+    let apart = add(
+        4 * S,
+        vec![
+            Move::around(target(0.05, 0.1), 2., 0., 0, S),
+            Move::around(target(0.85, 0.1), 2., 0., 2 * S, 3 * S),
+        ],
+    );
+    let plain = add(8 * S, Vec::new());
+    let inset = add(12 * S, Vec::new());
+    let small = picture::Picture {
+        x: 0.25,
+        scale: 0.5,
+        ..picture::Picture::default()
+    };
+    project
+        .apply(Command::ClipPicture {
+            track,
+            clip: inset,
+            picture: small,
+        })
+        .unwrap();
+    let sources = std::collections::BTreeMap::from([(wide, [1920, 1080])]);
+    project
+        .apply(Command::Reframe {
+            aspect: Aspect::Portrait,
+            sources: sources.clone(),
+        })
+        .unwrap();
+    assert_eq!(project.aspect, Aspect::Portrait);
+    let clip = |project: &Project, id| {
+        project.tracks[0]
+            .clips
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .clone()
+    };
+    // A 16:9 picture covers a 9:16 canvas at 1920/607.5 times its fitted size, slid left so
+    // the right-hand target is centred, and the target keeps its share of the picture.
+    let filled = clip(&project, right);
+    let cover = 1920. / 607.5 * 1.02;
+    assert!((filled.picture.scale - cover).abs() < 1e-5);
+    assert!((filled.picture.x - -0.3 * 1080. * cover / 1080.).abs() < 1e-3);
+    let focus = filled.camera[0].focus;
+    assert!((focus.x + focus.width / 2. - 0.5).abs() < 1e-3, "{focus:?}");
+    assert!((focus.width - 0.2 * cover).abs() < 1e-3);
+    // Vertically only the overscan grows it, about the middle.
+    assert!(
+        (focus.y + focus.height / 2. - 0.5).abs() < 1e-6 && (focus.height - 0.204).abs() < 1e-6
+    );
+    assert!(!filled.check_framing);
+    // Targets wider apart than a portrait frame cannot both show: the clip is flagged.
+    assert!(clip(&project, apart).check_framing);
+    assert!(clip(&project, apart).camera.iter().all(|m| {
+        let f = m.focus;
+        f.x >= 0. && f.x + f.width <= 1.
+    }));
+    assert_eq!(
+        clip(&project, plain).picture.x,
+        0.,
+        "a plain shot stays centred"
+    );
+    assert_eq!(
+        clip(&project, inset).picture,
+        small,
+        "picture in picture keeps its place"
+    );
+    let flagged = project.issues(&[]);
+    assert_eq!(
+        flagged
+            .iter()
+            .filter(|f| f.check == issues::Check::Framing)
+            .map(|f| (f.start_us, f.end_us))
+            .collect::<Vec<_>>(),
+        vec![(4 * S, 8 * S)]
+    );
+    // Adjusting the clip's picture settles it; reframing to the same shape is refused.
+    let picture = clip(&project, apart).picture;
+    project
+        .apply(Command::ClipPicture {
+            track,
+            clip: apart,
+            picture,
+        })
+        .unwrap();
+    assert_eq!(project.framing_to_check().len(), 0);
+    assert!(
+        project
+            .apply(Command::Reframe {
+                aspect: Aspect::Portrait,
+                sources: sources.clone(),
+            })
+            .is_err()
+    );
+    // Back to landscape the plain shot fills the frame exactly as it began.
+    project
+        .apply(Command::Reframe {
+            aspect: Aspect::Landscape,
+            sources,
+        })
+        .unwrap();
+    assert!(clip(&project, plain).picture.is_default());
+    let saved = Project::from_json(&project.to_json().unwrap()).unwrap();
+    assert_eq!(saved, project);
 }

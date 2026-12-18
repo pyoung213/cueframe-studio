@@ -358,7 +358,7 @@ impl Agents {
                 if let Some(answer) = self.request_tool(other, arguments, session) {
                     return answer;
                 }
-                edit::call(other, arguments, session).unwrap_or_else(|| {
+                edit::call(other, arguments, session, &view.videos).unwrap_or_else(|| {
                     Err(
                         format!("No tool {other}. Call tools/list to see what is available.")
                             .into(),

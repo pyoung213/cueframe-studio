@@ -19,6 +19,7 @@ pub mod marks;
 pub mod performance;
 pub mod picture;
 pub mod redact;
+pub mod reframe;
 mod ripple;
 mod scene;
 pub mod spoken;
@@ -35,7 +36,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 20;
+pub const SCHEMA_VERSION: u32 = 21;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -215,6 +216,10 @@ pub struct Clip {
     /// Areas of the picture hidden behind opaque boxes. Schema 18.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub masks: Vec<redact::Mask>,
+    /// A focus target no longer fitted when the cut was reframed; cleared once the clip's
+    /// placement or camera is adjusted. Schema 21.
+    #[serde(default, skip_serializing_if = "reframe::is_false")]
+    pub check_framing: bool,
 }
 
 /// The colours a clip can be marked with, chosen to stay readable with white text.
@@ -273,6 +278,7 @@ impl Clip {
             speed: 1.,
             picture: Picture::default(),
             masks: Vec::new(),
+            check_framing: false,
         }
     }
 
@@ -471,6 +477,9 @@ pub struct Project {
     /// Caption font, canvas colour and camera easing. Schema 20 added it.
     #[serde(default, skip_serializing_if = "brand::Brand::is_default")]
     pub brand: brand::Brand,
+    /// The shape the cut is made for. Schema 21; older cuts are landscape.
+    #[serde(default, skip_serializing_if = "reframe::Aspect::is_landscape")]
+    pub aspect: reframe::Aspect,
 }
 
 impl Project {
@@ -494,6 +503,7 @@ impl Project {
             caption_corrections: Vec::new(),
             caption_style: captions::Style::default(),
             brand: brand::Brand::default(),
+            aspect: reframe::Aspect::Landscape,
         }
     }
 
@@ -760,7 +770,8 @@ impl Project {
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
-        // 17 dimming around a camera focus, 18 scene transitions and 19 hidden areas; older projects have none of them.
+        // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
+        // styles and 21 output shapes with framing to check; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

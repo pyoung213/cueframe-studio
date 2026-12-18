@@ -2,7 +2,7 @@
 //! drag the lower-right corner to scale it. Each drag is one change, reported while dragging
 //! and once more when let go, like a slider.
 
-use crate::compose::{CANVAS, fit, place};
+use crate::compose::{fit, place};
 use cueframe_core::Picture;
 use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke};
@@ -14,6 +14,8 @@ pub struct Handles<M> {
     pub picture: Picture,
     /// The source picture's size, or the canvas when it is not known yet.
     pub source: (u32, u32),
+    /// The cut's output size.
+    pub canvas: (u32, u32),
     pub moved: Box<dyn Fn(Picture) -> M>,
     pub released: M,
 }
@@ -29,9 +31,9 @@ pub struct State {
     drag: Option<(Grab, Point, Picture)>,
 }
 
-/// Where the 16:9 canvas shows inside `bounds` (the preview fits it without cropping).
-fn shown(bounds: Size) -> Rectangle {
-    let (w, h) = (CANVAS.0 as f32, CANVAS.1 as f32);
+/// Where the canvas shows inside `bounds` (the preview fits it without cropping).
+fn shown(bounds: Size, canvas: (u32, u32)) -> Rectangle {
+    let (w, h) = (canvas.0 as f32, canvas.1 as f32);
     let scale = (bounds.width / w).min(bounds.height / h);
     let size = Size::new(w * scale, h * scale);
     Rectangle::new(
@@ -46,10 +48,13 @@ fn shown(bounds: Size) -> Rectangle {
 impl<M> Handles<M> {
     /// The visible part of the picture, in preview pixels.
     fn picture_box(&self, bounds: Size) -> Rectangle {
-        let area = shown(bounds);
-        let (x, y, width, height, [left, top, right, bottom]) =
-            place(fit(self.source, CANVAS), CANVAS, self.picture.placement());
-        let scale = area.width / CANVAS.0 as f32;
+        let area = shown(bounds, self.canvas);
+        let (x, y, width, height, [left, top, right, bottom]) = place(
+            fit(self.source, self.canvas),
+            self.canvas,
+            self.picture.placement(),
+        );
+        let scale = area.width / self.canvas.0 as f32;
         Rectangle::new(
             Point::new(
                 area.x + (x as f32 + left as f32) * scale,
@@ -91,7 +96,7 @@ impl<M: Clone> canvas::Program<M> for Handles<M> {
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let (grab, from, start) = state.drag?;
                 let at = cursor.position_in(bounds).unwrap_or(from);
-                let area = shown(bounds.size());
+                let area = shown(bounds.size(), self.canvas);
                 let (dx, dy) = (
                     f64::from((at.x - from.x) / area.width),
                     f64::from((at.y - from.y) / area.height),
@@ -181,6 +186,7 @@ impl<M: Clone> canvas::Program<M> for Handles<M> {
 /// Drag a box on the preview to choose a focus; reports it, in canvas fractions, on release.
 /// The box is kept in canvas fractions, so any preview size gives the same target.
 pub struct FocusDraw<M> {
+    pub canvas: (u32, u32),
     pub drawn: Box<dyn Fn(cueframe_core::camera::Focus) -> M>,
 }
 
@@ -191,8 +197,8 @@ pub struct DrawState {
 }
 
 /// The canvas fraction under `at`, clamped to the canvas.
-fn fraction(bounds: Size, at: Point) -> (f64, f64) {
-    let area = shown(bounds);
+fn fraction(bounds: Size, canvas: (u32, u32), at: Point) -> (f64, f64) {
+    let area = shown(bounds, canvas);
     (
         f64::from(((at.x - area.x) / area.width).clamp(0.0, 1.0)),
         f64::from(((at.y - area.y) / area.height).clamp(0.0, 1.0)),
@@ -225,7 +231,10 @@ impl<M> canvas::Program<M> for FocusDraw<M> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let (from, to) = (state.from.take()?, state.to.take()?);
-                let (a, b) = (fraction(bounds.size(), from), fraction(bounds.size(), to));
+                let (a, b) = (
+                    fraction(bounds.size(), self.canvas, from),
+                    fraction(bounds.size(), self.canvas, to),
+                );
                 let focus = cueframe_core::camera::Focus {
                     x: a.0.min(b.0),
                     y: a.1.min(b.1),
@@ -251,7 +260,7 @@ impl<M> canvas::Program<M> for FocusDraw<M> {
     ) -> Vec<Geometry> {
         let accent = theme.extended_palette().primary.base.color;
         let mut frame = Frame::new(renderer, bounds.size());
-        let area = shown(bounds.size());
+        let area = shown(bounds.size(), self.canvas);
         frame.stroke(
             &Path::rectangle(area.position(), area.size()),
             Stroke::default()

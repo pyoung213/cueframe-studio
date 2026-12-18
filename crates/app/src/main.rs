@@ -107,9 +107,6 @@ struct Speaker {
     preview: Option<rodio::Player>,
 }
 
-/// The preview composes at half the canvas size.
-const PREVIEW: (u32, u32) = (compose::CANVAS.0 / 2, compose::CANVAS.1 / 2);
-
 struct Playing {
     clock: mixer::Clock,
     from: Micros,
@@ -149,8 +146,14 @@ fn always_heard(event: &keyboard::Event) -> bool {
 }
 
 /// What the preview shows: the composed shot and the caption burned over it.
-/// What the preview frame shows: the shot, the caption, and the caption font and canvas colour.
-type Look = (compose::Shot, Option<String>, (Option<String>, [u8; 3]));
+/// What the preview frame shows: the shot, the caption, the caption font and canvas colour, and
+/// the size it is composed at.
+type Look = (
+    compose::Shot,
+    Option<String>,
+    (Option<String>, [u8; 3]),
+    (u32, u32),
+);
 
 type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
@@ -317,6 +320,8 @@ enum Message {
     ApplyCuts,
     CutName(String),
     NewCut,
+    /// Make a new cut framed for this shape from the open one.
+    ShapeCut(cueframe_core::reframe::Aspect),
     OpenCut(Uuid),
     RemoveCut(Uuid),
     /// Show the draft (`true`) or the work it was forked from.
@@ -847,6 +852,7 @@ impl Studio {
                             let progress = jobs::Progress::default();
                             if as_video {
                                 let settings = render::Settings {
+                                    size: project.aspect.canvas(),
                                     solo,
                                     ..render::Settings::default()
                                 };
@@ -886,7 +892,11 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::CutName(_) | Message::NewCut | Message::OpenCut(_) | Message::RemoveCut(_) => {
+            Message::CutName(_)
+            | Message::NewCut
+            | Message::ShapeCut(_)
+            | Message::OpenCut(_)
+            | Message::RemoveCut(_) => {
                 return self.cut_message(message);
             }
             Message::OpenProject(dir) => match store::open(&dir) {
@@ -1625,7 +1635,13 @@ impl Studio {
             return Task::none();
         };
         let brand = &self.shown().brand;
-        let look = (shot, caption, (brand.font.clone(), brand.background));
+        let canvas = self.shown().aspect.canvas();
+        let look = (
+            shot,
+            caption,
+            (brand.font.clone(), brand.background),
+            (canvas.0 / 2, canvas.1 / 2),
+        );
         if self.frame.as_ref().is_some_and(|(l, _)| *l == look) || self.decoding.is_some() {
             return Task::none();
         }
@@ -1637,7 +1653,7 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let mut frame = compose::render(&shot, &project, &dir, &videos, PREVIEW)?;
+                    let mut frame = compose::render(&shot, &project, &dir, &videos, task_look.3)?;
                     if let Some(text) = &task_look.1 {
                         crate::burn::caption(
                             &mut frame,
@@ -1780,6 +1796,7 @@ impl Studio {
         if self.reviewing() {
             return None;
         }
+        let command = compose::with_sources(command, &self.videos);
         match self.session.apply(None, command) {
             Ok(result) => {
                 self.restart();
@@ -2202,6 +2219,50 @@ impl Studio {
             .into()
     }
 
+    /// Forks the open cut and reframes the copy for `aspect`, leaving the original as it was.
+    /// Picture sizes are read before switching, which forgets them.
+    fn shape_cut(
+        &mut self,
+        dir: &std::path::Path,
+        aspect: cueframe_core::reframe::Aspect,
+    ) -> Task<Message> {
+        self.session.finish_gesture();
+        let reframe = compose::with_sources(
+            Command::Reframe {
+                aspect,
+                sources: std::collections::BTreeMap::new(),
+            },
+            &self.videos,
+        );
+        let title: String = self.session.project().title.chars().take(80).collect();
+        let cut = match store::create_cut(
+            dir,
+            self.session.project(),
+            &format!("{title} · {}", aspect.name()),
+        ) {
+            Ok(cut) => cut,
+            Err(error) => {
+                self.notice = Some(error);
+                return Task::none();
+            }
+        };
+        let task = self.switch(dir.to_path_buf(), cut);
+        self.cuts = store::cuts(dir);
+        if self.command(reframe).is_some() {
+            let flagged = self.session.project().framing_to_check().len();
+            self.notice = Some(match flagged {
+                0 => format!("Made a {} cut.", aspect.name().to_lowercase()),
+                n => format!(
+                    "Made a {} cut. {n} clip{} lost part of a camera focus; check {} under Shape.",
+                    aspect.name().to_lowercase(),
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "it" } else { "them" }
+                ),
+            });
+        }
+        task
+    }
+
     /// Alternate cuts: fork the open one under a new name, switch between them, remove one.
     fn cut_message(&mut self, message: Message) -> Task<Message> {
         let dir = self.session.dir().to_path_buf();
@@ -2220,6 +2281,7 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
+            Message::ShapeCut(aspect) => return self.shape_cut(&dir, aspect),
             Message::OpenCut(id) => match store::open_cut(&dir, id) {
                 Ok(cut) => {
                     let task = self.switch(dir.clone(), cut);
@@ -3431,13 +3493,18 @@ impl Studio {
             hidden: compose::Hidden::default(),
             blend: None,
         };
+        let canvas = self.session.project().aspect.canvas();
         let size = self
             .videos
             .get(&clip.asset_id)
-            .map_or(compose::CANVAS, |info| (info.width, info.height));
-        let a = compose::picture_point(&look, size, (drawn.x, drawn.y));
-        let b =
-            compose::picture_point(&look, size, (drawn.x + drawn.width, drawn.y + drawn.height));
+            .map_or(canvas, |info| (info.width, info.height));
+        let a = compose::picture_point(&look, canvas, size, (drawn.x, drawn.y));
+        let b = compose::picture_point(
+            &look,
+            canvas,
+            size,
+            (drawn.x + drawn.width, drawn.y + drawn.height),
+        );
         let area = cueframe_core::camera::Focus {
             x: a.0,
             y: a.1,
@@ -3476,6 +3543,7 @@ impl Studio {
             self.picture_handles()?;
             return Some(
                 canvas(handles::FocusDraw {
+                    canvas: self.session.project().aspect.canvas(),
                     drawn: Box::new(Message::FocusDrawn),
                 })
                 .width(Length::Fill)
@@ -3502,13 +3570,15 @@ impl Studio {
         if track.kind != TrackKind::Video || !on_screen {
             return None;
         }
+        let canvas = self.session.project().aspect.canvas();
         let source = self
             .videos
             .get(&clip.asset_id)
-            .map_or(compose::CANVAS, |info| (info.width, info.height));
+            .map_or(canvas, |info| (info.width, info.height));
         Some(handles::Handles {
             picture: clip.picture,
             source,
+            canvas,
             moved: Box::new(|picture| Message::Adjust(Adjust::Picture(picture))),
             released: Message::AdjustDone,
         })
@@ -3620,6 +3690,7 @@ impl Studio {
                 self.session.project().assets.len()
             )),
             style::label("Select a clip for volume and fades, or a lane name for track settings."),
+            self.shape_view(),
             self.sound_check_view(),
             self.edit_check_view(),
             self.suggestions_view(),
@@ -3688,6 +3759,44 @@ impl Studio {
             ]
             .spacing(12),
         )
+    }
+
+    /// The cut's output shape, the other shapes to make a cut for, and clips whose focus no
+    /// longer fits since it was reframed.
+    fn shape_view(&self) -> Element<'_, Message> {
+        use cueframe_core::reframe::Aspect;
+        let project = self.session.project();
+        let current = project.aspect;
+        let (w, h) = current.canvas();
+        let mut choices = row![].spacing(4);
+        for aspect in Aspect::ALL {
+            choices = choices.push(
+                button(text(aspect.name()).size(12))
+                    .style(style::chip(aspect == current))
+                    .on_press_maybe((aspect != current).then_some(Message::ShapeCut(aspect))),
+            );
+        }
+        let mut panel = column![
+            text("Shape").size(14).font(style::BOLD),
+            choices,
+            style::label(format!(
+                "{w} × {h}. Another shape makes a new cut framed for it; this one stays as it is."
+            )),
+        ]
+        .spacing(8);
+        for (_, _, start, _) in project.framing_to_check() {
+            panel = panel.push(
+                row![
+                    style::label(format!("Focus cut off at {}", style::time(start))),
+                    Space::new().width(Length::Fill),
+                    button(text("Go").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::Seek(start)),
+                ]
+                .align_y(Alignment::Center),
+            );
+        }
+        panel.into()
     }
 
     /// The editorial check: each finding with its time, scene and measurement. Report only.

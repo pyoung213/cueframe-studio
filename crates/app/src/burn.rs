@@ -1,8 +1,9 @@
 //! Burns a caption into a composed frame. Preview, export and agents' frames all call this one
 //! function, so a caption sits in the same place, proportionally, at every size. Text is shaped and
 //! rasterised with cosmic-text in the project's caption font when it is installed, else Fira Sans
-//! (bundled with iced), and wraps inside safe
-//! margins: 10% of the width at each side and 7% of the height from the top or bottom edge.
+//! (bundled with iced), and wraps inside safe margins: 10% of the width at each side and 7% of the
+//! height from the top or bottom edge. Tall frames keep clear of the controls phones lay over
+//! them: 10% from the top and 18% from the bottom.
 
 use crate::video::Frame;
 use cueframe_core::captions::{Position, Preset, Style};
@@ -11,6 +12,17 @@ use std::sync::{Mutex, OnceLock};
 
 const SIDE_MARGIN: f32 = 0.10;
 const EDGE_MARGIN: f32 = 0.07;
+const TALL_TOP: f32 = 0.10;
+const TALL_BOTTOM: f32 = 0.18;
+
+/// The safe distance from the top and bottom edges of a `width` × `height` frame.
+fn edges(width: f32, height: f32) -> (f32, f32) {
+    if height > width {
+        (TALL_TOP, TALL_BOTTOM)
+    } else {
+        (EDGE_MARGIN, EDGE_MARGIN)
+    }
+}
 
 /// The installed family called `name`, ignoring case, as the font database spells it.
 fn installed(fonts: &ct::FontSystem, name: &str) -> Option<String> {
@@ -77,9 +89,10 @@ pub fn caption(frame: &mut Frame, text: &str, style: Style, font: Option<&str>) 
     if right <= left {
         return;
     }
+    let (top_margin, bottom_margin) = edges(w, h);
     let top = match style.position {
-        Position::Bottom => h * (1.0 - EDGE_MARGIN) - height,
-        Position::Top => h * EDGE_MARGIN,
+        Position::Bottom => h * (1.0 - bottom_margin) - height,
+        Position::Top => h * top_margin,
     };
     let origin_x = w * SIDE_MARGIN;
     if style.preset != Preset::Clean {
@@ -220,6 +233,31 @@ mod tests {
         );
         let t = lit(&top).unwrap();
         assert!(t.1 >= EDGE_MARGIN - 0.03 && t.3 < 0.3, "{t:?}");
+    }
+
+    #[test]
+    fn captions_stay_inside_the_safe_area_of_every_shape() {
+        let line = "Open the dashboard and choose Reports";
+        for aspect in cueframe_core::reframe::Aspect::ALL {
+            let (w, h) = aspect.canvas();
+            let (top_margin, bottom_margin) = edges(w as f32, h as f32);
+            for position in [Position::Bottom, Position::Top] {
+                let mut frame = black(w / 2, h / 2);
+                let style = Style {
+                    burn_in: true,
+                    preset: Preset::Boxed,
+                    position,
+                };
+                caption(&mut frame, line, style, None);
+                let lit = lit(&frame).unwrap();
+                let pad = 0.03;
+                assert!(lit.0 >= SIDE_MARGIN - pad && lit.2 <= 1.0 - SIDE_MARGIN + pad);
+                assert!(
+                    lit.1 >= top_margin - pad && lit.3 <= 1.0 - bottom_margin + pad,
+                    "{aspect:?} {position:?}: {lit:?}"
+                );
+            }
+        }
     }
 
     #[test]

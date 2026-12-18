@@ -67,7 +67,10 @@ impl Start {
                 videos,
                 audio,
                 &self.staging,
-                &crate::render::Settings::default(),
+                &crate::render::Settings {
+                    size: live.aspect.canvas(),
+                    ..crate::render::Settings::default()
+                },
                 &self.progress,
             ),
             Work::Preview(project, preview) => crate::render::preview_range(
@@ -349,8 +352,9 @@ impl Agents {
         }
         let context_us = number("context_us").unwrap_or(0).min(MAX_CONTEXT_US);
         let width = (number("width").unwrap_or(480).clamp(64, 960) as u32) & !1;
-        let height = ((width * 9 / 16) & !1).max(2);
         let snapshot = snapshot(arguments, session)?;
+        let canvas = snapshot.aspect.canvas();
+        let height = ((width * canvas.1 / canvas.0) & !1).max(2);
         let solo = sound_track(arguments, &snapshot)?;
         let picture = arguments["format"].as_str() != Some("wav");
         let (job, _) = self

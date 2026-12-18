@@ -66,7 +66,8 @@ pub fn call(
         let size = |key: &str, default: u32, most: u32| {
             let width =
                 (arguments[key].as_u64().unwrap_or(u64::from(default)) as u32).clamp(32, most) & !1;
-            (width, (width * 9 / 16) & !1)
+            let (w, h) = project.aspect.canvas();
+            (width, (width * h / w) & !1)
         };
         let mut answer = if name == "get_frames" {
             frames(

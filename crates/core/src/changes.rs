@@ -451,6 +451,12 @@ fn project_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
     if before.caption_style != after.caption_style {
         what.push("Changed the caption style".to_owned());
     }
+    if before.aspect != after.aspect {
+        what.push(format!(
+            "Reframed the cut as {}",
+            after.aspect.name().to_lowercase()
+        ));
+    }
     if before.caption_corrections != after.caption_corrections {
         what.push("Corrected caption wording".to_owned());
     }

@@ -219,6 +219,8 @@ fn project_json(project: &Project) -> Value {
         "id": project.id,
         "title": project.title,
         "duration_us": project.duration_us(),
+        "aspect": project.aspect,
+        "canvas": project.aspect.canvas(),
         "tracks": project.tracks.iter().map(track_json).collect::<Vec<_>>(),
         "scenes": project.scenes.iter().map(scene_json).collect::<Vec<_>>(),
         "cast": project.cast.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>(),

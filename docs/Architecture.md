@@ -127,6 +127,22 @@ The Projects page lists the cuts: Save as new cut forks the open one under a new
 it, Open switches, Remove deletes an alternate (never the main or open cut) along with media
 files that no other cut or checkpoint uses.
 
+**Output shapes.** Each cut has an `aspect` (schema 21): landscape 1920 × 1080, portrait
+1080 × 1920 or square 1080 × 1080. Preview, export, range previews and agents' frames all compose at
+that canvas (or a scaled copy of it). The `reframe` command, in `core::reframe`, moves a cut to
+another shape: a full-frame picture (no crop, covering the old canvas) is scaled to cover the new
+one with 2% overscan, since frames round pictures to even pixels, and slid within reach to centre
+the union of its camera focus targets, or what it showed before when it has none; picture in
+picture keeps its placement. Every camera move's focus is carried through the source picture into
+the new canvas; one that no longer fits whole is kept to its visible part and its clip gets
+`check_framing`, which the edit check reports as `framing` and the Shape panel lists, until a
+`clip_picture`, `set_camera` or `camera_focus` on that clip settles it. The command carries picture
+sizes by asset; Studio and the MCP handler fill in those of videos it has read, and stills are taken
+to be the shape of the old canvas. Shape in the project panel forks the open cut as "<title> ·
+Portrait" and reframes the copy, so the original composition stays as it was and one undo returns
+the copy to it. Burned-in captions keep 10% side margins everywhere; tall frames keep 10% from the
+top and 18% from the bottom, clear of the controls phones lay over video.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.

@@ -34,6 +34,8 @@ pub enum Check {
     AbruptCut,
     FlashFrame,
     CaptionSpeed,
+    /// A camera focus target no longer fits the cut's shape.
+    Framing,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -70,6 +72,7 @@ impl Project {
         self.overruns(&mut found);
         self.cuts(&mut found);
         self.caption_speed(&mut found);
+        self.framing(&mut found);
         for finding in &mut found {
             if let Some(scene) = self.scene_at(finding.start_us) {
                 finding.scene = Some(scene.id);
@@ -295,6 +298,27 @@ impl Project {
                     ));
                 }
             }
+        }
+    }
+
+    /// Clips whose focus targets were cut off when the cut was reframed.
+    fn framing(&self, found: &mut Vec<Finding>) {
+        for (_, _, start, end) in self.framing_to_check() {
+            found.push(Self::finding(
+                Check::Framing,
+                Severity::Warning,
+                (start, end),
+                format!(
+                    "A camera focus no longer fits the {} frame; adjust this clip's framing.",
+                    self.aspect.name().to_lowercase()
+                ),
+                Measurement {
+                    name: "focus targets cut off",
+                    value: 1.,
+                    limit: 0.,
+                    unit: "clips",
+                },
+            ));
         }
     }
 

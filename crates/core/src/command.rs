@@ -54,6 +54,14 @@ pub enum Command {
         clip: Uuid,
         gain_db: f32,
     },
+    /// Makes the cut for another output shape: full-frame pictures fill it around their focus
+    /// targets and camera moves follow. `sources` gives picture sizes in pixels by asset; Studio
+    /// fills in any it knows, and a missing one is taken to be the shape of the old canvas.
+    Reframe {
+        aspect: crate::reframe::Aspect,
+        #[serde(default)]
+        sources: std::collections::BTreeMap<Uuid, [u32; 2]>,
+    },
     /// Names and colours one clip; `None` clears either. Split halves and copies keep them.
     ClipLabel {
         track: Uuid,
@@ -534,7 +542,11 @@ impl Project {
             | Command::Redact { .. }
             | Command::ClipSpeed { .. }
             | Command::ClipPicture { .. }
-            | Command::ClipLabel { .. }) => self.apply_picture(command)?,
+            | Command::ClipLabel { .. }) => {
+                self.apply_picture(command.clone())?;
+                self.framing_adjusted(&command);
+            }
+            Command::Reframe { aspect, sources } => self.reframe(aspect, &sources)?,
             Command::Fades {
                 track,
                 clip,

@@ -9,7 +9,7 @@ use crate::store;
 use cueframe_core::Command;
 use serde_json::{Value, json};
 
-const COMMANDS: &str = "Each command is an object with a \"command\" name and its fields; IDs are strings and times are microseconds. Clips: split {track, clip, at_us, right?}, trim {track, clip, start_us, end_us}, move {track, clip, to, start_us}, delete {track, clip}, clip_label {track, clip, label?, color?: red|orange|yellow|green|teal|blue|purple|pink} (absent clears; split halves and scene copies keep it), clip_speed {track, clip, speed} (0.25–4; linked clips follow, the clip keeps its source so its length changes; refused if it would collide or pass the source end), clip_picture {track, clip, picture: {x, y, scale, crop: {left, top, right, bottom}}} (picture clips; x and y offset the centre by fractions of the canvas, −1…1; scale 0.1–4; crop fractions of each edge, at most 0.9 per axis), link {clips:[{track, clip}]}, unlink {track, clip}, camera_focus {track, clip, focus: {x, y, width, height}, zoom, dim?, start_us, end_us} (picture clips; focus in canvas fractions from the upper left; zoom 1–3, 1 only highlights; dim 0–0.8 darkens outside the focus; eases in from start_us, holds and is back to full frame at end_us, at least 0.3 s inside the clip; refused if it overlaps another move), set_camera {track, clip, moves} (replaces a clip's moves as get_camera lists them but in source time; [] clears them), redact {track, clip, area: {x, y, width, height}, start_us, end_us} (hides an area, in fractions of the source picture, behind an opaque box in every frame, export and preview; up to 16 per clip), set_masks {track, clip, masks: [{start_us, end_us, keys: [{at_us, area}]}]} (source time; replaces them, [] shows everything), ripple_delete {start_us, end_us, tracks?}, lift_range {start_us, end_us} (removes and leaves the gap), move_range {start_us, end_us, to_us} (moves a range on every lane; refused if it crosses a scene edge). Captions: caption_text {key, text?} (key from get_captions; no text clears the correction), caption_style {style: {burn_in, preset: clean|boxed|large, position: bottom|top}}, apply_brand {style: {name, captions: {burn_in, preset, position}, brand: {font?, background: [r, g, b], motion: linear|smooth|glide|still}}} (caption treatment, caption font, canvas colour and easing for new camera moves in one step; a font that is not installed falls back when drawn). Mix: clip_gain {track, clip, gain_db}, fades {track, clip, fade_in_us, fade_out_us}, track_gain {track, gain_db}, mute {track, muted}, ducking {track, duck_db?} (music only: dip by -3 to -30 dB while unmuted narration or recordings are audible; absent turns it off), track_effects {track, effects?: {preset: clean|podcast|broadcast|music_bed, order: [cleanup|equalizer|compressor|limiter]}} (absent returns to the tone knobs). Tracks: add_track {kind, name, id?}, rename_track {track, name}, reorder_track {track, index}. Scenes: add_scene {name, start_us, end_us, id?}, rename_scene {scene, name}, resize_scene {scene, start_us, end_us}, split_scene {scene, at_us, right?}, remove_scene {scene}, move_scene {scene, index}, duplicate_scene {scene, id?}, fit_scene {scene} (speeds the scene's footage and linked sound up to 1.5× or down to 0.75× so it ends 0.5 s after its last narration, trimming the footage's end if 1.5× is not enough; refused if narration crosses the scene edge or footage is too short; get_scene shows the plan as fit), scene_transition {scene, transition?: {kind: dissolve|fade_black, duration_us (100000–2000000), audio}} (entering the scene, centred on its start; absent is a cut; short scenes shorten it; audio fades sound that ends or starts there). Pass your own new UUID as right or id to refer to what a step creates in later steps.";
+const COMMANDS: &str = "Each command is an object with a \"command\" name and its fields; IDs are strings and times are microseconds. Clips: split {track, clip, at_us, right?}, trim {track, clip, start_us, end_us}, move {track, clip, to, start_us}, delete {track, clip}, clip_label {track, clip, label?, color?: red|orange|yellow|green|teal|blue|purple|pink} (absent clears; split halves and scene copies keep it), clip_speed {track, clip, speed} (0.25–4; linked clips follow, the clip keeps its source so its length changes; refused if it would collide or pass the source end), clip_picture {track, clip, picture: {x, y, scale, crop: {left, top, right, bottom}}} (picture clips; x and y offset the centre by fractions of the canvas, −1…1; scale 0.1–4; crop fractions of each edge, at most 0.9 per axis), link {clips:[{track, clip}]}, unlink {track, clip}, camera_focus {track, clip, focus: {x, y, width, height}, zoom, dim?, start_us, end_us} (picture clips; focus in canvas fractions from the upper left; zoom 1–3, 1 only highlights; dim 0–0.8 darkens outside the focus; eases in from start_us, holds and is back to full frame at end_us, at least 0.3 s inside the clip; refused if it overlaps another move), set_camera {track, clip, moves} (replaces a clip's moves as get_camera lists them but in source time; [] clears them), redact {track, clip, area: {x, y, width, height}, start_us, end_us} (hides an area, in fractions of the source picture, behind an opaque box in every frame, export and preview; up to 16 per clip), set_masks {track, clip, masks: [{start_us, end_us, keys: [{at_us, area}]}]} (source time; replaces them, [] shows everything), ripple_delete {start_us, end_us, tracks?}, lift_range {start_us, end_us} (removes and leaves the gap), move_range {start_us, end_us, to_us} (moves a range on every lane; refused if it crosses a scene edge). Captions: caption_text {key, text?} (key from get_captions; no text clears the correction), caption_style {style: {burn_in, preset: clean|boxed|large, position: bottom|top}}, apply_brand {style: {name, captions: {burn_in, preset, position}, brand: {font?, background: [r, g, b], motion: linear|smooth|glide|still}}} (caption treatment, caption font, canvas colour and easing for new camera moves in one step; a font that is not installed falls back when drawn). Mix: clip_gain {track, clip, gain_db}, fades {track, clip, fade_in_us, fade_out_us}, track_gain {track, gain_db}, mute {track, muted}, ducking {track, duck_db?} (music only: dip by -3 to -30 dB while unmuted narration or recordings are audible; absent turns it off), track_effects {track, effects?: {preset: clean|podcast|broadcast|music_bed, order: [cleanup|equalizer|compressor|limiter]}} (absent returns to the tone knobs). Tracks: add_track {kind, name, id?}, rename_track {track, name}, reorder_track {track, index}. Scenes: add_scene {name, start_us, end_us, id?}, rename_scene {scene, name}, resize_scene {scene, start_us, end_us}, split_scene {scene, at_us, right?}, remove_scene {scene}, move_scene {scene, index}, duplicate_scene {scene, id?}, fit_scene {scene} (speeds the scene's footage and linked sound up to 1.5× or down to 0.75× so it ends 0.5 s after its last narration, trimming the footage's end if 1.5× is not enough; refused if narration crosses the scene edge or footage is too short; get_scene shows the plan as fit), scene_transition {scene, transition?: {kind: dissolve|fade_black, duration_us (100000–2000000), audio}} (entering the scene, centred on its start; absent is a cut; short scenes shorten it; audio fades sound that ends or starts there). Shape: reframe {aspect: landscape|portrait|square} (full-frame pictures fill the new shape around their camera focus targets and camera moves follow; picture in picture keeps its place; a clip whose targets no longer fit is reported by check_edit as framing until its picture or camera changes; Studio fills in picture sizes). Pass your own new UUID as right or id to refer to what a step creates in later steps.";
 
 pub fn tools(handle: &Value) -> Vec<Value> {
     let schema = |properties: Value, required: &[&str]| {
@@ -77,7 +77,10 @@ fn session_error(error: SessionError) -> ToolError {
     })
 }
 
-fn commands(arguments: &Value) -> Result<Vec<Command>, ToolError> {
+fn commands(
+    arguments: &Value,
+    videos: &std::collections::HashMap<uuid::Uuid, std::sync::Arc<crate::video::VideoInfo>>,
+) -> Result<Vec<Command>, ToolError> {
     let list = arguments["commands"]
         .as_array()
         .filter(|list| !list.is_empty())
@@ -86,6 +89,7 @@ fn commands(arguments: &Value) -> Result<Vec<Command>, ToolError> {
         .enumerate()
         .map(|(index, command)| {
             serde_json::from_value(command.clone())
+                .map(|command| crate::compose::with_sources(command, videos))
                 .map_err(|e| ToolError(format!("Step {index} is not a command Studio knows: {e}")))
         })
         .collect()
@@ -118,6 +122,7 @@ pub fn call(
     name: &str,
     arguments: &Value,
     session: &mut Session,
+    videos: &std::collections::HashMap<uuid::Uuid, std::sync::Arc<crate::video::VideoInfo>>,
 ) -> Option<Result<Value, ToolError>> {
     let agent = Actor::Agent;
     let result = match name {
@@ -125,7 +130,7 @@ pub fn call(
             let expected = arguments["expected_revision"]
                 .as_u64()
                 .ok_or_else(|| ToolError("Pass expected_revision.".into()))?;
-            let steps = commands(arguments)?;
+            let steps = commands(arguments, videos)?;
             let results = if arguments.get("draft").is_some_and(|d| !d.is_null()) {
                 let draft = uuid(arguments, "draft")?;
                 let results = session
@@ -219,6 +224,7 @@ pub fn call(
 mod tests {
     use super::*;
     use cueframe_core::{Clip, Media, Project};
+    use std::collections::HashMap;
     use uuid::Uuid;
 
     const S: u64 = 1_000_000;
@@ -259,10 +265,14 @@ mod tests {
                 { "command": "move_scene", "scene": first, "index": 1 }
             ]
         });
-        let answer = call("apply_edits", &edits, &mut session).unwrap().unwrap();
+        let answer = call("apply_edits", &edits, &mut session, &HashMap::new())
+            .unwrap()
+            .unwrap();
         assert_eq!(answer["results"][0]["created"][0], json!(right));
         assert_eq!(session.project().scenes[1].id, first);
-        call("undo", &json!({}), &mut session).unwrap().unwrap();
+        call("undo", &json!({}), &mut session, &HashMap::new())
+            .unwrap()
+            .unwrap();
         assert_eq!(session.project(), &project);
     }
 
@@ -270,13 +280,14 @@ mod tests {
     fn a_stale_batch_conflicts_and_changes_neither_draft_nor_live_work() {
         let (project, track, _, _) = project();
         let mut session = Session::in_memory(project.clone());
-        let draft = call("create_draft", &json!({}), &mut session)
+        let draft = call("create_draft", &json!({}), &mut session, &HashMap::new())
             .unwrap()
             .unwrap()["draft"]
             .clone();
         let mute = json!([{ "command": "mute", "track": track, "muted": true }]);
         let stale_draft = json!({ "draft": draft, "expected_revision": 7, "commands": mute });
-        let Err(ToolError(conflict)) = call("apply_edits", &stale_draft, &mut session).unwrap()
+        let Err(ToolError(conflict)) =
+            call("apply_edits", &stale_draft, &mut session, &HashMap::new()).unwrap()
         else {
             panic!("a stale draft batch must conflict");
         };
@@ -286,11 +297,15 @@ mod tests {
 
         // Suggest cannot touch live work at all, stale or not.
         let live = json!({ "expected_revision": session.revision(), "commands": mute });
-        assert!(call("apply_edits", &live, &mut session).unwrap().is_err());
+        assert!(
+            call("apply_edits", &live, &mut session, &HashMap::new())
+                .unwrap()
+                .is_err()
+        );
         session.set_access(Access::Edit);
         let stale_live = json!({ "expected_revision": 0, "commands": mute });
         assert!(
-            call("apply_edits", &stale_live, &mut session)
+            call("apply_edits", &stale_live, &mut session, &HashMap::new())
                 .unwrap()
                 .is_err()
         );
@@ -302,7 +317,7 @@ mod tests {
         let (project, track, clip, [first, _]) = project();
         let mut session = Session::in_memory(project);
         session.set_access(Access::Edit);
-        let draft = call("create_draft", &json!({}), &mut session)
+        let draft = call("create_draft", &json!({}), &mut session, &HashMap::new())
             .unwrap()
             .unwrap()["draft"]
             .clone();
@@ -313,7 +328,10 @@ mod tests {
                 .revision;
             let batch =
                 json!({ "draft": draft, "expected_revision": revision, "commands": commands });
-            call("apply_edits", &batch, session).unwrap().unwrap()["proposal"].clone()
+            call("apply_edits", &batch, session, &HashMap::new())
+                .unwrap()
+                .unwrap()["proposal"]
+                .clone()
         };
         let gain = propose(
             json!([{ "command": "clip_gain", "track": track, "clip": clip, "gain_db": -4.0 }]),
@@ -324,17 +342,32 @@ mod tests {
             &mut session,
         );
         let decide = |proposal: &Value, decision: &str| json!({ "draft": draft, "proposal": proposal, "decision": decision, "note": "Shorter name" });
-        call("decide_proposal", &decide(&rename, "accept"), &mut session)
-            .unwrap()
-            .unwrap();
-        call("decide_proposal", &decide(&gain, "revise"), &mut session)
-            .unwrap()
-            .unwrap();
+        call(
+            "decide_proposal",
+            &decide(&rename, "accept"),
+            &mut session,
+            &HashMap::new(),
+        )
+        .unwrap()
+        .unwrap();
+        call(
+            "decide_proposal",
+            &decide(&gain, "revise"),
+            &mut session,
+            &HashMap::new(),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(session.project().scenes[0].name, "Opening");
         assert!(session.project().tracks[1].clips[0].gain_db.abs() < f32::EPSILON);
-        let read = call("get_draft", &json!({ "draft": draft }), &mut session)
-            .unwrap()
-            .unwrap();
+        let read = call(
+            "get_draft",
+            &json!({ "draft": draft }),
+            &mut session,
+            &HashMap::new(),
+        )
+        .unwrap()
+        .unwrap();
         let statuses: Vec<(&str, Value)> = read["proposals"]
             .as_array()
             .unwrap()
