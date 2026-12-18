@@ -323,10 +323,12 @@ mod tests {
         assert_eq!(listed[0].name, "Before cuts");
         let restored = load_checkpoint(&dir, saved.id, session.project()).unwrap();
         let revision = session.revision();
-        session.restore(restored).unwrap();
+        session
+            .restore(crate::session::Actor::Person, restored)
+            .unwrap();
         assert_eq!(session.project(), &project);
         assert_eq!(session.revision(), revision + 1);
-        assert!(session.undo());
+        assert!(session.undo(crate::session::Actor::Person).unwrap());
         assert_eq!(session.project().title, "Changed");
         std::fs::remove_dir_all(dir).unwrap();
     }

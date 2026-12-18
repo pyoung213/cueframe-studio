@@ -302,11 +302,16 @@ impl Agents {
                     "handle": handle,
                     "project": { "id": project.id, "title": project.title },
                     "revision": session.revision(),
+                    "access": session.access().to_string(),
                 }))
             }
             "get_revision" => {
                 self.check(connection, arguments, session)?;
-                Ok(json!({ "revision": session.revision(), "project_id": project.id }))
+                Ok(json!({
+                    "revision": session.revision(),
+                    "project_id": project.id,
+                    "access": session.access().to_string(),
+                }))
             }
             other => {
                 self.check(connection, arguments, session)?;

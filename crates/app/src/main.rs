@@ -160,6 +160,7 @@ enum Message {
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
     Agent(mcp::Event),
+    AgentAccess(session::Access),
     Dismiss,
     Close,
 }
@@ -313,7 +314,9 @@ impl Studio {
                 let restored =
                     store::load_checkpoint(self.session.dir(), id, self.session.project())
                         .and_then(|project| {
-                            self.session.restore(project).map_err(|e| e.to_string())
+                            self.session
+                                .restore(session::Actor::Person, project)
+                                .map_err(|e| e.to_string())
                         });
                 match restored {
                     Ok(()) => {
@@ -394,13 +397,13 @@ impl Studio {
                 }
             }
             Message::Undo => {
-                if self.session.undo() {
+                if self.session.undo(session::Actor::Person) == Ok(true) {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
             }
             Message::Redo => {
-                if self.session.redo() {
+                if self.session.redo(session::Actor::Person) == Ok(true) {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
@@ -519,6 +522,7 @@ impl Studio {
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Agent(event) => return self.agent(event),
+            Message::AgentAccess(access) => self.session.set_access(access),
             Message::Close => {
                 engine::stop();
                 mcp::forget();
@@ -1130,6 +1134,18 @@ impl Studio {
                 stat("Tracks", self.session.project().tracks.len().to_string()),
                 stat("Voices", self.voices.profiles.len().to_string()),
                 Space::new().height(Length::Fill),
+                style::label("AGENT ACCESS"),
+                session::Access::ALL
+                    .into_iter()
+                    .fold(row![].spacing(4), |row, access| {
+                        row.push(
+                            button(text(access.to_string()).size(11))
+                                .padding([3, 8])
+                                .style(style::chip(self.session.access() == access))
+                                .on_press(Message::AgentAccess(access)),
+                        )
+                    }),
+                Space::new().height(10),
                 row![
                     text("●").size(10).color(dot),
                     text(status).size(11).color(style::MUTED)

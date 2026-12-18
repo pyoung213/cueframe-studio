@@ -20,8 +20,47 @@ pub struct Change {
     pub save_error: Option<String>,
 }
 
+/// What agents may do, set by the person in Studio. Each level includes the ones before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Access {
+    /// Read the project only.
+    Review,
+    /// Read, and make or change drafts the person reviews.
+    #[default]
+    Suggest,
+    /// Change live work, undo, restore, promote drafts and export.
+    Edit,
+}
+
+impl Access {
+    pub const ALL: [Self; 3] = [Self::Review, Self::Suggest, Self::Edit];
+}
+
+impl std::fmt::Display for Access {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Review => "Review",
+            Self::Suggest => "Suggest",
+            Self::Edit => "Edit",
+        })
+    }
+}
+
+/// Who asks for a change. The person at the keyboard may do anything; agents are held to the
+/// access level the person chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Actor {
+    Person,
+    Agent,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum SessionError {
+    /// The agent's access level does not allow this.
+    Denied {
+        needed: Access,
+        granted: Access,
+    },
     /// The caller edited from an older revision; nothing changed.
     Stale {
         expected: u64,
@@ -38,6 +77,10 @@ impl std::fmt::Display for SessionError {
             Self::Stale { expected, current } => write!(
                 f,
                 "The project changed since revision {expected}; it is now at {current}. Read it again and retry."
+            ),
+            Self::Denied { needed, granted } => write!(
+                f,
+                "Agents have {granted} access in Cueframe Studio; this needs {needed}. Ask the person to change Agent access."
             ),
             Self::Edit(error) => error.fmt(f),
             Self::Batch(error) => error.fmt(f),
@@ -73,6 +116,7 @@ pub struct Session {
     subscribers: Vec<mpsc::Sender<Change>>,
     save: Save,
     drafts: std::collections::HashMap<uuid::Uuid, Draft>,
+    access: Access,
 }
 
 impl Session {
@@ -93,6 +137,7 @@ impl Session {
             subscribers: Vec::new(),
             save,
             drafts: std::collections::HashMap::new(),
+            access: Access::default(),
         }
     }
 
@@ -141,6 +186,26 @@ impl Session {
         self.announce();
     }
 
+    pub fn access(&self) -> Access {
+        self.access
+    }
+
+    /// Changes what agents may do. Takes effect for every connection and pending job at once.
+    pub fn set_access(&mut self, access: Access) {
+        self.access = access;
+    }
+
+    /// Checks that `actor` may do something that needs `needed`.
+    pub fn allow(&self, actor: Actor, needed: Access) -> Result<(), SessionError> {
+        if actor == Actor::Agent && self.access < needed {
+            return Err(SessionError::Denied {
+                needed,
+                granted: self.access,
+            });
+        }
+        Ok(())
+    }
+
     fn check(&self, expected: Option<u64>) -> Result<(), SessionError> {
         match expected {
             Some(expected) if expected != self.revision => Err(SessionError::Stale {
@@ -178,9 +243,11 @@ impl Session {
     /// Applies commands in order as one change and one undo step, or none of them.
     pub fn apply_batch(
         &mut self,
+        actor: Actor,
         expected: Option<u64>,
         commands: Vec<Command>,
     ) -> Result<Vec<CommandResult>, SessionError> {
+        self.allow(actor, Access::Edit)?;
         self.check(expected)?;
         self.finish_gesture();
         let mut draft = self.project.clone();
@@ -191,7 +258,8 @@ impl Session {
     }
 
     /// Starts a draft from the live project as it is now.
-    pub fn fork_draft(&mut self) -> uuid::Uuid {
+    pub fn fork_draft(&mut self, actor: Actor) -> Result<uuid::Uuid, SessionError> {
+        self.allow(actor, Access::Suggest)?;
         self.finish_gesture();
         let id = uuid::Uuid::new_v4();
         self.drafts.insert(
@@ -202,7 +270,7 @@ impl Session {
                 project: self.project.clone(),
             },
         );
-        id
+        Ok(id)
     }
 
     pub fn draft(&self, id: uuid::Uuid) -> Option<&Draft> {
@@ -213,10 +281,12 @@ impl Session {
     /// revision and file are untouched.
     pub fn edit_draft(
         &mut self,
+        actor: Actor,
         id: uuid::Uuid,
         expected: Option<u64>,
         commands: Vec<Command>,
     ) -> Result<Vec<CommandResult>, SessionError> {
+        self.allow(actor, Access::Suggest)?;
         let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
         if let Some(expected) = expected
             && expected != draft.revision
@@ -234,13 +304,15 @@ impl Session {
         Ok(results)
     }
 
-    pub fn discard_draft(&mut self, id: uuid::Uuid) -> bool {
-        self.drafts.remove(&id).is_some()
+    pub fn discard_draft(&mut self, actor: Actor, id: uuid::Uuid) -> Result<bool, SessionError> {
+        self.allow(actor, Access::Suggest)?;
+        Ok(self.drafts.remove(&id).is_some())
     }
 
     /// Makes a draft live as one undoable change. If live work changed since the draft was
     /// forked, nothing happens and the draft is kept so it can be reviewed or redone.
-    pub fn promote_draft(&mut self, id: uuid::Uuid) -> Result<(), SessionError> {
+    pub fn promote_draft(&mut self, actor: Actor, id: uuid::Uuid) -> Result<(), SessionError> {
+        self.allow(actor, Access::Edit)?;
         self.finish_gesture();
         let draft = self.drafts.get(&id).ok_or(SessionError::NoDraft(id))?;
         if draft.base != self.revision {
@@ -256,7 +328,8 @@ impl Session {
     }
 
     /// Replaces the project with a checkpoint of it, as one undoable change.
-    pub fn restore(&mut self, checkpoint: Project) -> Result<(), SessionError> {
+    pub fn restore(&mut self, actor: Actor, checkpoint: Project) -> Result<(), SessionError> {
+        self.allow(actor, Access::Edit)?;
         if checkpoint.id != self.project.id {
             return Err(SessionError::Edit(EditError::Invalid(
                 "That checkpoint belongs to another project.".into(),
@@ -286,26 +359,29 @@ impl Session {
         }
     }
 
-    pub fn undo(&mut self) -> bool {
+    /// Steps back one change. Returns whether there was one.
+    pub fn undo(&mut self, actor: Actor) -> Result<bool, SessionError> {
+        self.allow(actor, Access::Edit)?;
         self.finish_gesture();
         let Some(previous) = self.history.pop() else {
-            return false;
+            return Ok(false);
         };
         self.future
             .push(std::mem::replace(&mut self.project, previous));
         self.persist();
-        true
+        Ok(true)
     }
 
-    pub fn redo(&mut self) -> bool {
+    pub fn redo(&mut self, actor: Actor) -> Result<bool, SessionError> {
+        self.allow(actor, Access::Edit)?;
         self.finish_gesture();
         let Some(next) = self.future.pop() else {
-            return false;
+            return Ok(false);
         };
         self.history
             .push(std::mem::replace(&mut self.project, next));
         self.persist();
-        true
+        Ok(true)
     }
 
     fn commit(&mut self, before: Project) {
@@ -381,6 +457,7 @@ mod tests {
         let start = session.revision();
         session
             .apply_batch(
+                Actor::Person,
                 Some(start),
                 vec![
                     Command::Split {
@@ -400,7 +477,7 @@ mod tests {
         };
         assert_eq!(first.try_iter().collect::<Vec<_>>(), vec![expected.clone()]);
         assert_eq!(second.try_iter().collect::<Vec<_>>(), vec![expected]);
-        assert!(session.undo());
+        assert!(session.undo(Actor::Person).unwrap());
         assert_eq!(session.project().tracks[1].clips.len(), 1);
     }
 
@@ -411,7 +488,7 @@ mod tests {
         session
             .apply(Some(seen), Command::Mute { track, muted: true })
             .unwrap();
-        session.undo();
+        session.undo(Actor::Person).unwrap();
         let before = session.project().clone();
         let stale = session.apply(Some(seen + 1), Command::Mute { track, muted: true });
         assert!(matches!(stale, Err(SessionError::Stale { .. })));
@@ -439,9 +516,14 @@ mod tests {
         let (mut session, track, clip) = session(counted);
         let live = session.project().clone();
         let revision = session.revision();
-        let draft = session.fork_draft();
+        let draft = session.fork_draft(Actor::Person).unwrap();
         session
-            .edit_draft(draft, Some(1), vec![Command::Delete { track, clip }])
+            .edit_draft(
+                Actor::Person,
+                draft,
+                Some(1),
+                vec![Command::Delete { track, clip }],
+            )
             .unwrap();
         assert_eq!(session.project(), &live);
         assert_eq!((session.revision(), SAVES.get()), (revision, 0));
@@ -450,27 +532,32 @@ mod tests {
             0
         );
 
-        session.promote_draft(draft).unwrap();
+        session.promote_draft(Actor::Person, draft).unwrap();
         assert_eq!(session.project().tracks[1].clips.len(), 0);
         assert_eq!(SAVES.get(), 1);
         assert!(session.draft(draft).is_none());
-        assert!(session.undo());
+        assert!(session.undo(Actor::Person).unwrap());
         assert_eq!(session.project(), &live);
     }
 
     #[test]
     fn a_live_edit_blocks_promotion_and_keeps_the_draft() {
         let (mut session, track, clip) = session(counted);
-        let draft = session.fork_draft();
+        let draft = session.fork_draft(Actor::Person).unwrap();
         session
-            .edit_draft(draft, None, vec![Command::Delete { track, clip }])
+            .edit_draft(
+                Actor::Person,
+                draft,
+                None,
+                vec![Command::Delete { track, clip }],
+            )
             .unwrap();
         session
             .apply(None, Command::Mute { track, muted: true })
             .unwrap();
         let live = session.project().clone();
         assert!(matches!(
-            session.promote_draft(draft),
+            session.promote_draft(Actor::Person, draft),
             Err(SessionError::Stale { .. })
         ));
         assert_eq!(session.project(), &live);
@@ -478,8 +565,43 @@ mod tests {
             session.draft(draft).unwrap().project.tracks[1].clips.len(),
             0
         );
-        let stale = session.edit_draft(draft, Some(1), vec![]);
+        let stale = session.edit_draft(Actor::Person, draft, Some(1), vec![]);
         assert!(matches!(stale, Err(SessionError::Stale { .. })));
+    }
+
+    fn denied<T>(result: Result<T, SessionError>) -> bool {
+        matches!(result, Err(SessionError::Denied { .. }))
+    }
+
+    #[test]
+    fn agents_are_held_to_the_access_the_person_chose() {
+        let (mut session, track, _) = session(counted);
+        let mute = || vec![Command::Mute { track, muted: true }];
+        assert_eq!(session.access(), Access::Suggest);
+        let draft = session.fork_draft(Actor::Agent).unwrap();
+        session
+            .edit_draft(Actor::Agent, draft, None, mute())
+            .unwrap();
+        assert!(denied(session.apply_batch(Actor::Agent, None, mute())));
+        assert!(denied(session.promote_draft(Actor::Agent, draft)));
+        assert!(denied(session.undo(Actor::Agent)));
+
+        session.set_access(Access::Review);
+        assert!(denied(session.edit_draft(
+            Actor::Agent,
+            draft,
+            None,
+            mute()
+        )));
+        assert!(denied(session.fork_draft(Actor::Agent)));
+        assert!(denied(session.allow(Actor::Agent, Access::Edit)));
+
+        session.set_access(Access::Edit);
+        session.apply_batch(Actor::Agent, None, mute()).unwrap();
+        session.set_access(Access::Review);
+        assert!(denied(session.redo(Actor::Agent)));
+        // The person is never limited.
+        assert!(session.undo(Actor::Person).unwrap());
     }
 
     #[test]
@@ -491,7 +613,7 @@ mod tests {
                 .unwrap();
         }
         session.finish_gesture();
-        assert!(session.undo());
+        assert!(session.undo(Actor::Person).unwrap());
         assert_eq!(session.project().tracks[1].gain_db, 0.0);
         assert!(!session.can_undo());
     }

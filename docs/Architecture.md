@@ -64,6 +64,14 @@ error) to each subscriber. An edit or batch that names an older revision than th
 refused as stale and changes nothing; the live editor passes no revision. Pages never mutate the
 project directly.
 
+**Agent access.** The sidebar's Agent access sets what agents may do for every connection at
+once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
+also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.
+The session enforces it: each agent-reachable mutation takes an `Actor` and calls `allow`
+before touching anything, and agent jobs and exports call `allow` again before they publish, so
+lowering access stops work already under way. The person at the keyboard is never limited.
+`connect` and `get_revision` report the current level.
+
 **Drafts.** `fork_draft` copies the live project at the current revision into an in-memory
 draft with its own revision. Batches applied to a draft never touch the live project, its
 history, revision, file or playback, and are not autosaved. Discard drops it. Promote replaces
