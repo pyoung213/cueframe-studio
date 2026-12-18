@@ -146,7 +146,7 @@ impl Voices {
                 self.profiles.retain(|v| v.id != voice.id);
                 self.profiles.push(voice.clone());
                 self.rename = None;
-                self.notice = Some(format!("{} is ready to narrate.", voice.name));
+                self.notice = None;
                 Task::perform(engine::profiles(), Message::Profiles)
             }
             Message::Rename(id, name) => {
@@ -254,8 +254,8 @@ impl Voices {
             }
             Some(new_voice::Event::Done(kept)) => {
                 self.flow = None;
-                if let Some(voice) = kept {
-                    self.notice = Some(format!("{} is ready to narrate.", voice.name));
+                if kept.is_some() {
+                    self.notice = None;
                 }
                 Task::batch([task, Task::perform(engine::profiles(), Message::Profiles)])
             }

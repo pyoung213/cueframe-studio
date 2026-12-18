@@ -522,7 +522,7 @@ range applies the shared `lift_range` command. All are palette actions.
 the new-track chooser, a track being renamed, a clip (picked words and their sentence edits first,
 then the clip's volume, fades, link, script and track), a scene picked by its title in the story
 panel (rename, play, duplicate, remove the marker, move earlier or later) or, with nothing
-selected, the project (title, sound check, captions, agent access and voice engine). Selecting a
+selected, the inspector collapses. Selecting a
 clip clears a scene selection and the other way round; Esc or a click on an empty lane clears
 everything.
 
@@ -852,3 +852,5 @@ Sample review keeps the waveform mounted during transcription. Moving a handle i
 The audition stores one editable line and an optional conversation prompt. Editing moves current audio to the previous take and disables saving until a matching render succeeds.
 
 Session::open resets agent permissions to the default before announcing the new project.
+
+The editor allocates inspector width only during selection, review or recording. Settings uses a separate workspace and the existing project command handlers.

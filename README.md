@@ -169,3 +169,5 @@ Choose New voice to record or import audio. Trim a 5–30 second sample and choo
 Generate a single test line. Compare the preview with the original sample or the previous take. Expand Voice settings for pitch, supported delivery and pauses.
 
 Opening another project resets agent access to Suggest.
+
+Settings groups project format and access, captions, tools and the local engine. Select a clip or track for its inspector and press Escape to dismiss it.

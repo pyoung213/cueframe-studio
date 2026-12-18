@@ -90,7 +90,16 @@ enum Page {
     Media,
     Narration,
     Voices,
+    Settings(Section),
     Projects,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Project,
+    Captions,
+    Tools,
+    Engine,
 }
 
 /// On-device speech recognition's model.
@@ -1281,7 +1290,7 @@ impl Studio {
 
     fn navigate(&mut self, page: Page) {
         self.voices.stop_loop();
-        if self.page == Page::Voices || page == Page::Voices {
+        if self.page == Page::Voices || matches!(page, Page::Voices | Page::Settings(_)) {
             self.stop();
             if let Some(speaker) = &mut self.speaker {
                 speaker.preview = None;
@@ -1300,6 +1309,12 @@ impl Studio {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
+        if matches!(self.page, Page::Settings(_)) {
+            if matches!(key.as_ref(), Key::Named(Named::Escape)) {
+                self.navigate(Page::Editor);
+            }
+            return Task::none();
+        }
         if matches!(key.as_ref(), Key::Character("k")) && modifiers.command() {
             if self.palette.take().is_some() {
                 return Task::none();
@@ -1619,6 +1634,7 @@ impl Studio {
         self.dialogue = dialogue::Queue::default();
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
+        self.selection(Message::Deselect);
         self.session.open(dir, project);
         self.agents.jobs_mut().cancel_all();
         self.solo = None;
@@ -2329,14 +2345,14 @@ impl Studio {
             }
             BrandEdit::Save => {
                 let saved = self.session.project().brand_style(&self.style_name);
-                self.notice = Some(match store::save_style(&saved) {
+                self.notice = match store::save_style(&saved) {
                     Ok(()) => {
                         self.styles = store::styles();
                         self.style_name.clear();
-                        format!("Saved the style “{}”.", saved.name)
+                        None
                     }
-                    Err(error) => error,
-                });
+                    Err(error) => Some(error),
+                };
                 return Task::none();
             }
             BrandEdit::Preview(index) => {
@@ -3595,6 +3611,7 @@ impl Studio {
     fn view(&self) -> Element<'_, Message> {
         let page = match self.page {
             Page::Projects => self.projects(),
+            Page::Settings(section) => self.settings(section),
             Page::Voices => container(
                 container(
                     self.voices
@@ -3641,7 +3658,7 @@ impl Studio {
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
-        let editor = !matches!(self.page, Page::Voices | Page::Projects);
+        let editor = matches!(self.page, Page::Editor | Page::Narration | Page::Media);
         let bar = row![
             container(
                 button(
@@ -3695,6 +3712,11 @@ impl Studio {
                 );
             }
         }
+        actions = actions.push(
+            button(text("Settings").size(13))
+                .style(style::nav(matches!(self.page, Page::Settings(_))))
+                .on_press(Message::Page(Page::Settings(Section::Project))),
+        );
         let bar = bar.push(container(actions).align_right(Length::Fill));
         let mut header = column![bar];
         if editor && !self.session.drafts().is_empty() {
@@ -3808,7 +3830,7 @@ impl Studio {
                     )
                     .map(Message::Narration),
             ),
-            Page::Voices | Page::Editor | Page::Projects => return None,
+            Page::Settings(_) | Page::Voices | Page::Editor | Page::Projects => return None,
         };
         let panel = container(content)
             .width(width)
@@ -3819,13 +3841,10 @@ impl Studio {
 
     /// Agent access and the voice engine's state, shown with the project's settings.
     fn status_view(&self) -> Element<'_, Message> {
-        let (dot, status) = match &self.engine {
-            EngineState::Starting => (style::MUTED, "Voice engine starting…".to_owned()),
-            EngineState::Ready => (style::ACCENT, "Voice engine ready".to_owned()),
-            EngineState::Failed(error) => (style::DANGER, error.clone()),
-        };
         column![
-            text("Agent access").size(14).font(style::BOLD),
+            text("Agent access for this project")
+                .size(14)
+                .font(style::BOLD),
             session::Access::ALL
                 .into_iter()
                 .fold(row![].spacing(4), |row, access| {
@@ -3836,12 +3855,6 @@ impl Studio {
                             .on_press(Message::AgentAccess(access)),
                     )
                 }),
-            row![
-                text("●").size(10).color(dot),
-                text(status).size(11).color(style::MUTED)
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
         ]
         .extend(self.agents.waiting().map(|request| {
             row![
@@ -3994,11 +4007,21 @@ impl Studio {
         ];
         let main = Element::from(container(main).width(Length::Fill));
         let drawer = self.drawer();
+        let inspecting = self.review.is_some()
+            || self.take.is_some()
+            || self.adding_track
+            || self.track_editor.is_some()
+            || self.selected.is_some()
+            || self.scene.is_some();
         let shown = layout::panels(
+            inspecting,
             self.window_width,
             self.story_open,
             drawer.as_ref().map(|d| d.0),
         );
+        if inspecting && drawer.is_none() && !shown.inspector {
+            return container(self.inspector()).center_x(Length::Fill).into();
+        }
         let mut layout = row![];
         if let Some((_, drawer)) = drawer {
             layout = layout.push(drawer);
@@ -4279,40 +4302,100 @@ impl Studio {
         } else if let Some(panel) = self.scene_panel() {
             panel
         } else {
-            self.project_panel()
+            return Space::new().into();
+        };
+        let close = button("Close")
+            .style(style::nav(false))
+            .on_press(Message::Deselect);
+        let parts = if self.take.is_none() && self.review.is_none() {
+            column![container(close).align_right(Length::Fill), parts].spacing(8)
+        } else {
+            parts
         };
         container(scrollable(parts).height(Length::Fill))
-            .width(310)
+            .width(layout::INSPECTOR)
             .height(Length::Fill)
             .padding(18)
             .style(style::panel)
             .into()
     }
 
-    /// Nothing selected: the project's own settings.
-    fn project_panel(&self) -> iced::widget::Column<'_, Message> {
-        column![
-            text("Project").size(16).font(style::BOLD),
-            text_input("Title", &self.session.project().title)
-                .on_input(|t| Message::Adjust(Adjust::Title(t)))
-                .on_submit(Message::AdjustDone)
-                .padding(8),
-            style::label(format!(
-                "{} long · {} media",
-                style::time(self.session.project().duration_us()),
-                self.session.project().assets.len()
-            )),
-            style::label("Select a clip for volume and fades, or a lane name for track settings."),
-            self.shape_view(),
-            self.dub_view(),
-            self.sound_check_view(),
-            self.edit_check_view(),
-            self.suggestions_view(),
-            self.captions_view(),
-            self.brand_view(),
-            self.status_view(),
+    fn settings(&self, section: Section) -> Element<'_, Message> {
+        let tabs = [
+            (Section::Project, "Project"),
+            (Section::Captions, "Captions"),
+            (Section::Tools, "Tools"),
+            (Section::Engine, "Voice engine"),
         ]
-        .spacing(14)
+        .into_iter()
+        .fold(row![].spacing(10), |tabs, (target, label)| {
+            tabs.push(
+                button(label)
+                    .style(style::nav(target == section))
+                    .on_press(Message::Page(Page::Settings(target))),
+            )
+        });
+        let content = match section {
+            Section::Project => column![
+                text_input("Title", &self.session.project().title)
+                    .on_input(|title| Message::Adjust(Adjust::Title(title)))
+                    .on_submit(Message::AdjustDone)
+                    .padding(10),
+                self.shape_view(),
+                self.brand_view(),
+                self.status_view()
+            ],
+            Section::Captions => column![self.captions_view()],
+            Section::Tools => column![
+                self.dub_view(),
+                self.sound_check_view(),
+                self.edit_check_view(),
+                self.suggestions_view()
+            ],
+            Section::Engine => {
+                let status = match &self.engine {
+                    EngineState::Starting => "Starting…",
+                    EngineState::Ready => "Ready",
+                    EngineState::Failed(error) => error.as_str(),
+                };
+                let mut engine = column![
+                    style::heading("Local voice engine"),
+                    text(status),
+                    style::heading("Speech recognition")
+                ];
+                engine = match &self.speech {
+                    SpeechModel::Installed => engine.push(text("Whisper base installed")),
+                    SpeechModel::Installing => engine.push(text("Downloading Whisper base…")),
+                    SpeechModel::Missing | SpeechModel::Failed(_) => {
+                        if let SpeechModel::Failed(error) = &self.speech {
+                            engine = engine.push(text(error).color(style::WARNING));
+                        }
+                        engine.push(
+                            button(text(format!(
+                                "Download Whisper base ({})",
+                                speech::DOWNLOAD_SIZE
+                            )))
+                            .style(style::ghost)
+                            .on_press(Message::InstallSpeech),
+                        )
+                    }
+                };
+                engine
+            }
+        };
+        let body = column![
+            text("Settings").size(24).font(style::BOLD),
+            tabs.wrap(),
+            content.spacing(20)
+        ]
+        .spacing(24);
+        scrollable(
+            container(container(body).max_width(740))
+                .center_x(Length::Fill)
+                .padding(24),
+        )
+        .height(Length::Fill)
+        .into()
     }
 
     /// The selected scene: its name, span and the scene commands.
