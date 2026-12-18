@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 21);
+    assert_eq!(SCHEMA_VERSION, 22);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -701,9 +701,12 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .tracks
             .iter()
             .flat_map(|t| &t.clips)
-            .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
+            .all(|c| c.turn_id.is_none()
+                && c.label.is_none()
+                && c.color.is_none()
+                && c.camera.is_empty())
     );
-    for version in [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] {
+    for version in [9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -1512,4 +1515,38 @@ fn reframing_fills_the_new_shape_around_focus_targets_and_flags_ones_that_no_lon
     assert!(clip(&project, plain).picture.is_default());
     let saved = Project::from_json(&project.to_json().unwrap()).unwrap();
     assert_eq!(saved, project);
+}
+
+#[test]
+fn dialogue_replacements_are_atomic_and_cuts_keep_one_link() {
+    let mut project = Project::new("Dialogue");
+    let host = Speaker::new("Host".into(), Some("voice".into()));
+    project.set_speaker(host.clone()).unwrap();
+    let first = project
+        .add_turn(host.id, Performance::from_text("First"))
+        .unwrap();
+    let last = project
+        .add_turn(host.id, Performance::from_text("Last"))
+        .unwrap();
+    let audio = |duration| Asset {
+        id: Uuid::new_v4(),
+        kind: AssetKind::Audio,
+        name: "Take".into(),
+        file: "take.wav".into(),
+        duration_us: Some(duration),
+        sound: None,
+    };
+    project.render_turn(first, audio(S), S).unwrap();
+    project.render_turn(last, audio(S), 2 * S).unwrap();
+    let before = project.clone();
+    assert!(project.render_turn(first, audio(2 * S), 0).is_err());
+    assert_eq!(project, before);
+    project.render_turn(first, audio(S), 0).unwrap();
+    let (track, clip) = project.turn_clip(first).unwrap();
+    assert_eq!(clip.start_us, S);
+    project.split_clip(track, clip.id, S + S / 2).unwrap();
+    assert_eq!(
+        Project::from_json(&project.to_json().unwrap()).unwrap(),
+        project
+    );
 }

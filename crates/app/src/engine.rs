@@ -449,3 +449,27 @@ pub async fn rename_voice(id: String, name: String) -> Result<Profile, String> {
     .await
     .map_err(|error| error.to_string())
 }
+
+pub async fn cancel_generation(id: String) -> Result<(), String> {
+    send(reqwest::Client::new().post(format!("{BASE}/generate/{id}/cancel")))
+        .await
+        .map(drop)
+}
+
+pub async fn wait_audio(id: String) -> Result<Vec<u8>, String> {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let generation = generation(id.clone()).await?;
+        match generation.status.as_str() {
+            "completed" => {
+                return audio(id).await;
+            }
+            "failed" | "cancelled" | "canceled" => {
+                return Err(generation
+                    .error
+                    .unwrap_or_else(|| "Generation stopped. Try again.".into()));
+            }
+            _ => {}
+        }
+    }
+}

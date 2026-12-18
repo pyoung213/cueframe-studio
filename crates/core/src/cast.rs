@@ -123,6 +123,7 @@ impl Project {
             turn.performance.validate()?;
         }
         let mut lanes = HashSet::new();
+        let mut linked = HashSet::new();
         for track in &self.tracks {
             if let Some(id) = track.speaker_id
                 && (!speakers.contains(&id)
@@ -132,6 +133,13 @@ impl Project {
                 return invalid("A project speaker can own one narration lane.");
             }
             for clip in &track.clips {
+                if let Some(turn) = clip.turn_id
+                    && (!turns.contains(&turn)
+                        || !linked.insert(turn)
+                        || clip.performance.is_none())
+                {
+                    return invalid("A rendered turn needs a unique script link.");
+                }
                 if let Some(id) = clip.speaker_id
                     && (track.kind != TrackKind::Narration
                         || !speakers.contains(&id)
@@ -234,6 +242,7 @@ impl Project {
             take.id = original.id;
             take.start_us = original.start_us;
             take.speaker_id = original.speaker_id;
+            take.turn_id = original.turn_id;
             take.gain_db = original.gain_db;
             take.fade_in_us = original.fade_in_us.min(take.duration_us);
             take.fade_out_us = original.fade_out_us.min(take.duration_us - take.fade_in_us);
@@ -260,5 +269,70 @@ impl Project {
         let clip = next.insert_clip(lane, crate::Media::Audio, take)?;
         *self = next;
         Ok((lane, clip))
+    }
+}
+
+impl Project {
+    pub fn turn_clip(&self, turn: Uuid) -> Option<(Uuid, &crate::Clip)> {
+        self.tracks.iter().find_map(|lane| {
+            lane.clips
+                .iter()
+                .find(|clip| clip.turn_id == Some(turn))
+                .map(|clip| (lane.id, clip))
+        })
+    }
+
+    pub fn render_turn(
+        &mut self,
+        turn_id: Uuid,
+        asset: crate::Asset,
+        start: crate::Micros,
+    ) -> Result<crate::Micros, EditError> {
+        let Some(turn) = self.turns.iter().find(|turn| turn.id == turn_id) else {
+            return invalid("This turn is missing.");
+        };
+        let Some(voice_id) = self
+            .cast
+            .iter()
+            .find(|role| role.id == turn.speaker_id)
+            .and_then(|role| role.voice_id.clone())
+        else {
+            return invalid("Assign a voice to this speaker.");
+        };
+        if asset.kind != crate::AssetKind::Audio {
+            return invalid("Dialogue needs audio.");
+        }
+        let mut next = self.clone();
+        let mut take = crate::Clip::new(asset.id, start, 0, asset.duration_us.unwrap_or_default());
+        take.turn_id = Some(turn_id);
+        take.speaker_id = Some(turn.speaker_id);
+        take.performance = Some(turn.performance.clone());
+        take.voice_id = Some(voice_id);
+        next.add_asset(asset)?;
+        let target = if let Some((track, old)) = self.turn_clip(turn_id) {
+            if old.speaker_id == take.speaker_id {
+                Some((track, old.id))
+            } else {
+                next.remove_clip(track, old.id)?;
+                take.start_us = old.start_us;
+                take.id = old.id;
+                None
+            }
+        } else {
+            None
+        };
+        let at = target
+            .and_then(|_| self.turn_clip(turn_id))
+            .map_or(take.start_us, |(_, clip)| clip.start_us);
+        next.place_narration(take, target)?;
+        let (_, placed) = next
+            .turn_clip(turn_id)
+            .ok_or_else(|| EditError::Invalid("Missing rendered turn.".into()))?;
+        if placed.start_us != at {
+            return invalid("This turn overlaps a clip on the speaker lane.");
+        }
+        let end = placed.end_us();
+        *self = next;
+        Ok(end)
     }
 }

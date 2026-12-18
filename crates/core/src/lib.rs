@@ -36,7 +36,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 21;
+pub const SCHEMA_VERSION: u32 = 22;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -193,6 +193,8 @@ pub struct Clip {
     pub voice_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<Uuid>,
     /// Clips sharing a link move, split, trim and delete together. Schema 6 added it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Uuid>,
@@ -271,6 +273,7 @@ impl Clip {
             performance: None,
             voice_id: None,
             speaker_id: None,
+            turn_id: None,
             link: None,
             label: None,
             color: None,
@@ -597,6 +600,7 @@ impl Project {
         let left_duration = at_us - left.start_us;
         let mut right = left.clone();
         right.id = Uuid::new_v4();
+        right.turn_id = None;
         right.start_us = at_us;
         right.source_in_us = left.source_in_us + left.scaled(left_duration);
         right.duration_us = left.duration_us - left_duration;
@@ -771,7 +775,7 @@ impl Project {
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
-        // styles and 21 output shapes with framing to check; older projects have none of them.
+        // styles, 21 output shapes and 22 script links; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

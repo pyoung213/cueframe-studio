@@ -40,6 +40,7 @@ fn surviving(clip: &Clip, start: Micros, end: Micros) -> Vec<Clip> {
         let mut right = clip.clone();
         if s < start {
             right.id = Uuid::new_v4();
+            right.turn_id = None;
         }
         right.start_us = start;
         right.source_in_us = clip.source_in_us + clip.scaled(end - s);
@@ -260,6 +261,7 @@ impl Project {
                         let whole = piece.duration_us == clip.duration_us;
                         if copy || !whole {
                             piece.id = Uuid::new_v4();
+                            piece.turn_id = None;
                             relink(&mut piece, &mut links);
                         }
                         Some(piece)
@@ -301,6 +303,7 @@ impl Project {
                     }));
                     pieces.extend(inside(&clip, at, clip.end_us()).map(|mut right| {
                         right.id = Uuid::new_v4();
+                        right.turn_id = None;
                         relink(&mut right, &mut links);
                         right.start_us = at + segment.len;
                         right

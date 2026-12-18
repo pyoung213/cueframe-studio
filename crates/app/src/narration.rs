@@ -81,6 +81,7 @@ pub struct Narration {
 
 #[derive(Clone, Debug)]
 pub enum Message {
+    Dialogue(crate::dialogue::Message),
     PickVoice(Profile),
     Role(Speaker, Option<Profile>),
     RoleName(String),
@@ -326,7 +327,9 @@ impl Narration {
                 self.take = Take::Empty;
                 self.generate()
             }
-            Message::Downloaded(Ok(false)) | Message::DownloadStarted(Ok(())) => Task::none(),
+            Message::Dialogue(_)
+            | Message::Downloaded(Ok(false))
+            | Message::DownloadStarted(Ok(())) => Task::none(),
             Message::Audio(Ok(bytes)) => {
                 let audio = Arc::new(bytes);
                 self.take = Take::Ready(audio.clone());
@@ -498,7 +501,12 @@ impl Narration {
         )
     }
 
-    pub fn view<'a>(&'a self, voices: &'a [Profile], project: &'a Project) -> Element<'a, Message> {
+    pub fn view<'a>(
+        &'a self,
+        voices: &'a [Profile],
+        project: &'a Project,
+        queue: &'a crate::dialogue::Queue,
+    ) -> Element<'a, Message> {
         let cast = &project.cast;
         let tabs = row![
             button(text("Write").size(13))
@@ -590,7 +598,7 @@ impl Narration {
         }
         row![
             container(main).padding(28).width(Length::Fill),
-            self.take_panel(project)
+            self.take_panel(project, queue)
         ]
         .into()
     }
@@ -676,7 +684,11 @@ impl Narration {
         self.voices_changed(voices)
     }
 
-    fn script_panel<'a>(&'a self, project: &'a Project) -> Element<'a, Message> {
+    fn script_panel<'a>(
+        &'a self,
+        project: &'a Project,
+        queue: &'a crate::dialogue::Queue,
+    ) -> Element<'a, Message> {
         if self.target.is_some() {
             return style::label("Choose New narration to write dialogue.");
         }
@@ -703,7 +715,10 @@ impl Narration {
                             )
                         ]
                         .align_y(Alignment::Center),
-                        text(Script::new(&line.performance).text).size(14)
+                        text(Script::new(&line.performance).text).size(14),
+                        queue
+                            .controls(id, project.turn_clip(id).is_some())
+                            .map(Message::Dialogue)
                     ]
                     .spacing(6),
                 )
@@ -724,6 +739,12 @@ impl Narration {
                 .on_press(Message::SaveTurn)
             ],
             style::label("⌘/Ctrl + Enter to save · Select a name to edit"),
+            button("Generate script")
+                .style(style::ghost)
+                .on_press_maybe(
+                    (self.ready && !project.turns.is_empty())
+                        .then_some(Message::Dialogue(crate::dialogue::Message::Generate))
+                ),
             iced::widget::scrollable(lines).height(Length::Fill)
         ]
         .spacing(8)
@@ -830,7 +851,11 @@ impl Narration {
             .into()
     }
 
-    fn take_panel<'a>(&'a self, project: &'a Project) -> Element<'a, Message> {
+    fn take_panel<'a>(
+        &'a self,
+        project: &'a Project,
+        queue: &'a crate::dialogue::Queue,
+    ) -> Element<'a, Message> {
         let ready = matches!(self.take, Take::Ready(_));
         let busy = matches!(
             self.take,
@@ -888,7 +913,7 @@ impl Narration {
                 ]
                 .spacing(8),
                 Space::new().height(8),
-                self.script_panel(project),
+                self.script_panel(project, queue),
             ]
             .spacing(12),
         )

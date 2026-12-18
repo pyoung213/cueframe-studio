@@ -43,6 +43,13 @@ anywhere but the project list, as Space plays.
   on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
   word offsets). Generate asks the engine for a clean take; Place routes it to the chosen speaker’s lane
   with its performance, or replaces the clip it was opened from.
+- **Dialogue.** `dialogue.rs` queues saved turns against their assigned voice profiles.
+  Requests run independently. Completed WAVs wait in script order behind pending or failed
+  lines until retry or cancellation. Each request snapshots the turn, voice and previous
+  clip. A changed snapshot or superseded request cannot commit. The session stores each
+  accepted take as one undo step. Failed placements remove the new WAV. Schema 22 adds an
+  optional turn ID to narration clips, absent on older projects. Only the original clip
+  retains the link through splits and copies.
 - **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
   code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
   at the playhead. The take is reviewed before anything changes: play it with or without cleanup

@@ -32,6 +32,10 @@ accept or discard. The inspector's **Brand style** sets the caption font, canvas
 easing, and saves them with the caption treatment as a named style any project can preview and
 apply.
 
+In Narration, save each speaker’s lines and choose **Generate script**. New takes start
+at the playhead in script order. Retry a failed line or cancel it to let later lines
+through. Existing takes stay playable until their replacements succeed.
+
 ## Run it
 
 ```bash

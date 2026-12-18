@@ -6,6 +6,7 @@ mod audition;
 mod burn;
 mod compose;
 mod cuts;
+mod dialogue;
 mod engine;
 mod handles;
 mod jobs;
@@ -181,6 +182,7 @@ struct Studio {
     page: Page,
     engine: EngineState,
     narration: narration::Narration,
+    dialogue: dialogue::Queue,
     voices: voices::Voices,
     selected: Option<ClipRef>,
     track_editor: Option<(Uuid, String)>,
@@ -380,6 +382,7 @@ impl Studio {
             page: Page::Editor,
             engine: EngineState::Starting,
             narration: narration::Narration::new(),
+            dialogue: dialogue::Queue::default(),
             voices: voices::Voices::new(),
             selected: None,
             track_editor: None,
@@ -493,6 +496,9 @@ impl Studio {
                 return voices::Voices::load().map(Message::Voices);
             }
             Message::EngineStarted(Err(error)) => self.engine = EngineState::Failed(error),
+            Message::Narration(narration::Message::Dialogue(message)) => {
+                return self.dialogue_update(message);
+            }
             Message::Narration(message) => {
                 let (task, event) = self.narration.update(message);
                 match event {
@@ -1495,6 +1501,7 @@ impl Studio {
 
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
         self.stop();
+        self.dialogue = dialogue::Queue::default();
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
         self.session.open(dir, project);
@@ -2883,6 +2890,48 @@ impl Studio {
         }
     }
 
+    fn dialogue_update(&mut self, message: dialogue::Message) -> Task<Message> {
+        if let dialogue::Message::Cancelled(Err(error)) = &message {
+            self.notice = Some(format!(
+                "Result ignored. The engine could not confirm cancellation: {error}"
+            ));
+        }
+        let task = self.dialogue.update(
+            message,
+            self.session.project(),
+            &self.voices.profiles,
+            self.playhead,
+        );
+        while let Some((turn, start, bytes)) = self.dialogue.next(self.session.project()) {
+            let result = self.store_turn(turn, start, &bytes);
+            self.dialogue.placed(turn, result);
+        }
+        task.map(|message| Message::Narration(narration::Message::Dialogue(message)))
+    }
+
+    fn store_turn(&mut self, turn: Uuid, start: Micros, bytes: &[u8]) -> Result<Micros, String> {
+        if self.reviewing() {
+            return Err("Leave draft review and retry this line.".into());
+        }
+        let (asset, pcm) = store::add_wav(self.session.dir(), "Dialogue", bytes)?;
+        let path = store::media_path(self.session.dir(), &asset);
+        let id = asset.id;
+        match self
+            .session
+            .edit(None, |project| project.render_turn(turn, asset, start))
+        {
+            Ok(end) => {
+                self.audio.insert(id, Arc::new(pcm));
+                self.restart();
+                Ok(end)
+            }
+            Err(error) => {
+                let _ = std::fs::remove_file(path);
+                Err(error.to_string())
+            }
+        }
+    }
+
     fn place_take(
         &mut self,
         audio: &[u8],
@@ -3192,7 +3241,11 @@ impl Studio {
             Page::Narration => (
                 layout::NARRATION,
                 self.narration
-                    .view(&self.voices.profiles, self.session.project())
+                    .view(
+                        &self.voices.profiles,
+                        self.session.project(),
+                        &self.dialogue,
+                    )
                     .map(Message::Narration),
             ),
             Page::Voices => (
@@ -3347,6 +3400,7 @@ impl Studio {
 
     fn editor(&self) -> Element<'_, Message> {
         let program = Timeline {
+            dialogue: &self.dialogue,
             project: self.shown(),
             audio: &self.audio,
             cached_peaks: &self.cached_peaks,

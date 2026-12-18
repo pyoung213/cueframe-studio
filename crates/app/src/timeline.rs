@@ -65,6 +65,7 @@ pub enum Gesture {
 }
 
 pub struct Timeline<'a> {
+    pub dialogue: &'a crate::dialogue::Queue,
     pub project: &'a Project,
     pub audio: &'a Audio,
     pub cached_peaks: &'a std::collections::HashMap<Uuid, std::sync::Arc<[f32]>>,
@@ -644,7 +645,11 @@ impl Timeline<'_> {
             (None, None) => "Missing media".into(),
         };
         frame.fill_text(Text {
-            content: name.lines().next().unwrap_or_default().to_owned(),
+            content: if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
+                format!("{state} · {name}")
+            } else {
+                name.lines().next().unwrap_or_default().to_owned()
+            },
             position: Point::new(left + 8.0, top + 4.0),
             color: style::TEXT,
             size: 12.0.into(),
