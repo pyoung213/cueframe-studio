@@ -58,6 +58,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "get_captions",
             "description": "Caption cues grouped from timed words: times, speaker, lines (\\n between them), whether a person corrected the wording, and a key naming the words covered. Correct a cue with apply_edits caption_text {key, text}. Corrections whose words were cut or retaken are listed as stale. Pass format srt or vtt to also get the file text.",
             "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] }, "revision": revision["revision"] }), &[]) }),
+        json!({ "name": "check_edit",
+            "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed.",
+            "inputSchema": with(json!({ "revision": revision["revision"] }), &[]) }),
     ]
 }
 
@@ -82,6 +85,19 @@ pub fn call(
                 let end = micros(arguments, "end_us")?;
                 let tracks = track_filter(project, arguments)?;
                 timeline(project, start, end, tracks.as_deref())?
+            }
+            "check_edit" => {
+                let findings = crate::store::check_edit(session.dir(), project);
+                let errors = findings
+                    .iter()
+                    .filter(|f| f.severity == cueframe_core::issues::Severity::Error)
+                    .count();
+                json!({
+                    "errors": errors,
+                    "warnings": findings.len() - errors,
+                    "export_blocked": errors > 0,
+                    "findings": findings,
+                })
             }
             "get_captions" => {
                 let (cues, stale) = project.captions();

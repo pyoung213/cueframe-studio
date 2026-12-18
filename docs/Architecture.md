@@ -314,6 +314,16 @@ all call it with the cue `captions::cue_at` finds for that time (cues run from s
 end), so placement and cue boundaries match at every size and orientation. The project inspector
 switches it on and picks the look with the shared `caption_style` command.
 
+**Edit check.** `Project::issues(missing)` reports, without changing anything: gaps of silence
+and black (≥0.5 s), black under sound when the project has picture, missing media (an asset not
+in the project, or one `store::missing_media` cannot find on disk), narration running past the
+end of its scene, music starting or stopping mid-project with no fade, shots under 0.4 s and
+captions faster than 20 characters a second or up for under 0.8 s. Each finding has a check,
+severity, scene, time range, message and the measurement with its limit. Errors are what would
+make export fail; warnings never block it. The project inspector's Edit check lists findings
+with buttons to seek; Export refuses with the first error and shows the rest; MCP `check_edit`
+returns the same findings with `export_blocked`.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

@@ -277,6 +277,21 @@ fn checkpoints_dir(dir: &Path) -> PathBuf {
     dir.join("checkpoints")
 }
 
+/// Assets whose files are no longer in the project's media folder.
+pub fn missing_media(dir: &Path, project: &Project) -> Vec<uuid::Uuid> {
+    project
+        .assets
+        .iter()
+        .filter(|a| !dir.join("media").join(&a.file).is_file())
+        .map(|a| a.id)
+        .collect()
+}
+
+/// The editorial check, with media looked up on disk. Report only: nothing is changed.
+pub fn check_edit(dir: &Path, project: &Project) -> Vec<cueframe_core::issues::Finding> {
+    project.issues(&missing_media(dir, project))
+}
+
 /// Accepts a whole draft: saves a checkpoint of live work first, then promotes the draft as one
 /// undo step. Nothing is saved when the draft cannot be promoted.
 pub fn accept_draft(

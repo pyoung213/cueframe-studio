@@ -10,6 +10,7 @@ pub mod captions;
 mod cast;
 pub mod changes;
 mod command;
+pub mod issues;
 mod link;
 pub mod marks;
 pub mod performance;

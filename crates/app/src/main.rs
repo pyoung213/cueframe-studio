@@ -189,6 +189,8 @@ struct Studio {
     checking_sound: bool,
     /// The agent draft being reviewed, if any; the editor then shows it read-only.
     review: Option<Review>,
+    /// The last editorial check's findings, until the next check.
+    edit_check: Option<Vec<cueframe_core::issues::Finding>>,
     /// The note sent with "Ask to revise".
     revise_note: String,
     /// A clip label being typed, saved on Enter.
@@ -275,6 +277,7 @@ enum Message {
     Decide(Uuid, Uuid, Verdict),
     Reconcile(Uuid),
     ReviseNote(String),
+    CheckEdit,
     /// Show the draft (`true`) or the work it was forked from.
     ReviewVersion(bool),
     /// Play a change: in the draft or, for something removed, the earlier version.
@@ -350,6 +353,7 @@ impl Studio {
             label_draft: None,
             review: None,
             revise_note: String::new(),
+            edit_check: None,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -689,6 +693,25 @@ impl Studio {
                 }
             }
             Message::Export => {
+                let findings = store::check_edit(self.session.dir(), self.session.project());
+                let errors: Vec<_> = findings
+                    .iter()
+                    .filter(|f| f.severity == cueframe_core::issues::Severity::Error)
+                    .collect();
+                if let Some(first) = errors.first() {
+                    let more = if errors.len() > 1 {
+                        format!(" and {} more. See Edit check.", errors.len() - 1)
+                    } else {
+                        String::new()
+                    };
+                    self.notice = Some(format!(
+                        "Export would fail: {} (at {}){more}",
+                        first.message,
+                        style::time(first.start_us),
+                    ));
+                    self.edit_check = Some(findings);
+                    return Task::none();
+                }
                 let dir = store::exports_dir(self.session.dir());
                 let _ = std::fs::create_dir_all(&dir);
                 let has_picture = self
@@ -873,6 +896,12 @@ impl Studio {
                 self.label_clip(message);
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
+            Message::CheckEdit => {
+                self.edit_check = Some(store::check_edit(
+                    self.session.dir(),
+                    self.session.project(),
+                ));
+            }
             Message::Review(_) | Message::ReviewVersion(_) | Message::ReviewPlay(..) => {
                 return self.review_message(message);
             }
@@ -2876,6 +2905,7 @@ impl Studio {
             )),
             style::label("Select a clip for volume and fades, or a lane name for track settings."),
             self.sound_check_view(),
+            self.edit_check_view(),
             self.captions_view(),
             self.status_view(),
         ]
@@ -2938,6 +2968,67 @@ impl Studio {
             ]
             .spacing(12),
         )
+    }
+
+    /// The editorial check: each finding with its time, scene and measurement. Report only.
+    fn edit_check_view(&self) -> Element<'_, Message> {
+        use cueframe_core::issues::Severity;
+        let mut panel = column![
+            row![
+                text("Edit check").size(14).font(style::BOLD),
+                Space::new().width(Length::Fill),
+                button(text("Check").size(12))
+                    .style(style::ghost)
+                    .on_press(Message::CheckEdit),
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6);
+        let Some(findings) = &self.edit_check else {
+            return panel.into();
+        };
+        let errors = findings
+            .iter()
+            .filter(|f| f.severity == Severity::Error)
+            .count();
+        panel = panel.push(style::label(match (errors, findings.len() - errors) {
+            (0, 0) => "No problems found.".to_owned(),
+            (0, warnings) => format!("{warnings} to look at; export will work."),
+            (errors, warnings) => {
+                format!("{errors} would stop export · {warnings} to look at")
+            }
+        }));
+        for finding in findings.iter().take(30) {
+            let color = if finding.severity == Severity::Error {
+                style::DANGER
+            } else {
+                style::MUTED
+            };
+            let m = &finding.measurement;
+            let scene = finding
+                .scene_name
+                .as_ref()
+                .map(|n| format!("{n} · "))
+                .unwrap_or_default();
+            panel = panel.push(
+                row![
+                    button(text(style::time(finding.start_us)).size(12))
+                        .padding([2, 6])
+                        .style(style::ghost)
+                        .on_press(Message::Seek(finding.start_us)),
+                    column![
+                        text(&finding.message).size(12).color(color),
+                        style::label(format!(
+                            "{scene}{}: {:.2} {} (limit {:.2})",
+                            m.name, m.value, m.unit, m.limit
+                        )),
+                    ]
+                    .spacing(1),
+                ]
+                .spacing(6),
+            );
+        }
+        panel.into()
     }
 
     /// Burned-in captions: on or off, a preset and a position, each one shared command.
