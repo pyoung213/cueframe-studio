@@ -117,6 +117,12 @@ arithmetic, so the picture follows the sound and resumes never accumulate drift.
 the exact previous or next presentation time of the video under the playhead (`video::step`),
 stopping at cuts; where no video shows they step a 30 fps grid computed from frame numbers.
 
+**Waveform cache.** `peaks.rs` keeps each audio asset's 10 ms peaks in the project's disposable
+`cache/peaks/<asset>.peaks`: a versioned header naming the source's size and modification time,
+then the peaks. Opening a project reads these first and draws waveforms at once while the sound
+decodes; decoding writes or refreshes the entry atomically. A changed source, another format
+version or a damaged file is ignored and rebuilt, and the media file itself is only ever read.
+
 **Thumbnails.** `thumbs.rs` places one thumbnail slot every 80 timeline pixels on a video clip,
 the first at the clip's source in-point (so trimming the start changes it, live while dragging).
 Only slots inside the scrolled view are requested, so zooming or scrolling asks for new frames.

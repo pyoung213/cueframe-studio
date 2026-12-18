@@ -56,6 +56,7 @@ pub enum Gesture {
 pub struct Timeline<'a> {
     pub project: &'a Project,
     pub audio: &'a Audio,
+    pub cached_peaks: &'a std::collections::HashMap<Uuid, std::sync::Arc<[f32]>>,
     pub thumbs: &'a crate::thumbs::Thumbs,
     pub videos: &'a std::collections::HashMap<Uuid, std::sync::Arc<crate::video::VideoInfo>>,
     pub px_per_s: f32,
@@ -438,10 +439,12 @@ impl Timeline<'_> {
                 }
             }
         }
-        if let Some(pcm) = asset
-            .filter(|a| a.kind == AssetKind::Audio)
-            .and_then(|a| self.audio.get(&a.id))
-        {
+        if let Some(peaks) = asset.filter(|a| a.kind == AssetKind::Audio).and_then(|a| {
+            self.audio
+                .get(&a.id)
+                .map(|pcm| &pcm.peaks[..])
+                .or_else(|| self.cached_peaks.get(&a.id).map(|p| &p[..]))
+        }) {
             let mid = top + height / 2.0 + 6.0;
             let reach = (height - 20.0) / 2.0;
             let wave = Color {
@@ -452,7 +455,7 @@ impl Timeline<'_> {
             while x < size.width - 1.0 {
                 let source = source_in + self.us(x);
                 let index = (source / 10_000) as usize;
-                let peak = pcm.peaks.get(index).copied().unwrap_or(0.0).min(1.0);
+                let peak = peaks.get(index).copied().unwrap_or(0.0).min(1.0);
                 let h = (peak * reach).max(0.5);
                 frame.fill_rectangle(Point::new(left + x, mid - h), Size::new(1.0, h * 2.0), wave);
                 x += 2.0;

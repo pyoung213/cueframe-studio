@@ -11,6 +11,7 @@ mod media;
 mod mixer;
 mod narration;
 mod new_voice;
+mod peaks;
 mod record;
 mod sample_trim;
 mod script;
@@ -131,6 +132,8 @@ struct Studio {
     checkpoint_name: String,
     take: Option<take::Take>,
     thumbs: thumbs::Thumbs,
+    /// Waveforms read from the peak cache, drawn until the sound itself is decoded.
+    cached_peaks: HashMap<Uuid, Arc<[f32]>>,
     /// The visible part of the timeline, in timeline pixels.
     timeline_view: (f32, f32),
 }
@@ -143,6 +146,7 @@ enum Message {
     Page(Page),
     Timeline(Gesture),
     Decoded(Uuid, Result<Arc<Pcm>, String>),
+    CachedPeaks(Uuid, Option<Arc<[f32]>>),
     Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
     FrameDecoded(Uuid, Micros, Result<Arc<video::Frame>, String>),
     Import,
@@ -229,6 +233,7 @@ impl Studio {
             checkpoint_name: String::new(),
             take: None,
             thumbs: thumbs::Thumbs::default(),
+            cached_peaks: HashMap::new(),
             timeline_view: (0.0, 1600.0),
         };
         let load = studio.load_audio();
@@ -370,9 +375,17 @@ impl Studio {
                 self.loading.remove(&id);
                 match result {
                     Ok(pcm) => {
+                        self.cached_peaks.remove(&id);
                         self.audio.insert(id, pcm);
                     }
                     Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::CachedPeaks(id, peaks) => {
+                if let Some(peaks) = peaks
+                    && !self.audio.contains_key(&id)
+                {
+                    self.cached_peaks.insert(id, peaks);
                 }
             }
             Message::Probed(id, result) => {
@@ -833,14 +846,32 @@ impl Studio {
                     move |result| Message::Probed(id, result),
                 )
             } else {
-                Task::perform(
+                let dir = self.session.dir().to_path_buf();
+                let (cache_dir, cache_path) = (dir.clone(), path.clone());
+                let cached = Task::perform(
                     async move {
-                        tokio::task::spawn_blocking(move || media::decode(&path).map(Arc::new))
-                            .await
-                            .map_err(|e| e.to_string())?
+                        tokio::task::spawn_blocking(move || {
+                            peaks::load(&cache_dir, id, &cache_path).map(Arc::from)
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    },
+                    move |peaks| Message::CachedPeaks(id, peaks),
+                );
+                let decoded = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let pcm = media::decode(&path)?;
+                            peaks::remember(&dir, id, &path, &pcm.peaks);
+                            Ok(Arc::new(pcm))
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
                     },
                     move |result| Message::Decoded(id, result),
-                )
+                );
+                Task::batch([cached, decoded])
             });
         }
         Task::batch(tasks)
@@ -1671,6 +1702,7 @@ impl Studio {
         let program = Timeline {
             project: self.session.project(),
             audio: &self.audio,
+            cached_peaks: &self.cached_peaks,
             px_per_s: self.px_per_s,
             playhead: self.playhead,
             selected: self.selected,
