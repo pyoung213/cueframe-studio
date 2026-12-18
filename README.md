@@ -46,6 +46,10 @@ Select a dialogue clip to adjust its pause in 100 ms steps. A negative pause let
 next speaker interrupt. **Listen** plays the edit in context. For a different-length
 retake, keep later lines in place or ripple them by the duration change.
 
+In **Try it out**, choose a saved voice to open a conversation. Direct a candidate
+reply and compare the current and previous versions against the same opening line.
+Only **Keep voice** adds the candidate to the library.
+
 ## Run it
 
 ```bash

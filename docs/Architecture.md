@@ -63,6 +63,11 @@ anywhere but the project list, as Space plays.
   most +12 dB), then Place or Discard. Silence (usually a refused microphone permission) cannot be
   placed; a capture that stops early keeps what was heard and says so. Only Place stores a WAV and
   edits the project; a collision there changes nothing, removes the stored file and keeps the take.
+- **Conversation auditions.** A saved profile reads an editable opening line. The
+  private candidate supplies the selected reply. Studio decodes both before starting
+  playback and queues them on one player. Changing partners drops the old prompt.
+  Neither auditioning nor discarding writes to the cast or timeline.
+
 - **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice
   (`new_voice.rs`), one screen per step: **Record** from the default microphone (`record.rs`:
   mono, up to 30 s) or choose a file. **Select** keeps the original mono frames at their source

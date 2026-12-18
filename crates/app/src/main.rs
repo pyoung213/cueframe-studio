@@ -551,6 +551,9 @@ impl Studio {
                         self.edit(|project| project.replace_voice(&old, &new));
                         tasks.push(self.refresh_voice_link());
                     }
+                    Some(voices::Event::Exchange(prompt, reply)) => {
+                        self.preview_sequence([prompt.to_vec(), reply.to_vec()]);
+                    }
                     Some(voices::Event::Listen(audio)) => self.preview(audio.to_vec()),
                     None => {}
                 }
@@ -3301,17 +3304,27 @@ impl Studio {
     }
 
     fn preview(&mut self, bytes: Vec<u8>) {
+        self.preview_sequence([bytes]);
+    }
+
+    fn preview_sequence(&mut self, lines: impl IntoIterator<Item = Vec<u8>>) {
         self.stop();
-        let source = match rodio::Decoder::new(std::io::Cursor::new(bytes)) {
-            Ok(source) => source,
-            Err(error) => {
-                self.notice = Some(format!("Could not play that: {error}"));
-                return;
-            }
-        };
+        let mut sources = Vec::new();
+        for bytes in lines {
+            let source = match rodio::Decoder::new(std::io::Cursor::new(bytes)) {
+                Ok(source) => source,
+                Err(error) => {
+                    self.notice = Some(format!("Could not play that: {error}"));
+                    return;
+                }
+            };
+            sources.push(source);
+        }
         if let Some(speaker) = self.speaker() {
             let player = rodio::Player::connect_new(speaker.sink.mixer());
-            player.append(source);
+            for source in sources {
+                player.append(source);
+            }
             speaker.preview = Some(player);
         }
     }

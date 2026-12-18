@@ -53,6 +53,14 @@ impl Line {
         }
     }
 
+    pub fn take(&self, previous: bool) -> Option<Arc<Vec<u8>>> {
+        if previous {
+            self.previous.clone()
+        } else {
+            self.current.clone()
+        }
+    }
+
     fn performance(&self) -> Performance {
         let mut parts = Vec::new();
         for phrase in self

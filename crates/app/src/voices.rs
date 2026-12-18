@@ -46,6 +46,7 @@ pub enum Event {
     Replace(String, String),
     /// Play this audio.
     Listen(Arc<Vec<u8>>),
+    Exchange(Arc<Vec<u8>>, Arc<Vec<u8>>),
 }
 
 impl Voices {
@@ -145,6 +146,9 @@ impl Voices {
                 let (task, event) = flow.update(message);
                 let task = task.map(Message::NewVoice);
                 match event {
+                    Some(new_voice::Event::Exchange(prompt, reply)) => {
+                        return (task, Some(Event::Exchange(prompt, reply)));
+                    }
                     Some(new_voice::Event::Listen(audio)) => {
                         return (task, Some(Event::Listen(audio)));
                     }
@@ -169,7 +173,7 @@ impl Voices {
     ) -> Element<'a, Message> {
         if let Some(flow) = &self.flow {
             return scrollable(
-                container(flow.view(ready).map(Message::NewVoice))
+                container(flow.view(ready, &self.profiles).map(Message::NewVoice))
                     .padding(28)
                     .width(Length::Fill),
             )
