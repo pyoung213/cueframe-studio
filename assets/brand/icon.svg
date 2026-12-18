@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Cueframe Studio app icon. Original artwork; see README.md in this folder. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#262e33"/>
+      <stop offset="1" stop-color="#121517"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4be6c8"/>
+      <stop offset="1" stop-color="#16a68c"/>
+    </linearGradient>
+  </defs>
+  <!-- Tile on the macOS icon grid: 824 px square, 100 px margin. -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#tile)"/>
+  <rect x="101" y="101" width="822" height="822" rx="185" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="2"/>
+  <!-- The frame: four viewfinder corners. -->
+  <g fill="none" stroke="url(#accent)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M262 382 V322 A60 60 0 0 1 322 262 H382"/>
+    <path d="M642 262 H702 A60 60 0 0 1 762 322 V382"/>
+    <path d="M762 642 V702 A60 60 0 0 1 702 762 H642"/>
+    <path d="M382 762 H322 A60 60 0 0 1 262 702 V642"/>
+  </g>
+  <!-- The cue: a play triangle drawn as the bars of a voice. -->
+  <g fill="url(#accent)">
+    <rect x="374" y="382" width="40" height="260" rx="20"/>
+    <rect x="438" y="408" width="40" height="208" rx="20"/>
+    <rect x="502" y="434" width="40" height="156" rx="20"/>
+    <rect x="566" y="460" width="40" height="104" rx="20"/>
+    <rect x="630" y="486" width="40" height="52" rx="20"/>
+  </g>
+</svg>

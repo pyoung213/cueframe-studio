@@ -53,6 +53,13 @@ Each of these must be resolved before a commercial release:
 | `voicebox/` | github.com/jamiepine/voicebox at `3448b18eb769349bf64a1e54737aa368a1446678` (2026-12-16, v0.7.1), without history | MIT (source) | Keep `voicebox/LICENSE` and the copyright notice in the shipped app's credits. Modified here: rebrand, update checks off, LLM from the environment, reasoning-model requests, transcript correction, private voice auditions and name-only profile updates, hosted transcription (`CUEFRAME_TRANSCRIBE_MODEL`) |
 | `crates/dsp`, `fixtures/` | audio-platform `plugins/dsp` and `fixtures/` at `b2e3c58` | Owner's own code | Same author; no third-party code |
 
+## Artwork
+
+The app icon and logo in `assets/brand` are original to Cueframe Studio, drawn from scratch as SVG
+in December 2026 with no third-party artwork; their provenance is in `assets/brand/README.md`. The
+logo's name is set in Fira Sans (SIL Open Font License 1.1), which iced already bundles. Voicebox's
+icons were deleted with its UI and none ship.
+
 ## Voicebox components that cannot ship as they are
 
 Voicebox's *source* is MIT, but its released binaries are GPL-3.0 because the Python sidecar bundles:

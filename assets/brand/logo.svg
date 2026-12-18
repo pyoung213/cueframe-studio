@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 320" width="880" height="320">
+  <!-- Cueframe Studio logo: the mark without its tile, then the name. The name is set in Fira Sans
+       Semibold (SIL Open Font License), the face Studio uses; outline it before print work. -->
+  <defs>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4be6c8"/>
+      <stop offset="1" stop-color="#16a68c"/>
+    </linearGradient>
+  </defs>
+  <rect width="880" height="320" fill="#121517"/>
+  <g transform="translate(40 40) scale(0.4)">
+    <g fill="none" stroke="url(#accent)" stroke-width="44" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M62 182 V122 A60 60 0 0 1 122 62 H182"/>
+      <path d="M442 62 H502 A60 60 0 0 1 562 122 V182"/>
+      <path d="M562 442 V502 A60 60 0 0 1 502 562 H442"/>
+      <path d="M182 562 H122 A60 60 0 0 1 62 502 V442"/>
+    </g>
+    <g fill="url(#accent)">
+      <rect x="174" y="182" width="40" height="260" rx="20"/>
+      <rect x="238" y="208" width="40" height="208" rx="20"/>
+      <rect x="302" y="234" width="40" height="156" rx="20"/>
+      <rect x="366" y="260" width="40" height="104" rx="20"/>
+      <rect x="430" y="286" width="40" height="52" rx="20"/>
+    </g>
+  </g>
+  <text x="310" y="190" font-family="Fira Sans, Helvetica Neue, Arial, sans-serif" font-weight="600" font-size="112" fill="#e6ebee" letter-spacing="-1">Cueframe</text>
+  <text x="314" y="252" font-family="Fira Sans, Helvetica Neue, Arial, sans-serif" font-weight="400" font-size="48" fill="#8d989e" letter-spacing="6">STUDIO</text>
+</svg>

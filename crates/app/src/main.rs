@@ -53,13 +53,21 @@ use uuid::Uuid;
 
 const IMAGE_US: Micros = 5_000_000;
 
+/// The app icon, rendered from `assets/brand/icon.svg` by `scripts/render-icons.sh`.
+const ICON: &[u8] = include_bytes!("../../../assets/brand/png/icon-256.png");
+
 fn main() -> iced::Result {
     let result = iced::application(Studio::new, Studio::update, Studio::view)
         .title("Cueframe Studio")
         .theme(|_: &Studio| style::theme())
         .subscription(Studio::subscription)
-        .window_size((1440.0, 900.0))
-        .exit_on_close_request(false)
+        .window(iced::window::Settings {
+            size: iced::Size::new(1440.0, 900.0),
+            exit_on_close_request: false,
+            // Windows and Linux show it on the window and taskbar; macOS takes the bundle's icon.
+            icon: iced::window::icon::from_file_data(ICON, None).ok(),
+            ..iced::window::Settings::default()
+        })
         .run();
     engine::stop();
     result
@@ -5065,4 +5073,18 @@ fn setting<'a>(
     ]
     .spacing(6)
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_window_icon_decodes_at_its_full_size() {
+        let (rgba, size) = iced::window::icon::from_file_data(super::ICON, None)
+            .unwrap()
+            .into_raw();
+        assert_eq!(size, iced::Size::new(256, 256));
+        // Opaque in the middle of the tile, clear in the corner outside it.
+        let at = |x: usize, y: usize| rgba[(y * 256 + x) * 4 + 3];
+        assert_eq!((at(128, 128), at(0, 0)), (255, 0));
+    }
 }
