@@ -113,6 +113,20 @@ struct Playing {
 
 const PALETTE_INPUT: &str = "palette";
 
+/// Which version the editor shows: the live revision, or a draft and whether it is the draft's
+/// own version (`true`) or the work it was forked from.
+type ShownKey = (u64, Option<(Uuid, u64, bool)>);
+
+/// Reviewing an agent draft: the editor plays either version without changing live work, and
+/// puts the selection back on the way out.
+struct Review {
+    draft: Uuid,
+    after: bool,
+    selected: Option<ClipRef>,
+    scene: Option<(Uuid, String)>,
+    playhead: Micros,
+}
+
 /// Keys heard even while a text field has focus: Escape and the palette shortcut.
 fn always_heard(event: &keyboard::Event) -> bool {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
@@ -137,7 +151,7 @@ struct Studio {
     /// The shot being composed now, so at most one runs and stale ones are skipped.
     decoding: Option<Look>,
     /// Caption cues as of a revision, for burning into the preview.
-    preview_cues: (u64, Vec<cueframe_core::captions::Cue>),
+    preview_cues: (ShownKey, Vec<cueframe_core::captions::Cue>),
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -165,6 +179,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// The agent draft being reviewed, if any; the editor then shows it read-only.
+    review: Option<Review>,
     /// A clip label being typed, saved on Enter.
     label_draft: Option<(ClipRef, String)>,
     /// The marked range's in and out points, in timeline time.
@@ -244,6 +260,12 @@ enum Message {
     Story(story::Action),
     SceneName(String),
     PaletteQuery(String),
+    /// Open review of a draft, or close it.
+    Review(Option<Uuid>),
+    /// Show the draft (`true`) or the work it was forked from.
+    ReviewVersion(bool),
+    /// Play a change: in the draft or, for something removed, the earlier version.
+    ReviewPlay(bool, Micros, Micros),
     ClipLabelTyped(String),
     ClipLabelSave,
     ClipColor(Option<cueframe_core::ClipColor>),
@@ -282,7 +304,7 @@ impl Studio {
             videos: HashMap::new(),
             frame: None,
             decoding: None,
-            preview_cues: (u64::MAX, Vec::new()),
+            preview_cues: ((u64::MAX, None), Vec::new()),
             audio: mixer::Audio::new(),
             loading: HashSet::new(),
             page: Page::Editor,
@@ -313,6 +335,7 @@ impl Studio {
             palette: None,
             marks: (None, None),
             label_draft: None,
+            review: None,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -368,6 +391,14 @@ impl Studio {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|r| self.session.draft(r.draft).is_none())
+        {
+            // The agent dropped or promoted the draft under review.
+            self.end_review();
+        }
         let task = self.handle(message);
         Task::batch([task, self.refresh_frame(), self.refresh_thumbs()])
     }
@@ -581,13 +612,13 @@ impl Studio {
                 }
             }
             Message::Undo => {
-                if self.session.undo(session::Actor::Person) == Ok(true) {
+                if !self.reviewing() && self.session.undo(session::Actor::Person) == Ok(true) {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
             }
             Message::Redo => {
-                if self.session.redo(session::Actor::Person) == Ok(true) {
+                if !self.reviewing() && self.session.redo(session::Actor::Person) == Ok(true) {
                     self.after_history();
                     return self.refresh_voice_link();
                 }
@@ -828,6 +859,9 @@ impl Studio {
                 self.label_clip(message);
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
+            Message::Review(_) | Message::ReviewVersion(_) | Message::ReviewPlay(..) => {
+                return self.review_message(message);
+            }
             Message::PaletteRun => {
                 let picked = self.palette.as_ref().and_then(|(query, row)| {
                     palette::search(query)
@@ -870,6 +904,7 @@ impl Studio {
             Message::AcceptDraft(id) => {
                 match self.session.promote_draft(session::Actor::Person, id) {
                     Ok(()) => {
+                        self.end_review();
                         self.after_history();
                         return self.load_audio();
                     }
@@ -884,6 +919,7 @@ impl Studio {
             }
             Message::DiscardDraft(id) => {
                 let _ = self.session.discard_draft(session::Actor::Person, id);
+                self.end_review();
             }
             Message::Close => {
                 engine::stop();
@@ -1021,6 +1057,21 @@ impl Studio {
     /// Whether an action can run now; the palette greys out those that cannot.
     fn applies(&self, act: palette::Act) -> bool {
         use palette::Act;
+        let edits = matches!(
+            act,
+            Act::Split
+                | Act::Delete
+                | Act::TrimStart
+                | Act::TrimEnd
+                | Act::LiftMarked
+                | Act::NewScene
+                | Act::SplitScene
+                | Act::Undo
+                | Act::Redo
+        );
+        if self.review.is_some() && edits {
+            return false;
+        }
         let project = self.session.project();
         match act {
             Act::Split | Act::Delete | Act::TrimStart | Act::TrimEnd => {
@@ -1368,10 +1419,10 @@ impl Studio {
     /// Composes the picture under the playhead, as a render would at preview size, unless it is
     /// showing or a composition is running.
     fn refresh_frame(&mut self) -> Task<Message> {
-        let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
-        let style = self.session.project().caption_style;
-        if style.burn_in && self.preview_cues.0 != self.session.revision() {
-            self.preview_cues = (self.session.revision(), self.session.project().captions().0);
+        let shot = compose::shot_at(self.shown(), &self.videos, self.playhead);
+        let style = self.shown().caption_style;
+        if style.burn_in && self.preview_cues.0 != self.shown_key() {
+            self.preview_cues = (self.shown_key(), self.shown().captions().0);
         }
         let caption = crate::burn::text_at(&self.preview_cues.1, style, self.playhead);
         let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty || caption.is_some())
@@ -1385,7 +1436,7 @@ impl Studio {
             return Task::none();
         }
         self.decoding = Some(look.clone());
-        let project = self.session.project().clone();
+        let project = self.shown().clone();
         let dir = self.session.dir().to_path_buf();
         let videos = self.videos.clone();
         let task_look = look.clone();
@@ -1417,6 +1468,9 @@ impl Studio {
 
     /// Applies a change as one undo step, or explains why it was refused.
     fn edit<T>(&mut self, change: impl FnOnce(&mut Project) -> Result<T, EditError>) -> Option<T> {
+        if self.reviewing() {
+            return None;
+        }
         match self.session.edit(None, change) {
             Ok(value) => {
                 self.restart();
@@ -1508,6 +1562,9 @@ impl Studio {
     }
 
     fn command(&mut self, command: Command) -> Option<CommandResult> {
+        if self.reviewing() {
+            return None;
+        }
         match self.session.apply(None, command) {
             Ok(result) => {
                 self.restart();
@@ -1521,6 +1578,10 @@ impl Studio {
     }
 
     fn gesture(&mut self, gesture: Gesture) {
+        if self.review.is_some() && matches!(gesture, Gesture::Move { .. } | Gesture::Trim { .. }) {
+            self.notice = Some("Reviewing a draft is read-only. Choose Done to edit.".into());
+            return;
+        }
         self.track_editor = None;
         self.adding_track = false;
         match gesture {
@@ -1596,6 +1657,161 @@ impl Studio {
         } else {
             grid(frame.saturating_sub(1))
         }
+    }
+
+    /// While reviewing, editing is paused so what is shown is what would change.
+    fn reviewing(&mut self) -> bool {
+        if self.review.is_some() {
+            self.notice = Some("Reviewing a draft is read-only. Choose Done to edit.".into());
+        }
+        self.review.is_some()
+    }
+
+    /// The project the editor shows and plays: live work, or the version under review.
+    fn shown(&self) -> &Project {
+        self.review
+            .as_ref()
+            .and_then(|r| {
+                let draft = self.session.draft(r.draft)?;
+                Some(if r.after { &draft.project } else { &draft.from })
+            })
+            .unwrap_or_else(|| self.session.project())
+    }
+
+    fn shown_key(&self) -> ShownKey {
+        let review = self.review.as_ref().and_then(|r| {
+            let draft = self.session.draft(r.draft)?;
+            Some((r.draft, draft.revision, r.after))
+        });
+        (self.session.revision(), review)
+    }
+
+    fn review_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Review(Some(draft)) if self.session.draft(draft).is_some() => {
+                self.end_review();
+                self.review = Some(Review {
+                    draft,
+                    after: true,
+                    selected: self.selected.take(),
+                    scene: self.scene.take(),
+                    playhead: self.playhead,
+                });
+                self.story_pick = None;
+                self.page = Page::Editor;
+                let at = self.matching(false, true, self.playhead);
+                self.seek(at);
+            }
+            Message::Review(_) => self.end_review(),
+            Message::ReviewVersion(after) => self.show_version(after),
+            Message::ReviewPlay(after, start, end) => {
+                self.show_version(after);
+                self.stop();
+                self.seek(start.saturating_sub(1_000_000));
+                self.play();
+                self.preview_until = Some(end + 1_000_000);
+            }
+            _ => {}
+        }
+        self.refresh_frame()
+    }
+
+    /// The same content's time in the other version.
+    fn matching(&self, from_after: bool, to_after: bool, at: Micros) -> Micros {
+        let Some(draft) = self
+            .review
+            .as_ref()
+            .and_then(|r| self.session.draft(r.draft))
+        else {
+            return at;
+        };
+        let version = |after| if after { &draft.project } else { &draft.from };
+        if from_after == to_after {
+            return at;
+        }
+        cueframe_core::changes::matching_time(version(from_after), version(to_after), at)
+    }
+
+    fn show_version(&mut self, after: bool) {
+        let Some(review) = &self.review else { return };
+        let at = self.matching(review.after, after, self.playhead);
+        if let Some(review) = &mut self.review {
+            review.after = after;
+        }
+        self.selected = None;
+        self.seek(at);
+    }
+
+    /// Leave review, putting back the selection, scene and playhead from before it.
+    fn end_review(&mut self) {
+        if let Some(review) = self.review.take() {
+            self.selected = review.selected;
+            self.scene = review.scene;
+            self.preview_until = None;
+            self.seek(review.playhead.min(self.session.project().duration_us()));
+        }
+    }
+
+    /// The review panel: both versions, and every change by scene with a button to hear it.
+    fn review_panel(&self) -> Option<iced::widget::Column<'_, Message>> {
+        let review = self.review.as_ref()?;
+        let draft = self.session.draft(review.draft)?;
+        let changes = draft.changes();
+        let current = draft.base == self.session.revision();
+        let version = |label: &'static str, after: bool| {
+            button(text(label).size(12))
+                .style(style::chip(review.after == after))
+                .on_press(Message::ReviewVersion(after))
+        };
+        let mut panel = column![
+            text("Review agent draft").size(16).font(style::BOLD),
+            style::label(changes.headline()),
+            row![version("Before", false), version("After", true)].spacing(4),
+        ]
+        .spacing(12);
+        for scene in changes.scenes {
+            let mut group = column![text(scene.name).size(13).font(style::BOLD)].spacing(6);
+            for change in scene.changes {
+                let after = change.kind != cueframe_core::changes::Kind::Removed;
+                group = group.push(
+                    row![
+                        button(text("▶").size(11))
+                            .padding([2, 6])
+                            .style(style::ghost)
+                            .on_press(Message::ReviewPlay(after, change.start_us, change.end_us)),
+                        column![
+                            text(change.description).size(12),
+                            style::label(style::time(change.start_us)),
+                        ]
+                        .spacing(1),
+                    ]
+                    .spacing(6)
+                    .align_y(Alignment::Center),
+                );
+            }
+            panel = panel.push(group);
+        }
+        let accept = button(text("Accept").size(12))
+            .style(style::primary)
+            .on_press_maybe(current.then_some(Message::AcceptDraft(review.draft)));
+        Some(
+            panel
+                .push(
+                    row![
+                        accept,
+                        button(text("Discard").size(12))
+                            .style(style::ghost)
+                            .on_press(Message::DiscardDraft(review.draft)),
+                        button(text("Done").size(12))
+                            .style(style::ghost)
+                            .on_press(Message::Review(None)),
+                    ]
+                    .spacing(6),
+                )
+                .push(style::label(
+                    "Reviewing never changes live work. Done returns to it as you left it.",
+                )),
+        )
     }
 
     /// Name or colour the selected clip through the shared command.
@@ -1947,15 +2163,10 @@ impl Studio {
     }
 
     fn play(&mut self) {
-        if self.playhead >= self.session.project().duration_us() {
+        if self.playhead >= self.shown().duration_us() {
             self.playhead = 0;
         }
-        let mix = mixer::Mix::new(
-            self.session.project(),
-            &self.audio,
-            self.playhead,
-            self.solo,
-        );
+        let mix = mixer::Mix::new(self.shown(), &self.audio, self.playhead, self.solo);
         let from = self.playhead;
         let Some(speaker) = self.speaker() else {
             return;
@@ -2125,6 +2336,10 @@ impl Studio {
                     container(
                         row![
                             label,
+                            button(text("Review").size(12))
+                                .padding([2, 8])
+                                .style(style::ghost)
+                                .on_press(Message::Review(Some(id))),
                             button(text("Accept").size(12))
                                 .padding([2, 8])
                                 .style(style::primary)
@@ -2312,7 +2527,7 @@ impl Studio {
 
     fn editor(&self) -> Element<'_, Message> {
         let program = Timeline {
-            project: self.session.project(),
+            project: self.shown(),
             audio: &self.audio,
             cached_peaks: &self.cached_peaks,
             px_per_s: self.px_per_s,
@@ -2365,8 +2580,7 @@ impl Studio {
         } else if shown.story {
             let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
             layout = layout.push(
-                story::view(self.session.project(), self.playhead, self.selected, pick)
-                    .map(Message::Story),
+                story::view(self.shown(), self.playhead, self.selected, pick).map(Message::Story),
             );
         }
         layout = layout.push(main);
@@ -2411,7 +2625,9 @@ impl Studio {
     }
 
     fn inspector(&self) -> Element<'_, Message> {
-        let parts = if let Some(take) = &self.take {
+        let parts = if let Some(panel) = self.review_panel() {
+            panel
+        } else if let Some(take) = &self.take {
             column![take.view(self.session.project(), Message::Take)]
         } else if self.adding_track {
             [

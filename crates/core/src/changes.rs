@@ -469,6 +469,53 @@ fn project_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
         .collect()
 }
 
+/// The time in `to` showing the same content as `at` in `from`, found through clips that keep
+/// their IDs (or split parts of them) so it holds across ripple cuts and scene moves. Without
+/// shared content there, it falls back to the end of the last shared clip before `at`.
+pub fn matching_time(from: &Project, to: &Project, at: Micros) -> Micros {
+    let source_time = |clip: &Clip, at: Micros| clip.source_in_us + (at - clip.start_us);
+    let find = |track: Uuid, clip: &Clip, source: Micros| {
+        let lane = to.tracks.iter().find(|t| t.id == track)?;
+        let covers =
+            |c: &&Clip| source >= c.source_in_us && source < c.source_in_us + c.duration_us;
+        let same = lane.clips.iter().find(|c| c.id == clip.id);
+        // The same clip, or a part split from it, still holding this moment of the source.
+        if let Some(found) = same.filter(covers).or_else(|| {
+            lane.clips
+                .iter()
+                .find(|c| c.asset_id == clip.asset_id && covers(c))
+        }) {
+            return Some(found.start_us + (source - found.source_in_us));
+        }
+        // The same clip, trimmed so this moment is gone: where what is left of it begins or ends.
+        let kept = same?;
+        Some(if source < kept.source_in_us {
+            kept.start_us
+        } else {
+            kept.end_us()
+        })
+    };
+    for track in &from.tracks {
+        if let Some(clip) = track
+            .clips
+            .iter()
+            .find(|c| c.start_us <= at && at < c.end_us())
+            && let Some(time) = find(track.id, clip, source_time(clip, at))
+        {
+            return time;
+        }
+    }
+    let shared = clips(from)
+        .into_values()
+        .filter(|(_, c)| c.end_us() <= at)
+        .filter_map(|(t, c)| {
+            let end = c.end_us().saturating_sub(1).max(c.start_us);
+            find(t.id, c, source_time(c, end)).map(|time| (c.end_us(), time + 1))
+        })
+        .max_by_key(|(end, _)| *end);
+    shared.map_or(at.min(to.duration_us()), |(_, time)| time)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -625,5 +672,45 @@ mod tests {
             summary.scenes[0].changes[1].description,
             "Shifted 2 clips 1.0 s earlier"
         );
+    }
+
+    #[test]
+    fn toggling_versions_lands_on_the_same_content_after_ripples_and_moves() {
+        let (before, lane, ids) = two_scenes();
+        // Cut the first second of Intro: everything after it plays a second earlier.
+        let mut after = before.clone();
+        after
+            .apply(Command::RippleDelete {
+                start_us: 0,
+                end_us: S,
+                tracks: None,
+            })
+            .unwrap();
+        assert_eq!(
+            matching_time(&before, &after, 5 * S),
+            4 * S,
+            "Demo's content"
+        );
+        assert_eq!(matching_time(&after, &before, 4 * S), 5 * S, "and back");
+        assert_eq!(
+            matching_time(&before, &after, 2 * S),
+            S,
+            "Intro's surviving part"
+        );
+        // Content that was cut lands where the cut closed up.
+        assert_eq!(matching_time(&before, &after, S / 2), 0);
+
+        // After a scene move the same words are found in their new place.
+        let mut moved = before.clone();
+        let demo = moved.scenes[1].id;
+        moved
+            .apply(Command::MoveScene {
+                scene: demo,
+                index: 0,
+            })
+            .unwrap();
+        assert_eq!(matching_time(&before, &moved, 5 * S), S);
+        assert_eq!(matching_time(&before, &moved, S), 5 * S);
+        let _ = (lane, ids);
     }
 }

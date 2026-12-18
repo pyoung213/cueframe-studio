@@ -86,6 +86,15 @@ the scene they land in, and identical versions report nothing. Drafts keep the p
 forked from, so the top bar's draft chip reads like "3 changes in 2 scenes · 1.0 s shorter" with
 the list on hover, and MCP `get_draft` returns the same summary as `changes`.
 
+**Reviewing a draft.** Review on a draft chip turns the editor into a read-only view of the draft
+or of the work it was forked from: timeline, picture, captions, story and playback all read
+`shown()`, while live work is untouched and edits, undo and redo pause. Before/After switches at
+the same content: `changes::matching_time` follows the clip under the playhead by its ID (or a
+part split from it, or where its trimmed remainder begins) into the other version, so it holds
+across ripple cuts and scene moves. Each change in the inspector has ▶ to play a second either
+side of it, in the earlier version for removals. Done, Accept or Discard leave review and restore
+the selection, scene and playhead from before; so does the agent dropping the draft.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.
