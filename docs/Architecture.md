@@ -160,6 +160,17 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Fitting footage to narration.** `Project::plan_fit(scene)` (core `fit.rs`) says what fitting a
+scene would do: the scene should end `TAIL_US` (0.5 s) after its last narration word; its picture
+clips, and sound linked to them, are retimed about the scene start by one factor, so shot order
+and sync are kept. Footage plays at most 1.5× faster (the rest of its end is then trimmed by a
+ripple delete) and at most 0.75× slower (more time opens after the scene; later work moves on).
+Narration never moves. It refuses, changing nothing, when there is no narration, when narration
+crosses the scene's edge (no speech would be cut), when a shot or its linked sound crosses an
+edge, or when the footage is short even at 0.75×. `Command::FitScene` does it as one change. The
+scene panel shows the plan or the reason; Preview fit opens it as a draft in Review. MCP: the
+`fit_scene` command, and `get_scene` answers the plan under `fit`.
+
 **Brand styles.** A project's look besides its edit is `caption_style` plus `brand` (schema 20):
 caption font family, canvas colour (what shows where no picture covers the frame) and the easing
 new camera moves get. The inspector's Brand style section sets them (each change is

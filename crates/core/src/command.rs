@@ -99,6 +99,10 @@ pub enum Command {
         #[serde(default)]
         effects: Option<crate::Effects>,
     },
+    /// Fits a scene's footage to its narration (see [`crate::Project::plan_fit`]).
+    FitScene {
+        scene: Uuid,
+    },
     /// Gives the project a saved style's look: captions, font, canvas colour, camera easing.
     ApplyBrand {
         style: crate::brand::BrandStyle,
@@ -745,6 +749,7 @@ impl Project {
                 result.created.push(self.rename_created(created, id));
             }
             Command::RenameScene { scene, name } => self.rename_scene(scene, name)?,
+            Command::FitScene { scene } => self.fit_scene(scene)?,
             Command::ResizeScene {
                 scene,
                 start_us,

@@ -147,6 +147,10 @@ pub fn call(
                 })?;
                 let mut answer = timeline(project, scene.start_us, scene.end_us, None)?;
                 answer["scene"] = scene_json(scene);
+                answer["fit"] = match project.plan_fit(id) {
+                    Ok(plan) => json!(plan),
+                    Err(why) => json!({ "refused": why.to_string() }),
+                };
                 answer
             }
             _ => unreachable!("only inspection tools reach here"),

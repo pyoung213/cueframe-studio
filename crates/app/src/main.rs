@@ -309,6 +309,8 @@ enum Message {
     ReviseNote(String),
     CheckEdit,
     SuggestCuts,
+    /// Preview fitting a scene's footage to its narration in a draft.
+    FitScene(Uuid),
     Brand(BrandEdit),
     CutsSuggested(Result<Vec<cueframe_core::suggest::Suggestion>, String>),
     ToggleCut(usize),
@@ -961,6 +963,18 @@ impl Studio {
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
             Message::Brand(edit) => return self.brand_message(edit),
+            Message::FitScene(scene) => {
+                let note = self.session.project().plan_fit(scene).map_or_else(
+                    |e| e.to_string(),
+                    |plan| {
+                        format!(
+                            "Fitting to the narration: {}. Accept or discard.",
+                            plan.describe()
+                        )
+                    },
+                );
+                return self.preview_in_draft(vec![Command::FitScene { scene }], note);
+            }
             Message::SuggestCuts
             | Message::CutsSuggested(_)
             | Message::ToggleCut(_)
@@ -1886,6 +1900,30 @@ impl Studio {
         }
     }
 
+    /// Applies `commands` to a new draft of the person's and opens it in Review, so the change is
+    /// seen before and after and accepted as one undo step, or discarded.
+    fn preview_in_draft(&mut self, commands: Vec<Command>, note: String) -> Task<Message> {
+        let person = session::Actor::Person;
+        let drafted = self.session.fork_draft(person).and_then(|draft| {
+            self.session
+                .edit_draft(person, draft, None, commands)
+                .map(|_| draft)
+                .inspect_err(|_| {
+                    let _ = self.session.discard_draft(person, draft);
+                })
+        });
+        match drafted {
+            Ok(draft) => {
+                self.notice = Some(note);
+                self.review_message(Message::Review(Some(draft)))
+            }
+            Err(error) => {
+                self.notice = Some(error.to_string());
+                Task::none()
+            }
+        }
+    }
+
     /// Edits the project's look, saves it as a style, or previews a saved style as a draft.
     fn brand_message(&mut self, edit: BrandEdit) -> Task<Message> {
         let mut style = self.session.project().brand_style("This project");
@@ -1920,37 +1958,16 @@ impl Studio {
                 let Some(saved) = self.styles.get(index).cloned() else {
                     return Task::none();
                 };
-                let person = session::Actor::Person;
-                let drafted = self.session.fork_draft(person).and_then(|draft| {
-                    self.session
-                        .edit_draft(
-                            person,
-                            draft,
-                            None,
-                            vec![Command::ApplyBrand {
-                                style: saved.clone(),
-                            }],
-                        )
-                        .map(|_| draft)
-                });
-                return match drafted {
-                    Ok(draft) => {
-                        self.notice = Some(match &saved.brand.font {
-                            Some(font) if !crate::burn::font_available(font) => format!(
-                                "“{font}” is not installed here, so captions use Fira Sans. The style still names {font}."
-                            ),
-                            _ => format!(
-                                "Previewing “{}”. Accept to apply it as one undo step.",
-                                saved.name
-                            ),
-                        });
-                        self.review_message(Message::Review(Some(draft)))
-                    }
-                    Err(error) => {
-                        self.notice = Some(error.to_string());
-                        Task::none()
-                    }
+                let note = match &saved.brand.font {
+                    Some(font) if !crate::burn::font_available(font) => format!(
+                        "“{font}” is not installed here, so captions use the usual font. The style still names {font}."
+                    ),
+                    _ => format!(
+                        "Previewing “{}”. Accept to apply it as one undo step.",
+                        saved.name
+                    ),
                 };
+                return self.preview_in_draft(vec![Command::ApplyBrand { style: saved }], note);
             }
         }
         self.command(Command::ApplyBrand { style });
@@ -3666,6 +3683,7 @@ impl Studio {
                 ]
                 .spacing(4),
                 transition_view(scene, edit),
+                fit_view(project, scene.id),
                 style::label("Esc clears the selection."),
             ]
             .spacing(12),
@@ -4691,6 +4709,25 @@ fn picture_panel(clip: &Clip) -> Element<'_, Message> {
         panel = panel.push(line(name, value, 0.0..=0.9, percent(value), set));
     }
     panel.into()
+}
+
+/// Fitting the scene's footage to its narration: what it would do, or why it cannot.
+fn fit_view(project: &Project, scene: Uuid) -> Element<'static, Message> {
+    let (line, fits) = match project.plan_fit(scene) {
+        Ok(plan) => (plan.describe(), true),
+        Err(why) => (why.to_string(), false),
+    };
+    column![
+        text("Fit footage to narration")
+            .size(12)
+            .color(style::MUTED),
+        style::label(line),
+        button(text("Preview fit").size(12))
+            .style(style::ghost)
+            .on_press_maybe(fits.then_some(Message::FitScene(scene))),
+    ]
+    .spacing(4)
+    .into()
 }
 
 /// How a scene is entered: a cut, a dissolve or a fade through black, how long, and whether

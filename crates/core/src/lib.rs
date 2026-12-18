@@ -8,6 +8,8 @@ pub mod align;
 pub mod brand;
 pub mod camera;
 pub mod captions;
+mod fit;
+pub use fit::FitPlan;
 mod cast;
 pub mod changes;
 mod command;

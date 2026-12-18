@@ -24,6 +24,13 @@ own repository and keeps working. Nothing here is released yet.
 Camera moves on picture clips can zoom to a focus area, hold and return. The shared
 `set_camera` command drives preview and video export. Canvas controls are still planned.
 
+A scene's **Fit footage to narration** retimes its footage (and linked sound) between 0.75× and
+1.5×, trimming the end if needed, so the scene ends just after its last narration word; the
+scene panel shows the resulting length, or why it cannot fit, and Preview fit opens a draft to
+accept or discard. The inspector's **Brand style** sets the caption font, canvas colour and camera
+easing, and saves them with the caption treatment as a named style any project can preview and
+apply.
+
 ## Run it
 
 ```bash

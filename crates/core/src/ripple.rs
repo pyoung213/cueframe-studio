@@ -274,6 +274,17 @@ impl Project {
         }
     }
 
+    /// Opens `len` of empty time at `at` on every lane; scenes starting there or later move.
+    pub(crate) fn insert_time(&mut self, at: Micros, len: Micros) -> Result<(), EditError> {
+        self.insert_segment(
+            at,
+            Segment {
+                len,
+                lanes: Vec::new(),
+            },
+        )
+    }
+
     /// Opens a gap at `at` on every lane and puts the segment in it. A clip crossing `at` is
     /// split there; its right part moves with everything after it.
     fn insert_segment(&mut self, at: Micros, segment: Segment) -> Result<(), EditError> {
