@@ -1,0 +1,326 @@
+//! Read-only tools: the project, its media, what the person has selected, scenes and bounded
+//! timeline ranges. Every answer carries the revision it describes; passing `revision` pins a
+//! read to it and fails if the project has moved on. File paths never leave Studio.
+
+use super::ToolError;
+use crate::session::Session;
+use cueframe_core::{Clip, ClipAt, Micros, Project, Scene, Track};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+/// The longest range one timeline read covers, and the most clips it returns.
+const MAX_RANGE_US: Micros = 30 * 60 * 1_000_000;
+const MAX_CLIPS: usize = 500;
+
+/// What the person is looking at in the editor.
+pub struct View {
+    pub selected: Option<ClipAt>,
+    pub playhead_us: Micros,
+}
+
+pub fn tools(handle: &Value) -> Vec<Value> {
+    let with = |extra: Value, required: &[&str]| {
+        let mut schema = handle.clone();
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            schema["properties"][key] = value.clone();
+        }
+        let mut needed = vec![json!("handle")];
+        needed.extend(required.iter().map(|r| json!(r)));
+        schema["required"] = json!(needed);
+        schema
+    };
+    let revision = json!({ "revision": { "type": "integer", "description": "Fail unless the project is still at this revision." } });
+    let range = json!({
+        "revision": revision["revision"],
+        "start_us": { "type": "integer", "minimum": 0 },
+        "end_us": { "type": "integer", "minimum": 0, "description": "At most 30 minutes after start_us." },
+        "tracks": { "type": "array", "items": { "type": "string" }, "description": "Only these track IDs." }
+    });
+    vec![
+        json!({ "name": "get_project",
+            "description": "Tracks (ID, kind, name, mute, gain, speaker), scenes, cast and length of the open project. Times are microseconds.",
+            "inputSchema": with(revision.clone(), &[]) }),
+        json!({ "name": "list_media",
+            "description": "The project's media library: ID, name, kind and length of each file.",
+            "inputSchema": with(revision.clone(), &[]) }),
+        json!({ "name": "get_selection",
+            "description": "The playhead, the selected clip if any, and the scene under it (or under the playhead).",
+            "inputSchema": with(revision.clone(), &[]) }),
+        json!({ "name": "get_timeline",
+            "description": "Clips overlapping start_us..end_us, up to 500, on all or some tracks.",
+            "inputSchema": with(range, &["start_us", "end_us"]) }),
+        json!({ "name": "get_scene",
+            "description": "One scene and the clips overlapping it on every track.",
+            "inputSchema": with(json!({ "scene": { "type": "string" }, "revision": revision["revision"] }), &["scene"]) }),
+    ]
+}
+
+/// Runs an inspection tool, or returns `None` when `name` is not one.
+pub fn call(
+    name: &str,
+    arguments: &Value,
+    session: &Session,
+    view: &View,
+) -> Option<Result<Value, ToolError>> {
+    let run = || -> Result<Value, ToolError> {
+        pin(arguments, session)?;
+        let project = session.project();
+        let mut answer = match name {
+            "get_project" => project_json(project),
+            "list_media" => json!({ "media": project.assets.iter().map(|a| json!({
+                "id": a.id, "name": a.name, "kind": a.kind, "duration_us": a.duration_us,
+            })).collect::<Vec<_>>() }),
+            "get_selection" => selection(project, view),
+            "get_timeline" => {
+                let start = micros(arguments, "start_us")?;
+                let end = micros(arguments, "end_us")?;
+                let tracks = track_filter(project, arguments)?;
+                timeline(project, start, end, tracks.as_deref())?
+            }
+            "get_scene" => {
+                let id = uuid(arguments, "scene")?;
+                let scene = project.scene(id).map_err(|_| {
+                    ToolError(format!("No scene {id}. get_project lists the scene IDs."))
+                })?;
+                let mut answer = timeline(project, scene.start_us, scene.end_us, None)?;
+                answer["scene"] = scene_json(scene);
+                answer
+            }
+            _ => unreachable!("only inspection tools reach here"),
+        };
+        answer["revision"] = json!(session.revision());
+        Ok(answer)
+    };
+    matches!(
+        name,
+        "get_project" | "list_media" | "get_selection" | "get_timeline" | "get_scene"
+    )
+    .then(run)
+}
+
+fn pin(arguments: &Value, session: &Session) -> Result<(), ToolError> {
+    match arguments.get("revision").and_then(Value::as_u64) {
+        Some(asked) if asked != session.revision() => Err(ToolError(format!(
+            "The project is at revision {} now, not {asked}. Read it again.",
+            session.revision()
+        ))),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn uuid(arguments: &Value, key: &str) -> Result<Uuid, ToolError> {
+    arguments[key]
+        .as_str()
+        .and_then(|s| Uuid::parse_str(s).ok())
+        .ok_or_else(|| ToolError(format!("Pass {key} as an ID string.")))
+}
+
+fn micros(arguments: &Value, key: &str) -> Result<Micros, ToolError> {
+    arguments[key]
+        .as_u64()
+        .ok_or_else(|| ToolError(format!("Pass {key} in microseconds.")))
+}
+
+fn track_filter(project: &Project, arguments: &Value) -> Result<Option<Vec<Uuid>>, ToolError> {
+    let Some(ids) = arguments.get("tracks").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    ids.iter()
+        .map(|id| {
+            let id = id
+                .as_str()
+                .and_then(|s| Uuid::parse_str(s).ok())
+                .ok_or_else(|| ToolError("Track IDs are strings.".into()))?;
+            project.track(id).map_err(|_| {
+                ToolError(format!("No track {id}. get_project lists the track IDs."))
+            })?;
+            Ok(id)
+        })
+        .collect::<Result<_, _>>()
+        .map(Some)
+}
+
+fn project_json(project: &Project) -> Value {
+    json!({
+        "id": project.id,
+        "title": project.title,
+        "duration_us": project.duration_us(),
+        "tracks": project.tracks.iter().map(track_json).collect::<Vec<_>>(),
+        "scenes": project.scenes.iter().map(scene_json).collect::<Vec<_>>(),
+        "cast": project.cast.iter().map(|s| json!({ "id": s.id, "name": s.name })).collect::<Vec<_>>(),
+        "turns": project.turns.len(),
+    })
+}
+
+fn track_json(track: &Track) -> Value {
+    json!({
+        "id": track.id, "name": track.name, "kind": track.kind, "muted": track.muted,
+        "gain_db": track.gain_db, "speaker_id": track.speaker_id, "clips": track.clips.len(),
+    })
+}
+
+fn scene_json(scene: &Scene) -> Value {
+    json!({ "id": scene.id, "name": scene.name, "start_us": scene.start_us, "end_us": scene.end_us })
+}
+
+fn clip_json(project: &Project, track: &Track, clip: &Clip) -> Value {
+    json!({
+        "id": clip.id,
+        "track": track.id,
+        "asset_id": clip.asset_id,
+        "asset_name": project.asset(clip.asset_id).map(|a| a.name.as_str()),
+        "start_us": clip.start_us,
+        "end_us": clip.end_us(),
+        "source_in_us": clip.source_in_us,
+        "gain_db": clip.gain_db,
+        "fade_in_us": clip.fade_in_us,
+        "fade_out_us": clip.fade_out_us,
+        "link": clip.link,
+        "speaker_id": clip.speaker_id,
+        "words": clip.performance.as_ref().map(|p| p.plain_text().chars().take(500).collect::<String>()),
+    })
+}
+
+fn selection(project: &Project, view: &View) -> Value {
+    let selected = view.selected.and_then(|at| {
+        let track = project.track(at.track).ok()?;
+        Some((track, track.clips.iter().find(|c| c.id == at.clip)?))
+    });
+    let anchor = selected.map_or(view.playhead_us, |(_, clip)| clip.start_us);
+    json!({
+        "playhead_us": view.playhead_us,
+        "clip": selected.map(|(track, clip)| clip_json(project, track, clip)),
+        "scene": project.scene_at(anchor).map(scene_json),
+    })
+}
+
+fn timeline(
+    project: &Project,
+    start: Micros,
+    end: Micros,
+    tracks: Option<&[Uuid]>,
+) -> Result<Value, ToolError> {
+    if end <= start || end - start > MAX_RANGE_US {
+        return Err(ToolError(
+            "Ask for a range that ends after it starts and spans at most 30 minutes.".into(),
+        ));
+    }
+    let mut clips = Vec::new();
+    let mut truncated = false;
+    for track in &project.tracks {
+        if tracks.is_some_and(|only| !only.contains(&track.id)) {
+            continue;
+        }
+        for clip in track
+            .clips
+            .iter()
+            .filter(|c| c.start_us < end && c.end_us() > start)
+        {
+            if clips.len() == MAX_CLIPS {
+                truncated = true;
+                break;
+            }
+            clips.push(clip_json(project, track, clip));
+        }
+    }
+    Ok(json!({ "start_us": start, "end_us": end, "clips": clips, "truncated": truncated }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cueframe_core::{Command, Media};
+    use std::path::PathBuf;
+
+    const S: Micros = 1_000_000;
+
+    #[test]
+    fn an_agent_resolves_the_selected_scene_and_its_clips_at_one_revision() {
+        let mut project = Project::new("Inspect");
+        let narration = project.tracks[1].id;
+        let clip = project
+            .insert_clip(
+                narration,
+                Media::Audio,
+                Clip::new(Uuid::new_v4(), S, 0, 2 * S),
+            )
+            .unwrap();
+        let scene = project
+            .apply(Command::AddScene {
+                name: "Intro".into(),
+                start_us: 0,
+                end_us: 5 * S,
+                id: None,
+            })
+            .unwrap()
+            .created[0];
+        let mut session = Session::new(PathBuf::new(), project);
+        let view = View {
+            selected: Some(ClipAt {
+                track: narration,
+                clip,
+            }),
+            playhead_us: 0,
+        };
+        let revision = session.revision();
+        let pinned = json!({ "revision": revision });
+        let selected = call("get_selection", &pinned, &session, &view)
+            .unwrap()
+            .ok()
+            .unwrap();
+        assert_eq!(selected["scene"]["id"], json!(scene));
+        let args = json!({ "scene": scene, "revision": revision });
+        let clips = call("get_scene", &args, &session, &view)
+            .unwrap()
+            .ok()
+            .unwrap();
+        assert_eq!(clips["clips"][0]["id"], json!(clip));
+        assert_eq!(clips["revision"], json!(revision));
+
+        session
+            .apply(
+                None,
+                Command::Mute {
+                    track: narration,
+                    muted: true,
+                },
+            )
+            .ok();
+        assert!(call("get_scene", &args, &session, &view).unwrap().is_err());
+    }
+
+    #[test]
+    fn unknown_ids_explain_themselves_and_paths_stay_private() {
+        let mut project = Project::new("Private");
+        project
+            .add_asset(cueframe_core::Asset {
+                id: Uuid::new_v4(),
+                name: "Intro".into(),
+                kind: cueframe_core::AssetKind::Audio,
+                file: "secret-name.wav".into(),
+                duration_us: Some(S),
+            })
+            .unwrap();
+        let session = Session::new(PathBuf::new(), project);
+        let view = View {
+            selected: None,
+            playhead_us: 0,
+        };
+        let missing = json!({ "scene": Uuid::nil() });
+        let Err(ToolError(message)) = call("get_scene", &missing, &session, &view).unwrap() else {
+            panic!("an unknown scene must fail");
+        };
+        assert!(message.contains("get_project"), "{message}");
+        let media = call("list_media", &json!({}), &session, &view)
+            .unwrap()
+            .ok()
+            .unwrap();
+        assert!(!media.to_string().contains("secret-name"));
+        let huge = json!({ "start_us": 0, "end_us": 4 * 60 * 60 * S });
+        assert!(
+            call("get_timeline", &huge, &session, &view)
+                .unwrap()
+                .is_err()
+        );
+    }
+}

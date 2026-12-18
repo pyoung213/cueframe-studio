@@ -1,0 +1,85 @@
+{
+  "schema_version": 6,
+  "id": "dbbc2345-978d-48f7-9a09-c43e823ceb9a",
+  "title": "Inspect",
+  "tracks": [
+    {
+      "id": "303ea076-21b4-488f-96f8-29114f8d8126",
+      "name": "Video",
+      "kind": "video",
+      "muted": false,
+      "gain_db": 0.0,
+      "tone": {
+        "warmth": 0.0,
+        "clarity": 0.0,
+        "air": 0.0,
+        "evenness": 0.0
+      },
+      "clips": []
+    },
+    {
+      "id": "f8b8c199-7d2a-4dcc-80a5-721184103a4b",
+      "name": "Narration",
+      "kind": "narration",
+      "muted": true,
+      "gain_db": 0.0,
+      "tone": {
+        "warmth": 0.0,
+        "clarity": 0.3,
+        "air": 0.2,
+        "evenness": 0.5
+      },
+      "clips": [
+        {
+          "id": "ff127a91-7988-423c-b82d-ab88a8b3868c",
+          "asset_id": "735a8b85-4b9e-40ae-bdd2-21c6edb4d050",
+          "start_us": 1000000,
+          "source_in_us": 0,
+          "duration_us": 2000000,
+          "gain_db": 0.0,
+          "fade_in_us": 0,
+          "fade_out_us": 0
+        }
+      ]
+    },
+    {
+      "id": "ae039189-4fbf-4742-b4f7-ca928648524d",
+      "name": "Music",
+      "kind": "music",
+      "muted": false,
+      "gain_db": 0.0,
+      "tone": {
+        "warmth": 0.0,
+        "clarity": 0.0,
+        "air": 0.0,
+        "evenness": 0.0
+      },
+      "clips": []
+    },
+    {
+      "id": "3f10792a-b7bc-4982-94f3-464dcece7c6e",
+      "name": "My Voice",
+      "kind": "recording",
+      "muted": false,
+      "gain_db": 0.0,
+      "tone": {
+        "warmth": 0.0,
+        "clarity": 0.3,
+        "air": 0.2,
+        "evenness": 0.5
+      },
+      "clips": []
+    }
+  ],
+  "cast": [],
+  "turns": [],
+  "assets": [],
+  "scenes": [
+    {
+      "id": "96a30f30-59b8-4bc7-aba2-b20005c7890f",
+      "name": "Intro",
+      "start_us": 0,
+      "end_us": 5000000
+    }
+  ]
+}

@@ -100,6 +100,14 @@ to that connection and the project opened in this session; a handle from another
 after a disconnect, or from before another project was opened is refused with a message to call
 `connect` again. Responses carry IDs, titles and revisions, never tokens or file paths.
 
+Read-only tools (`mcp/inspect.rs`): `get_project` (tracks with kind, mute, gain and speaker;
+scenes; cast; length), `list_media` (ID, name, kind, length; no file names), `get_selection`
+(playhead, selected clip, and the scene under the clip or else the playhead), `get_timeline`
+(clips overlapping a range of at most 30 minutes, optionally on some tracks, at most 500 with
+`truncated` set beyond that) and `get_scene` (a scene and the clips overlapping it). Each answer
+carries its `revision`; passing `revision` pins the read and fails once the project moves on.
+Unknown IDs name the tool that lists valid ones.
+
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.

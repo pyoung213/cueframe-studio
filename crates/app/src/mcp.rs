@@ -9,6 +9,7 @@
 
 use crate::session::Session;
 use iced::futures::{SinkExt, Stream};
+pub use inspect::View;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -17,6 +18,8 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 use uuid::Uuid;
+
+mod inspect;
 
 const PROTOCOL: &str = "2025-06-18";
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
@@ -186,6 +189,7 @@ pub struct Agents {
 }
 
 /// A tool failure, reported to the agent as an error result it can act on.
+#[derive(Debug)]
 struct ToolError(String);
 
 impl From<String> for ToolError {
@@ -201,8 +205,8 @@ fn tools() -> Value {
         "required": ["handle"],
         "additionalProperties": false
     });
-    json!([
-        {
+    let mut tools = vec![
+        json!({
             "name": "connect",
             "description": "Start working with the project open in Cueframe Studio. Returns a handle for every other tool, the project's ID and title, and its current revision. Pass project_id to make sure you are editing the project you expect.",
             "inputSchema": {
@@ -210,13 +214,15 @@ fn tools() -> Value {
                 "properties": { "project_id": { "type": "string", "description": "Fail unless this project is the one open." } },
                 "additionalProperties": false
             }
-        },
-        {
+        }),
+        json!({
             "name": "get_revision",
             "description": "The open project's current revision. Every change, undo and redo makes a new one.",
             "inputSchema": handle
-        }
-    ])
+        }),
+    ];
+    tools.extend(inspect::tools(&handle));
+    Value::Array(tools)
 }
 
 impl Agents {
@@ -230,6 +236,7 @@ impl Agents {
         connection: u64,
         message: &Value,
         session: &Session,
+        view: &View,
     ) -> Option<Value> {
         let id = message.get("id").cloned()?;
         let method = message["method"].as_str().unwrap_or_default();
@@ -245,7 +252,7 @@ impl Agents {
             "tools/call" => {
                 let name = message["params"]["name"].as_str().unwrap_or_default();
                 let arguments = &message["params"]["arguments"];
-                match self.call(connection, name, arguments, session) {
+                match self.call(connection, name, arguments, session, view) {
                     Ok(value) => json!({
                         "content": [{ "type": "text", "text": value.to_string() }],
                         "structuredContent": value,
@@ -268,6 +275,7 @@ impl Agents {
         name: &str,
         arguments: &Value,
         session: &Session,
+        view: &View,
     ) -> Result<Value, ToolError> {
         let project = session.project();
         match name {
@@ -301,7 +309,13 @@ impl Agents {
                 Ok(json!({ "revision": session.revision(), "project_id": project.id }))
             }
             other => {
-                Err(format!("No tool {other}. Call tools/list to see what is available.").into())
+                self.check(connection, arguments, session)?;
+                inspect::call(other, arguments, session, view).unwrap_or_else(|| {
+                    Err(
+                        format!("No tool {other}. Call tools/list to see what is available.")
+                            .into(),
+                    )
+                })
             }
         }
     }
@@ -338,6 +352,11 @@ mod tests {
     use super::*;
     use cueframe_core::Project;
 
+    const VIEW: View = View {
+        selected: None,
+        playhead_us: 0,
+    };
+
     fn call(
         agents: &mut Agents,
         connection: u64,
@@ -347,7 +366,10 @@ mod tests {
     ) -> Value {
         let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": { "name": name, "arguments": args } });
-        agents.respond(connection, &message, session).unwrap()["result"].clone()
+        agents
+            .respond(connection, &message, session, &VIEW)
+            .unwrap()["result"]
+            .clone()
     }
 
     #[test]
@@ -356,13 +378,14 @@ mod tests {
         let mut agents = Agents::default();
         let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": { "protocolVersion": PROTOCOL } });
-        let answer = agents.respond(1, &init, &session).unwrap();
+        let answer = agents.respond(1, &init, &session, &VIEW).unwrap();
         assert_eq!(answer["result"]["capabilities"]["tools"], json!({}));
         let listed = agents
             .respond(
                 1,
                 &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
                 &session,
+                &VIEW,
             )
             .unwrap();
         assert!(listed["result"]["tools"].as_array().unwrap().len() >= 2);
@@ -371,7 +394,8 @@ mod tests {
                 .respond(
                     1,
                     &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-                    &session
+                    &session,
+                    &VIEW
                 )
                 .is_none()
         );

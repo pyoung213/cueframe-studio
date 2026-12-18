@@ -535,7 +535,17 @@ impl Studio {
                 message,
                 reply,
             } => {
-                let _ = reply.send(self.agents.respond(connection, &message, &self.session));
+                let view = mcp::View {
+                    selected: self.selected.map(|at| cueframe_core::ClipAt {
+                        track: at.track,
+                        clip: at.clip,
+                    }),
+                    playhead_us: self.playhead,
+                };
+                let _ = reply.send(
+                    self.agents
+                        .respond(connection, &message, &self.session, &view),
+                );
             }
             mcp::Event::Closed(connection) => self.agents.closed(connection),
             mcp::Event::Failed(error) => self.notice = Some(error),
