@@ -116,8 +116,8 @@ fn pinned<'a>(arguments: &Value, session: &'a Session) -> Result<(&'a Project, u
     Ok((project, now))
 }
 
-fn describe(shot: Shot) -> Value {
-    match shot {
+fn describe(shot: &Shot) -> Value {
+    match *shot {
         Shot::Empty => json!({ "kind": "empty" }),
         Shot::Still(asset, _) => json!({ "kind": "still", "asset": asset }),
         Shot::Video(asset, pts, _) => json!({ "kind": "video", "asset": asset, "source_us": pts }),
@@ -141,7 +141,7 @@ fn compose_at(
 ) -> Result<(Shot, Frame), ToolError> {
     let shot = compose::shot_at(project, &view.videos, t)
         .ok_or_else(|| ToolError("A video is still being read; try again shortly.".into()))?;
-    let mut frame = compose::render(shot, project, session.dir(), &view.videos, size)?;
+    let mut frame = compose::render(&shot, project, session.dir(), &view.videos, size)?;
     let style = project.caption_style;
     if style.burn_in
         && let Some(text) = crate::burn::text_at(&project.captions().0, style, t)
@@ -178,7 +178,7 @@ fn frames(
     let mut images = Vec::new();
     for t in times {
         let (shot, frame) = compose_at(project, session, view, t, size)?;
-        listed.push(json!({ "t_us": t, "shot": describe(shot), "hash": hash(&frame) }));
+        listed.push(json!({ "t_us": t, "shot": describe(&shot), "hash": hash(&frame) }));
         images.push(image(&frame)?);
     }
     Ok(json!({ "width": size.0, "height": size.1, "frames": listed, "_images": images }))
@@ -232,7 +232,7 @@ fn sheet(
         }
         cells.push(json!({
             "index": index, "row": row, "column": column, "t_us": t,
-            "shot": describe(shot), "hash": hash(&frame),
+            "shot": describe(&shot), "hash": hash(&frame),
         }));
     }
     Ok(json!({

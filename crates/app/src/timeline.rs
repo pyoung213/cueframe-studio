@@ -524,6 +524,61 @@ impl Timeline<'_> {
         }
     }
 
+    /// Thumbnails along a picture clip, each covered where the clip hides part of the picture.
+    fn draw_thumbs(
+        &self,
+        frame: &mut Frame,
+        clip: &cueframe_core::Clip,
+        (start, end): (Micros, Micros),
+        source_in: Micros,
+        (left, top, size): (f32, f32, Size),
+    ) {
+        let height = LANE_H - 12.0;
+        let asset = self.project.asset(clip.asset_id);
+        if let Some(info) = asset
+            .filter(|a| a.kind == AssetKind::Video)
+            .and_then(|a| self.videos.get(&a.id))
+        {
+            let thumb_h = height - 22.0;
+            let thumb_w = (thumb_h * info.width as f32 / info.height.max(1) as f32)
+                .min(crate::thumbs::SLOT_PX - 2.0);
+            for (offset, source) in crate::thumbs::slots(
+                start,
+                end,
+                source_in,
+                clip.speed,
+                self.px_per_s,
+                (0.0, f32::MAX),
+            ) {
+                let pts = info.frames[info.frame_index(source).unwrap_or(0)];
+                let Some(handle) = self.thumbs.get((clip.asset_id, pts)) else {
+                    continue;
+                };
+                let w = thumb_w.min(size.width - offset - 2.0);
+                if w > 4.0 {
+                    let place = Rectangle::new(
+                        Point::new(left + offset + 1.0, top + 19.0),
+                        Size::new(w, thumb_h),
+                    );
+                    frame.draw_image(place, iced::advanced::image::Image::new(handle.clone()));
+                    // Thumbnails are shared source frames: hide what this clip hides, rounding
+                    // outward like the composed picture.
+                    for area in clip.hidden_at(source) {
+                        let x0 = (place.x + area.x as f32 * place.width).floor();
+                        let y0 = (place.y + area.y as f32 * place.height).floor();
+                        let x1 = (place.x + (area.x + area.width) as f32 * place.width).ceil();
+                        let y1 = (place.y + (area.y + area.height) as f32 * place.height).ceil();
+                        frame.fill_rectangle(
+                            Point::new(x0, y0),
+                            Size::new(x1 - x0, y1 - y0),
+                            Color::BLACK,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn draw_clip(
         &self,
         frame: &mut Frame,
@@ -558,37 +613,7 @@ impl Timeline<'_> {
         } else {
             clip.source_in_us
         };
-        if let Some(info) = asset
-            .filter(|a| a.kind == AssetKind::Video)
-            .and_then(|a| self.videos.get(&a.id))
-        {
-            let thumb_h = height - 22.0;
-            let thumb_w = (thumb_h * info.width as f32 / info.height.max(1) as f32)
-                .min(crate::thumbs::SLOT_PX - 2.0);
-            for (offset, source) in crate::thumbs::slots(
-                start,
-                end,
-                source_in,
-                clip.speed,
-                self.px_per_s,
-                (0.0, f32::MAX),
-            ) {
-                let pts = info.frames[info.frame_index(source).unwrap_or(0)];
-                let Some(handle) = self.thumbs.get((clip.asset_id, pts)) else {
-                    continue;
-                };
-                let w = thumb_w.min(size.width - offset - 2.0);
-                if w > 4.0 {
-                    frame.draw_image(
-                        Rectangle::new(
-                            Point::new(left + offset + 1.0, top + 19.0),
-                            Size::new(w, thumb_h),
-                        ),
-                        iced::advanced::image::Image::new(handle.clone()),
-                    );
-                }
-            }
-        }
+        self.draw_thumbs(frame, clip, (start, end), source_in, (left, top, size));
         if let Some(peaks) = asset.filter(|a| a.kind == AssetKind::Audio).and_then(|a| {
             self.audio
                 .get(&a.id)

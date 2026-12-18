@@ -1529,7 +1529,7 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let mut frame = compose::render(shot, &project, &dir, &videos, PREVIEW)?;
+                    let mut frame = compose::render(&shot, &project, &dir, &videos, PREVIEW)?;
                     if let Some(text) = &task_look.1 {
                         crate::burn::caption(&mut frame, text, project.caption_style);
                     }
@@ -3095,6 +3095,11 @@ impl Studio {
         let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) else {
             return;
         };
+        if let FocusTool::Redact | FocusTool::Track(_) = tool {
+            let (track, clip) = (track.id, clip.clone());
+            self.hide(track, &clip, tool, focus);
+            return;
+        }
         let from = clip.source_at(self.playhead);
         let to = (from + clip.scaled(3_000_000)).min(clip.source_in_us + clip.source_len());
         if to < from + 500_000 {
@@ -3103,8 +3108,8 @@ impl Studio {
             return;
         }
         let (zoom, dim) = match tool {
-            FocusTool::Zoom => (2.0, 0.3),
             FocusTool::Highlight => (1.0, 0.55),
+            _ => (2.0, 0.3),
         };
         let command = Command::SetCamera {
             track: track.id,
@@ -3112,6 +3117,62 @@ impl Studio {
             moves: camera::with(&clip.camera, Move::around(focus, zoom, dim, from, to)),
         };
         self.command(command);
+    }
+
+    /// Hides what a box drawn on the preview covers, as fractions of the source picture so it
+    /// stays on that content: a new area for the whole clip, or a new position for one from
+    /// the playhead on.
+    fn hide(
+        &mut self,
+        track: Uuid,
+        clip: &Clip,
+        tool: FocusTool,
+        drawn: cueframe_core::camera::Focus,
+    ) {
+        use cueframe_core::redact::{Key, Mask};
+        let source = clip.source_at(self.playhead);
+        let look = compose::Look {
+            framing: clip.framing(source),
+            placement: clip.picture.placement(),
+            hidden: compose::Hidden::default(),
+            blend: None,
+        };
+        let size = self
+            .videos
+            .get(&clip.asset_id)
+            .map_or(compose::CANVAS, |info| (info.width, info.height));
+        let a = compose::picture_point(&look, size, (drawn.x, drawn.y));
+        let b =
+            compose::picture_point(&look, size, (drawn.x + drawn.width, drawn.y + drawn.height));
+        let area = cueframe_core::camera::Focus {
+            x: a.0,
+            y: a.1,
+            width: b.0 - a.0,
+            height: b.1 - a.1,
+        };
+        if area.width <= 0.0 || area.height <= 0.0 {
+            self.notice = Some("Draw the box over the picture.".into());
+            return;
+        }
+        let mut masks = clip.masks.clone();
+        match tool {
+            FocusTool::Track(index) if index < masks.len() => {
+                masks[index] = masks[index].with_key(source, area);
+            }
+            _ => masks.push(Mask {
+                start_us: clip.source_in_us,
+                end_us: clip.source_in_us + clip.source_len(),
+                keys: vec![Key {
+                    at_us: source,
+                    area,
+                }],
+            }),
+        }
+        self.command(Command::SetMasks {
+            track,
+            clip: clip.id,
+            masks,
+        });
     }
 
     /// The canvas over the preview while a picture clip is selected and on screen: a focus to
@@ -4111,11 +4172,49 @@ fn speed_row(track: Uuid, clip: &Clip) -> Element<'_, Message> {
     .into()
 }
 
+/// Each hidden area of a picture clip, to move from the playhead on or remove.
+fn hidden_rows(track: Uuid, clip: &Clip, tool: Option<FocusTool>) -> Element<'_, Message> {
+    let mut panel = column![].spacing(8);
+    for index in 0..clip.masks.len() {
+        let mut rest = clip.masks.clone();
+        rest.remove(index);
+        let moving = tool == Some(FocusTool::Track(index));
+        panel = panel.push(
+            row![
+                text(format!("Hidden area {}", index + 1))
+                    .size(12)
+                    .width(Length::Fill),
+                button(text("Move here…").size(11))
+                    .padding([2, 8])
+                    .style(style::chip(moving))
+                    .on_press(Message::FocusTool(
+                        (!moving).then_some(FocusTool::Track(index))
+                    )),
+                button(text("Remove").size(11))
+                    .padding([2, 8])
+                    .style(style::ghost)
+                    .on_press(Message::ClipCommand(Command::SetMasks {
+                        track,
+                        clip: clip.id,
+                        masks: rest,
+                    })),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+    panel.into()
+}
+
 /// Whether a focus drawn on the preview zooms in or only dims around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FocusTool {
     Zoom,
     Highlight,
+    /// Hide what the box covers for the whole clip.
+    Redact,
+    /// Move hidden area `n` to the box from the playhead on.
+    Track(usize),
 }
 
 /// A picture clip's camera: draw a zoom or highlight on the preview, see each one, go to it,
@@ -4149,16 +4248,31 @@ fn camera_panel(track: Uuid, clip: &Clip, tool: Option<FocusTool>) -> Element<'_
         .align_y(Alignment::Center),
         row![
             pick("Zoom to…", FocusTool::Zoom),
-            pick("Highlight…", FocusTool::Highlight)
+            pick("Highlight…", FocusTool::Highlight),
+            pick("Hide…", FocusTool::Redact),
         ]
         .spacing(4),
     ]
     .spacing(8);
-    if tool.is_some() {
-        panel = panel.push(style::label(
-            "Drag a box on the preview. It starts at the playhead and returns after 3 s.",
-        ));
+    match tool {
+        Some(FocusTool::Zoom | FocusTool::Highlight) => {
+            panel = panel.push(style::label(
+                "Drag a box on the preview. It starts at the playhead and returns after 3 s.",
+            ));
+        }
+        Some(FocusTool::Redact) => {
+            panel = panel.push(style::label(
+                "Drag a box over what to hide. It stays hidden for the whole clip, in preview, export and agents' frames.",
+            ));
+        }
+        Some(FocusTool::Track(_)) => {
+            panel = panel.push(style::label(
+                "Drag the box where the hidden area is now. It glides there from its last position.",
+            ));
+        }
+        None => {}
     }
+    panel = panel.push(hidden_rows(track, clip, tool));
     for (index, item) in clip.camera.iter().enumerate() {
         let kind = if item.zoom > 1.0 { "Zoom" } else { "Highlight" };
         let (from, to) = (

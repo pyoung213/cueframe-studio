@@ -22,6 +22,21 @@ pub enum Command {
         clip: Uuid,
         moves: Vec<crate::camera::Move>,
     },
+    /// Replaces the areas hidden on a picture clip; an empty list shows everything.
+    SetMasks {
+        track: Uuid,
+        clip: Uuid,
+        masks: Vec<crate::redact::Mask>,
+    },
+    /// Hides `area` (fractions of the picture) on a picture clip from `start_us` to `end_us` on
+    /// the timeline.
+    Redact {
+        track: Uuid,
+        clip: Uuid,
+        area: crate::camera::Focus,
+        start_us: Micros,
+        end_us: Micros,
+    },
     /// Adds one smooth move to `focus` on a picture clip from `start_us` to `end_us` on the
     /// timeline: it eases in, holds and is back to full frame at `end_us`.
     CameraFocus {
@@ -405,10 +420,24 @@ impl Project {
         Ok(())
     }
 
+    /// Commands about how a clip looks: its label, speed, placement, camera and hidden areas.
     fn apply_picture(&mut self, command: Command) -> Result<(), EditError> {
         let (track, clip, picture) = match command {
             Command::ClipSpeed { track, clip, speed } => {
                 return self.speed_linked(track, clip, speed);
+            }
+            Command::SetCamera { track, clip, moves } => {
+                return self.set_camera(track, clip, moves);
+            }
+            command @ Command::CameraFocus { .. } => return self.camera_focus(command),
+            Command::ClipLabel {
+                track,
+                clip,
+                label,
+                color,
+            } => return self.label_clip(track, clip, label, color),
+            command @ (Command::SetMasks { .. } | Command::Redact { .. }) => {
+                return self.set_masks(command);
             }
             Command::ClipPicture {
                 track,
@@ -490,14 +519,13 @@ impl Project {
                 check_gain(gain_db)?;
                 self.audio_clip_mut(track, clip)?.gain_db = gain_db;
             }
-            Command::SetCamera { track, clip, moves } => self.set_camera(track, clip, moves)?,
-            command @ Command::CameraFocus { .. } => self.camera_focus(command)?,
-            Command::ClipLabel {
-                track,
-                clip,
-                label,
-                color,
-            } => self.label_clip(track, clip, label, color)?,
+            command @ (Command::SetCamera { .. }
+            | Command::CameraFocus { .. }
+            | Command::SetMasks { .. }
+            | Command::Redact { .. }
+            | Command::ClipSpeed { .. }
+            | Command::ClipPicture { .. }
+            | Command::ClipLabel { .. }) => self.apply_picture(command)?,
             Command::Fades {
                 track,
                 clip,
@@ -515,9 +543,6 @@ impl Project {
             | Command::TrackEffects { .. }
             | Command::Ducking { .. }
             | Command::SceneTransition { .. }) => self.set_presentation(command)?,
-            command @ (Command::ClipSpeed { .. } | Command::ClipPicture { .. }) => {
-                self.apply_picture(command)?;
-            }
             Command::ReplaceClip {
                 track,
                 clip,
@@ -586,6 +611,46 @@ impl Project {
             return invalid("Tone is only available on voice tracks.");
         }
         lane.tone = tone;
+        Ok(())
+    }
+
+    fn set_masks(&mut self, command: Command) -> Result<(), EditError> {
+        let (track, clip) = match &command {
+            Command::SetMasks { track, clip, .. } | Command::Redact { track, clip, .. } => {
+                (*track, *clip)
+            }
+            _ => return invalid("Not a hidden area."),
+        };
+        let lane = self.track(track)?;
+        if lane.kind != TrackKind::Video {
+            return invalid("Only picture clips can hide areas.");
+        }
+        let index = lane.clip_index(clip)?;
+        let target = &lane.clips[index];
+        let masks = match command {
+            Command::SetMasks { masks, .. } => masks,
+            Command::Redact {
+                area,
+                start_us,
+                end_us,
+                ..
+            } => {
+                if start_us < target.start_us || end_us > target.end_us() || end_us <= start_us {
+                    return invalid("Hide an area for a time inside its clip.");
+                }
+                let start = target.source_at(start_us);
+                let mut masks = target.masks.clone();
+                masks.push(crate::redact::Mask {
+                    start_us: start,
+                    end_us: target.source_at(end_us),
+                    keys: vec![crate::redact::Key { at_us: start, area }],
+                });
+                masks
+            }
+            _ => return invalid("Not a hidden area."),
+        };
+        crate::redact::validate(&masks)?;
+        self.track_mut(track)?.clips[index].masks = masks;
         Ok(())
     }
 

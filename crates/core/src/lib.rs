@@ -15,6 +15,7 @@ mod link;
 pub mod marks;
 pub mod performance;
 pub mod picture;
+pub mod redact;
 mod ripple;
 mod scene;
 pub mod spoken;
@@ -31,7 +32,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 18;
+pub const SCHEMA_VERSION: u32 = 19;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -208,6 +209,9 @@ pub struct Clip {
     /// Where a picture clip sits on the canvas, its size and crop. Schema 15.
     #[serde(default, skip_serializing_if = "Picture::is_default")]
     pub picture: Picture,
+    /// Areas of the picture hidden behind opaque boxes. Schema 18.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<redact::Mask>,
 }
 
 /// The colours a clip can be marked with, chosen to stay readable with white text.
@@ -265,6 +269,7 @@ impl Clip {
             camera: Vec::new(),
             speed: 1.,
             picture: Picture::default(),
+            masks: Vec::new(),
         }
     }
 
@@ -290,6 +295,7 @@ impl Clip {
             return invalid("The clip extends beyond the supported source range.");
         }
         camera::validate(&self.camera)?;
+        redact::validate(&self.masks)?;
         if let Some(label) = &self.label
             && (label.trim().is_empty() || label.chars().count() > MAX_LABEL_CHARS)
         {
@@ -746,8 +752,8 @@ impl Project {
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
-        // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking
-        // and 17 dimming around a camera focus; older projects have none of them.
+        // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
+        // 17 dimming around a camera focus, 18 scene transitions and 19 hidden areas; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

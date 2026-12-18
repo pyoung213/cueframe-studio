@@ -482,6 +482,19 @@ clip; dragging its left or right grip changes when it starts zooming in or is ba
 (`Move::spanning` keeps the ease times where they fit). Every change is one `set_camera` command,
 so overlaps are refused and Undo restores the framing.
 
+**Hidden areas.** A picture clip may carry `masks` (schema 19, up to 16): each an opaque box over
+a source time range, with keys placing it in fractions of the source picture and moving it in a
+straight line between them. Because both are source-relative, trims, splits, ripples, scene moves,
+speed changes, placement, camera zooms, transitions and output size never move a box off what it
+hides; through a transition each side keeps its own boxes.
+`compose::Hidden` paints the boxes black on the decoded picture, rounding outward, before
+placement, camera and caption burn-in, so preview, export, range previews, agents' frames and
+contact sheets and picture analysis never see what is under them; timeline thumbnails, shared by
+source frame, are covered by the clip's boxes as they are drawn. In the clip inspector **Hide…**
+draws a box over the preview (mapped back to the picture with `compose::picture_point`) that hides
+it for the whole clip, and **Move here…** adds a position at the playhead for one area. Agents use
+the `redact` and `set_masks` commands and read them in `get_camera`.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

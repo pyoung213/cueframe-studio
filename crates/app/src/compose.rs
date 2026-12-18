@@ -15,11 +15,13 @@ use uuid::Uuid;
 /// The project canvas until projects carry their own output size.
 pub const CANVAS: (u32, u32) = (1920, 1080);
 
-/// How a picture is shown: the camera move at that moment and where the clip places it.
+/// How a picture is shown: the camera move at that moment, where the clip places it and the
+/// areas it hides.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Look {
     pub framing: Framing,
     pub placement: Placement,
+    pub hidden: Hidden,
     /// During a scene transition: the other picture and how much of each shows.
     pub blend: Option<Blend>,
 }
@@ -32,6 +34,7 @@ pub struct Layer {
     pub pts: Option<Micros>,
     pub framing: Framing,
     pub placement: Placement,
+    pub hidden: Hidden,
 }
 
 /// How a shot mixes with black or another picture, in thousandths of each.
@@ -39,6 +42,68 @@ pub struct Layer {
 pub struct Blend {
     pub weight: u16,
     pub other: Option<(Layer, u16)>,
+}
+
+/// The areas hidden at one moment: which clip and source time to read them from, with a
+/// fingerprint of the areas so a changed box never reuses a cached picture. A nil clip hides
+/// nothing; it keeps every shot small enough to pass by value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Hidden {
+    clip: Uuid,
+    source_us: Micros,
+    fingerprint: u64,
+}
+
+impl Hidden {
+    pub fn new(clip: &cueframe_core::Clip, source_us: Micros) -> Self {
+        let areas = clip.hidden_at(source_us);
+        if areas.is_empty() {
+            return Self::default();
+        }
+        let mut fingerprint = 0xcbf2_9ce4_8422_2325_u64;
+        for value in areas.iter().flat_map(|a| [a.x, a.y, a.width, a.height]) {
+            for byte in value.to_bits().to_le_bytes() {
+                fingerprint = (fingerprint ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+            }
+        }
+        Self {
+            clip: clip.id,
+            source_us,
+            fingerprint,
+        }
+    }
+
+    /// Paints each area opaque black on a decoded picture, rounding outward so no edge pixel of
+    /// what is hidden shows at any size. Fails rather than show a picture whose areas it cannot
+    /// find.
+    pub fn cover(&self, project: &Project, picture: &mut Frame) -> Result<(), String> {
+        let id = self.clip;
+        if id.is_nil() {
+            return Ok(());
+        }
+        let clip = project
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .find(|c| c.id == id)
+            .ok_or("This picture's hidden areas are missing.")?;
+        let (w, h) = (u64::from(picture.width), u64::from(picture.height));
+        for area in clip.hidden_at(self.source_us) {
+            let low =
+                |size: u64, v: f64| ((size as f64 * v).floor().max(0.0) as u64).min(size) as usize;
+            let high =
+                |size: u64, v: f64| ((size as f64 * v).ceil().max(0.0) as u64).min(size) as usize;
+            let (x0, x1) = (low(w, area.x), high(w, area.x + area.width));
+            let (y0, y1) = (low(h, area.y), high(h, area.y + area.height));
+            for row in y0..y1 {
+                let line = row * picture.width as usize;
+                for px in &mut picture.rgba.as_chunks_mut::<4>().0[line + x0..line + x1] {
+                    *px = [0, 0, 0, 255];
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What the picture shows at one project time.
@@ -76,9 +141,12 @@ fn clip_shot(
         return Some(Shot::Empty);
     };
     let source = clip.source_at(t);
+    // Through a transition the clip's own boxes stay up, so nothing they hide shows.
+    let last = (clip.source_in_us + clip.source_len()).saturating_sub(1);
     let look = Look {
         framing: clip.framing(source),
         placement: clip.picture.placement(),
+        hidden: Hidden::new(clip, source.clamp(clip.source_in_us, last)),
         blend: None,
     };
     match asset.kind {
@@ -116,7 +184,7 @@ pub fn shot_at(
         sides.swap(0, 1);
     }
     let [(shot, weight), (other, other_weight)] = sides;
-    let (shot, weight, other) = match (layer(shot), layer(other)) {
+    let (shot, weight, other) = match (layer(&shot), layer(&other)) {
         (Some(_), other) => (shot, weight, other.map(|l| (l, other_weight))),
         (None, Some(_)) => (other, other_weight, None),
         (None, None) => return Some(Shot::Empty),
@@ -145,8 +213,8 @@ pub fn shot_at(
     })
 }
 
-fn layer(shot: Shot) -> Option<Layer> {
-    let (asset, pts, look) = match shot {
+fn layer(shot: &Shot) -> Option<Layer> {
+    let (asset, pts, look) = match *shot {
         Shot::Empty => return None,
         Shot::Still(asset, look) => (asset, None, look),
         Shot::Video(asset, pts, look) => (asset, Some(pts), look),
@@ -156,6 +224,7 @@ fn layer(shot: Shot) -> Option<Layer> {
         pts,
         framing: look.framing,
         placement: look.placement,
+        hidden: look.hidden,
     })
 }
 
@@ -181,7 +250,7 @@ pub fn frame_time(n: u64, numerator: u32, denominator: u32) -> Micros {
 
 /// Composes `shot` into a black `width` × `height` RGBA frame.
 pub fn render(
-    shot: Shot,
+    shot: &Shot,
     project: &Project,
     dir: &Path,
     videos: &HashMap<Uuid, Arc<VideoInfo>>,
@@ -213,8 +282,8 @@ pub fn render(
     Ok(out)
 }
 
-fn shot_look(shot: Shot) -> Option<Look> {
-    match shot {
+fn shot_look(shot: &Shot) -> Option<Look> {
+    match *shot {
         Shot::Empty => None,
         Shot::Still(_, look) | Shot::Video(_, _, look) => Some(look),
     }
@@ -255,7 +324,8 @@ fn draw(
     let (left, top, scaled_width, scaled_height) = layer.framing.pixels(width, height);
     let fitted = fit(size, (scaled_width, scaled_height));
     let (x, y, w, h, crop) = place(fitted, (scaled_width, scaled_height), layer.placement);
-    let picture = video::decode_picture(&path, layer.pts, w, h)?;
+    let mut picture = video::decode_picture(&path, layer.pts, w, h)?;
+    layer.hidden.cover(project, &mut picture)?;
     blit(out, &picture, x - i64::from(left), y - i64::from(top), crop);
     if let Some((dim, focus)) = layer.framing.dimmed(width, height) {
         darken_outside(out, focus, dim);
@@ -276,6 +346,23 @@ fn darken_outside(out: &mut Frame, [x, y, w, h]: [i64; 4], dim: f32) {
             *channel = (f32::from(*channel) * keep).round() as u8;
         }
     }
+}
+
+/// The point of a picture's source, in fractions of the picture, shown at `at` (fractions of
+/// the canvas) under `look`. Lets a box drawn on the preview hide the same content at any
+/// zoom, placement or output size.
+pub fn picture_point(look: &Look, source: (u32, u32), at: (f64, f64)) -> (f64, f64) {
+    let (left, top, zoomed_w, zoomed_h) = look.framing.pixels(CANVAS.0, CANVAS.1);
+    let fitted = fit(source, (zoomed_w, zoomed_h));
+    let (x, y, w, h, _) = place(fitted, (zoomed_w, zoomed_h), look.placement);
+    let along = |canvas: u32, offset: u32, start: i64, size: u32, fraction: f64| {
+        ((fraction * f64::from(canvas) + f64::from(offset) - start as f64) / f64::from(size))
+            .clamp(0.0, 1.0)
+    };
+    (
+        along(CANVAS.0, left, x, w, at.0),
+        along(CANVAS.1, top, y, h, at.1),
+    )
 }
 
 /// Where a fitted picture goes once its clip moves, scales and crops it, in a `canvas`-sized
@@ -427,7 +514,7 @@ mod tests {
             let (w, h) = size;
             let render_at = |t| {
                 let shot = shot_at(&project, &videos, t).unwrap();
-                render(shot, &project, &dir, &videos, size).unwrap()
+                render(&shot, &project, &dir, &videos, size).unwrap()
             };
             let red = render_at(S / 4);
             assert!(near(pixel(&red, w / 2, h / 2), [255, 0, 0]));
@@ -461,7 +548,7 @@ mod tests {
             let shot = shot_at(&project, &videos, 3 * S / 2 + time).unwrap();
             for scale in [1, 2] {
                 let frame =
-                    render(shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
+                    render(&shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
                 let first = (0..frame.width)
                     .find(|&x| pixel(&frame, x, frame.height / 2)[0] > 200)
                     .unwrap();
@@ -483,13 +570,55 @@ mod tests {
         )];
         for scale in [1, 2] {
             let shot = shot_at(&project, &videos, 2 * S).unwrap();
-            let frame = render(shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
+            let frame = render(&shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
             let inside = pixel(&frame, 80 * scale, 60 * scale);
             assert!(near(inside, [255, 255, 0]), "{inside:?}");
             // Above the focus but on the picture: half as bright.
             let outside = pixel(&frame, 80 * scale, 20 * scale);
             assert!(near(outside, [128, 128, 0]), "{outside:?}");
         }
+        // A hidden area stays over the same part of the picture through a zoom, a move and any
+        // output size, and nothing under it shows.
+        let still_clip = project.tracks[0].clips[1].id;
+        project
+            .apply(cueframe_core::Command::Redact {
+                track,
+                clip: still_clip,
+                area: Focus {
+                    x: 0.25,
+                    y: 0.25,
+                    width: 0.5,
+                    height: 0.5,
+                },
+                start_us: 3 * S / 2,
+                end_us: 5 * S / 2,
+            })
+            .unwrap();
+        for picture in [
+            cueframe_core::Picture::default(),
+            cueframe_core::Picture {
+                x: 0.1,
+                scale: 1.5,
+                ..cueframe_core::Picture::default()
+            },
+        ] {
+            project.tracks[0].clips[1].picture = picture;
+            for scale in [1, 2, 3] {
+                let size = (160 * scale, 120 * scale);
+                let shot = shot_at(&project, &videos, 2 * S).unwrap();
+                let frame = render(&shot, &project, &dir, &videos, size).unwrap();
+                let lit: Vec<u32> = (0..frame.width)
+                    .filter(|&x| pixel(&frame, x, frame.height / 2)[0] > 100)
+                    .collect();
+                // Yellow shows either side of the hidden middle, never inside it.
+                let gap = lit.windows(2).find(|w| w[1] > w[0] + 1).unwrap();
+                let (shown, total) = (lit.len() as f32, (lit.last().unwrap() - lit[0] + 1) as f32);
+                assert!((shown / total - 0.5).abs() < 0.05, "{shown}/{total}");
+                assert!(gap[1] - gap[0] > 10);
+            }
+        }
+        project.tracks[0].clips[1].picture = cueframe_core::Picture::default();
+        project.tracks[0].clips[1].masks.clear();
         // Moved left, halved and cropped on its right: preview and export sizes agree.
         project.tracks[0].clips[1].camera.clear();
         project
@@ -520,7 +649,7 @@ mod tests {
             let size = (160 * scale, 120 * scale);
             let frame = |t| {
                 render(
-                    shot_at(&project, &videos, t).unwrap(),
+                    &shot_at(&project, &videos, t).unwrap(),
                     &project,
                     &dir,
                     &videos,
@@ -545,6 +674,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn transitions_blend_the_same_way_at_any_size_and_leave_cuts_alone() {
         use cueframe_core::Command;
         use cueframe_core::transition::{Kind, Transition};
@@ -604,7 +734,7 @@ mod tests {
             HashMap::from([(asset, Arc::new(video::probe(&media.join("v.mp4")).unwrap()))]);
         let centre = |t: Micros, size: (u32, u32)| {
             let shot = shot_at(&project, &videos, t).unwrap();
-            let frame = render(shot, &project, &dir, &videos, size).unwrap();
+            let frame = render(&shot, &project, &dir, &videos, size).unwrap();
             let at = ((size.1 / 2 * size.0 + size.0 / 2) * 4) as usize;
             [frame.rgba[at], frame.rgba[at + 1], frame.rgba[at + 2]]
         };
@@ -631,6 +761,35 @@ mod tests {
                 small.iter().zip(large).all(|(a, b)| a.abs_diff(b) <= 2),
                 "{t}: sizes differ"
             );
+        }
+        // A box over all of the first red clip stays up on both sides of the dissolve.
+        let first = project.tracks[0].clips[0].id;
+        project
+            .apply(Command::Redact {
+                track,
+                clip: first,
+                area: cueframe_core::camera::Focus {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                },
+                start_us: 0,
+                end_us: S,
+            })
+            .unwrap();
+        let centre = |t: Micros| {
+            let shot = shot_at(&project, &videos, t).unwrap();
+            let frame = render(&shot, &project, &dir, &videos, (160, 120)).unwrap();
+            let at = ((60 * 160 + 80) * 4) as usize;
+            [frame.rgba[at], frame.rgba[at + 1], frame.rgba[at + 2]]
+        };
+        for (t, want) in [
+            (S / 2, [0, 0, 0]),
+            (9 * S / 10, [0, 0, 64]),
+            (11 * S / 10, [0, 0, 191]),
+        ] {
+            assert!(near(centre(t), want), "hidden {t}: {:?}", centre(t));
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

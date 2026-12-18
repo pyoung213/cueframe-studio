@@ -59,7 +59,7 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "description": "Caption cues grouped from timed words: times, speaker, lines (\\n between them), whether a person corrected the wording, and a key naming the words covered. Correct a cue with apply_edits caption_text {key, text}. Corrections whose words were cut or retaken are listed as stale. Pass format srt or vtt to also get the file text.",
             "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] }, "revision": revision["revision"] }), &[]) }),
         json!({ "name": "get_camera",
-            "description": "Camera moves on every picture clip, live or in a draft: for each move its timeline start_us (starts zooming in), arrive_us (holding), leave_us (starts returning) and end_us (back to full frame), the focus rectangle in canvas fractions from the upper left, zoom (1 = highlight only), dim (darkening outside the focus) and motion. Add one with apply_edits camera_focus, replace or clear a clip's moves with set_camera.",
+            "description": "Camera moves on every picture clip, live or in a draft: for each move its timeline start_us (starts zooming in), arrive_us (holding), leave_us (starts returning) and end_us (back to full frame), the focus rectangle in canvas fractions from the upper left, zoom (1 = highlight only), dim (darkening outside the focus) and motion. Add one with apply_edits camera_focus, replace or clear a clip's moves with set_camera. Also lists hidden areas (fractions of the source picture, with timeline times) added with redact or set_masks.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
         json!({ "name": "check_edit",
             "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed. Pass draft to check a draft instead of live work.",
@@ -259,7 +259,7 @@ fn camera_json(project: &Project) -> Value {
         .iter()
         .filter(|t| t.kind == cueframe_core::TrackKind::Video)
         .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
-        .filter(|(_, clip)| !clip.camera.is_empty())
+        .filter(|(_, clip)| !clip.camera.is_empty() || !clip.masks.is_empty())
         .map(|(track, clip)| {
             let at = |source| clip.timeline_at(source).min(clip.end_us());
             json!({
@@ -276,6 +276,13 @@ fn camera_json(project: &Project) -> Value {
                     "zoom": item.zoom,
                     "dim": item.dim,
                     "motion": item.motion,
+                })).collect::<Vec<_>>(),
+                "hidden": clip.masks.iter().map(|mask| json!({
+                    "start_us": at(mask.start_us),
+                    "end_us": at(mask.end_us),
+                    "keys": mask.keys.iter().map(|key| json!({
+                        "at_us": at(key.at_us), "area": key.area,
+                    })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
             })
         })

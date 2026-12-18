@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 18);
+    assert_eq!(SCHEMA_VERSION, 19);
     assert!(migrated.transitions().is_empty(), "scenes cut");
     assert!(
         migrated.tracks.iter().all(|t| t.duck_db.is_none()),
@@ -693,7 +693,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .flat_map(|t| &t.clips)
             .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
     );
-    for version in [9, 10, 11, 12, 13, 14, 15, 16] {
+    for version in [9, 10, 11, 12, 13, 14, 15, 16, 17, 18] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -846,6 +846,75 @@ fn pictures_are_placed_only_within_bounds_and_only_on_picture_clips() {
                 track: sound.track,
                 clip: sound.clip,
                 picture: placed,
+            })
+            .is_err()
+    );
+    assert_eq!(project, before);
+}
+
+#[test]
+fn hidden_areas_follow_their_keys_and_their_source_through_trims() {
+    use camera::Focus;
+    let mut project = Project::new("Hidden");
+    let track = project.tracks[0].id;
+    let clip = project
+        .insert_clip(track, Media::Video, Clip::new(Uuid::new_v4(), 0, 0, 10 * S))
+        .unwrap();
+    let area = |x| Focus {
+        x,
+        y: 0.5,
+        width: 0.2,
+        height: 0.1,
+    };
+    project
+        .apply(Command::Redact {
+            track,
+            clip,
+            area: area(0.0),
+            start_us: 0,
+            end_us: 10 * S,
+        })
+        .unwrap();
+    let mask = project.tracks[0].clips[0].masks[0].with_key(8 * S, area(0.8));
+    project
+        .apply(Command::SetMasks {
+            track,
+            clip,
+            masks: vec![mask],
+        })
+        .unwrap();
+    let hidden = |project: &Project, t| project.tracks[0].clips[0].hidden_at(t);
+    assert_eq!(hidden(&project, 4 * S)[0].x, 0.4, "halfway between keys");
+    assert_eq!(hidden(&project, 9 * S)[0].x, 0.8, "holds the last key");
+    // Trimming the start keeps the box on the same moment of the source.
+    project
+        .apply(Command::Trim {
+            track,
+            clip,
+            start_us: 2 * S,
+            end_us: 10 * S,
+        })
+        .unwrap();
+    let trimmed = &project.tracks[0].clips[0];
+    assert_eq!(trimmed.hidden_at(trimmed.source_at(4 * S))[0].x, 0.4);
+    let before = project.clone();
+    for bad in [area(0.9), area(-0.1)] {
+        let refused = project.apply(Command::Redact {
+            track,
+            clip,
+            area: bad,
+            start_us: 2 * S,
+            end_us: 3 * S,
+        });
+        assert!(refused.is_err());
+    }
+    let music = project.tracks[2].id;
+    assert!(
+        project
+            .apply(Command::SetMasks {
+                track: music,
+                clip,
+                masks: vec![]
             })
             .is_err()
     );

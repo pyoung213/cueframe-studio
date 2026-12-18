@@ -249,7 +249,7 @@ fn feed(
             .ok_or("A video in the project could not be read.")?;
         let look = (shot, crate::burn::text_at(&cues, style, t));
         if last.as_ref().is_none_or(|(l, _)| *l != look) {
-            let mut frame = compose::render(shot, project, dir, videos, settings.size)?;
+            let mut frame = compose::render(&shot, project, dir, videos, settings.size)?;
             if let Some(text) = &look.1 {
                 crate::burn::caption(&mut frame, text, style);
             }

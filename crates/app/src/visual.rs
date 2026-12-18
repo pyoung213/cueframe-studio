@@ -165,7 +165,7 @@ pub fn analyze(
             _ => match samples.last() {
                 Some((_, Some((last, grey)))) if *last == shot => Some(grey.clone()),
                 _ => {
-                    let frame = compose::render(shot, project, dir, videos, SIZE)?;
+                    let frame = compose::render(&shot, project, dir, videos, SIZE)?;
                     Some(
                         frame
                             .rgba
