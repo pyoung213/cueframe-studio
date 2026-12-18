@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub enum Edit {
+    Supported(Uuid, Vec<Emotion>),
     Select,
     Words(String),
     Feeling(Emotion),
@@ -30,6 +31,7 @@ pub struct Line {
     pub waiting: bool,
     pub current: Option<Arc<Vec<u8>>>,
     pub previous: Option<Arc<Vec<u8>>>,
+    supported: Vec<Emotion>,
     status: String,
 }
 
@@ -49,6 +51,7 @@ impl Line {
             previous: None,
             job: None,
             waiting: true,
+            supported: vec![],
             status: String::new(),
         }
     }
@@ -83,6 +86,9 @@ impl Line {
     }
 
     pub fn generate(&mut self, voice: Profile) -> Task<Edit> {
+        if self.job.is_some() {
+            return Task::none();
+        }
         self.waiting = false;
         let performance = self.performance();
         if let Err(error) = performance.validate() {
@@ -90,12 +96,22 @@ impl Line {
             return Task::none();
         }
         let request = Uuid::new_v4();
-        let (task, handle) = Task::perform(render(voice, performance), move |result| {
-            Edit::Finished(request, result)
-        })
+        let probe = if self.supported.is_empty() {
+            Task::perform(supported_emotions(voice.clone()), move |items| {
+                Edit::Supported(request, items)
+            })
+        } else {
+            Task::none()
+        };
+        let (task, handle) = Task::batch([
+            probe,
+            Task::perform(render(voice, performance), move |result| {
+                Edit::Finished(request, result)
+            }),
+        ])
         .abortable();
         self.job = Some((request, handle.abort_on_drop()));
-        self.status = "Speaking…".into();
+        self.status = "Generating preview…".into();
         task
     }
 
@@ -106,6 +122,12 @@ impl Line {
         model: &mut Option<(engine::MissingModel, bool)>,
     ) -> Task<Edit> {
         match edit {
+            Edit::Supported(request, items) => {
+                if self.job.as_ref().is_some_and(|job| job.0 == request) {
+                    self.supported = items;
+                }
+                return Task::none();
+            }
             Edit::Words(words) => self.words = words,
             Edit::Feeling(emotion) => self.style.emotion = emotion,
             Edit::Pitch(value) => self.style.pitch_semitones = value,
@@ -126,7 +148,7 @@ impl Line {
                     Ok((audio, unsupported)) => {
                         self.previous = self.current.replace(Arc::new(audio));
                         if unsupported.is_empty() {
-                            String::new()
+                            "Ready".into()
                         } else {
                             format!("Unsupported: {}", unsupported.join(", "))
                         }
@@ -177,7 +199,8 @@ impl Line {
         ]
         .spacing(8);
         if editing {
-            let feelings = EMOTIONS
+            let feelings = self
+                .supported
                 .iter()
                 .fold(row![].spacing(3), |choices, &emotion| {
                     choices.push(
@@ -203,9 +226,9 @@ impl Line {
                         Edit::Pause
                     )
                     .step(50_u32),
-                    button("Generate")
-                        .style(style::primary)
-                        .on_press_maybe(self.job.is_none().then_some(Edit::Generate))
+                    button("Generate").style(style::primary).on_press_maybe(
+                        (self.job.is_none() && !self.waiting).then_some(Edit::Generate)
+                    )
                 ]
                 .align_y(Alignment::Center)
                 .spacing(10),
@@ -213,6 +236,44 @@ impl Line {
         }
         body.into()
     }
+}
+
+async fn supported_emotions(voice: Profile) -> Vec<Emotion> {
+    let parts = EMOTIONS
+        .iter()
+        .map(|&emotion| Part::Text {
+            text: "Test.".into(),
+            style: Style {
+                emotion,
+                pitch_semitones: 0.0,
+            },
+        })
+        .collect();
+    let Ok(unsupported) = engine::unsupported(voice, Performance { parts }).await else {
+        return vec![];
+    };
+    available_emotions(&unsupported)
+}
+
+fn available_emotions(unsupported: &[String]) -> Vec<Emotion> {
+    let mut supported: Vec<_> = EMOTIONS
+        .into_iter()
+        .filter(|emotion| !unsupported.contains(&format!("{emotion:?}").to_lowercase()))
+        .collect();
+    if supported.len() < 2 {
+        supported.clear();
+    }
+    supported
+}
+
+#[test]
+fn hides_unsupported_delivery() {
+    assert!(!available_emotions(&["calm".into()]).contains(&Emotion::Calm));
+    let all = EMOTIONS
+        .iter()
+        .map(|emotion| format!("{emotion:?}").to_lowercase())
+        .collect::<Vec<_>>();
+    assert_eq!(available_emotions(&all), Vec::<Emotion>::new());
 }
 
 pub async fn render(
@@ -231,6 +292,14 @@ pub async fn render(
         match generation.status.as_str() {
             "completed" => {
                 let bytes = engine::audio(id).await.map_err(GenerateError::Failed)?;
+                let mut decoder = rodio::Decoder::new(std::io::Cursor::new(bytes.clone()))
+                    .map_err(|_| {
+                        GenerateError::Failed("Could not read preview audio. Retry.".into())
+                    })?;
+                if decoder.next().is_none() {
+                    return Err(GenerateError::Failed("Empty preview. Retry.".into()));
+                }
+                drop(decoder);
                 return Ok((bytes, unsupported));
             }
             "failed" | "cancelled" | "canceled" => {

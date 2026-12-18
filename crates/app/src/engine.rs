@@ -406,7 +406,10 @@ async fn wait_for_recognizer(name: &str) -> Result<(), String> {
 }
 
 /// The first upload can start a model download. Resubmit the same audio only once.
-pub async fn transcribe(path: PathBuf) -> Result<String, String> {
+pub async fn transcribe(
+    path: PathBuf,
+    mut downloading: impl FnMut(bool),
+) -> Result<String, String> {
     let name = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -417,11 +420,13 @@ pub async fn transcribe(path: PathBuf) -> Result<String, String> {
         Transcription::Ready(text) => return Ok(text),
         Transcription::Downloading(model) => model,
     };
+    downloading(true);
     tokio::time::timeout(Duration::from_secs(600), wait_for_recognizer(&model))
         .await
         .map_err(|_| {
             format!("{model} is still downloading. Retry the transcript when it finishes.")
         })??;
+    downloading(false);
     match request_transcript(name, bytes).await? {
         Transcription::Ready(text) => Ok(text),
         Transcription::Downloading(_) => {

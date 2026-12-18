@@ -45,9 +45,9 @@ pub async fn heard(
 }
 
 /// What was said in the audio file at `path`, as plain text: on-device when installed.
-pub async fn text(path: PathBuf) -> Result<String, String> {
+pub async fn text(path: PathBuf, downloading: impl FnMut(bool)) -> Result<String, String> {
     if !installed() {
-        return crate::engine::transcribe(path).await;
+        return crate::engine::transcribe(path, downloading).await;
     }
     let words = heard(path, None, Arc::default()).await?;
     Ok(words

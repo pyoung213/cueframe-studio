@@ -845,3 +845,5 @@ copies and frees the reply. Errors carry no document and leave the previous
 draft in place. Media stays on desktop. See the mobile README for verification.
 
 Voices uses its own page with the same in-memory flow. Navigation stops preview playback and hides project shortcuts without rebuilding the session.
+
+Audition probes supported emotions through narration compilation without generating audio. Request IDs guard responses and playback requires decodable audio.

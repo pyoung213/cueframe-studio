@@ -107,6 +107,7 @@ pub struct Flow {
     previous: Option<String>,
     name: String,
     busy: Busy,
+    downloading_speech: bool,
     confirm_cancel: bool,
     notice: Option<String>,
 }
@@ -125,6 +126,7 @@ pub enum Message {
     Back,
     Adjust,
     ListenSample,
+    SpeechDownload(uuid::Uuid, bool),
     Retry,
     Words(uuid::Uuid, Result<String, String>),
     Apply,
@@ -174,6 +176,7 @@ impl Flow {
             previous: None,
             name: String::new(),
             busy: Busy::Idle,
+            downloading_speech: false,
             confirm_cancel: false,
             notice: None,
         }
@@ -267,6 +270,7 @@ impl Flow {
             return Task::none();
         };
         let request = uuid::Uuid::new_v4();
+        self.downloading_speech = false;
         self.request = Some(request);
         self.busy = operation;
         self.suggestion = None;
@@ -275,7 +279,16 @@ impl Flow {
         if operation == Busy::Fixing {
             Task::perform(engine::correct(self.transcript_text()), reply)
         } else {
-            Task::perform(crate::speech::text(path), reply)
+            Task::run(
+                iced::stream::channel::<Message>(4, async move |mut output| {
+                    let result = crate::speech::text(path, |active| {
+                        let _ = output.try_send(Message::SpeechDownload(request, active));
+                    })
+                    .await;
+                    let _ = output.try_send(reply(result));
+                }),
+                std::convert::identity,
+            )
         }
     }
 
@@ -336,7 +349,7 @@ impl Flow {
                 Task::none()
             }
             Message::StopRecording => self.stop_recording(),
-            Message::Tick => match &self.step {
+            Message::Tick => match &mut self.step {
                 Step::Record {
                     recorder: Some(recorder),
                     ..
@@ -345,6 +358,7 @@ impl Flow {
                     model: Some((model, true)),
                     ..
                 } if model.downloading => {
+                    model.downloading = false;
                     let name = model.model_name.clone();
                     Task::perform(engine::voice_setup(name.clone()), move |result| {
                         Message::Setup(name.clone(), result)
@@ -417,6 +431,13 @@ impl Flow {
                 self.edit_words(action);
                 Task::none()
             }
+            Message::SpeechDownload(request, active) => {
+                if self.request == Some(request) {
+                    self.downloading_speech = active;
+                }
+                Task::none()
+            }
+            Message::Retry if self.request.is_some() => Task::none(),
             Message::Retry => self.request_words(Busy::Transcribing),
             Message::Fix => self.request_words(Busy::Fixing),
             Message::Apply => {
@@ -458,7 +479,7 @@ impl Flow {
                 self.busy = Busy::Idle;
                 self.step = Step::Listen {
                     voice: voice.clone(),
-                    lines: LINES.into_iter().map(Line::new).collect(),
+                    lines: vec![Line::new(LINES[0])],
                     model: None,
                 };
                 self.generate_waiting()
@@ -514,6 +535,9 @@ impl Flow {
                     ..
                 } = &mut self.step
                 {
+                    if *downloading {
+                        return (Task::none(), None);
+                    }
                     *downloading = true;
                     self.notice = None;
                     let name = model.model_name.clone();
@@ -851,7 +875,8 @@ impl Flow {
     fn check_view(&self, ready: bool) -> Element<'_, Message> {
         let idle = self.busy == Busy::Idle && ready;
         let status = match self.busy {
-            Busy::Transcribing => "Transcribing… The first run may download a speech model.",
+            Busy::Transcribing if self.downloading_speech => "Downloading speech model…",
+            Busy::Transcribing => "Transcribing…",
             Busy::Fixing => "Fixing the transcript…",
             Busy::Creating => "Making the voice…",
             Busy::Idle | Busy::Discarding | Busy::Keeping | Busy::Cancelling => {
@@ -983,7 +1008,7 @@ impl Flow {
                     .progress
                     .map_or_else(String::new, |value| format!(" · {value:.0}%"));
                 style::label(format!(
-                    "Setting up {}{size}{progress} · Previews queued",
+                    "Downloading {}{size}{progress}",
                     model.display_name
                 ))
             } else {
