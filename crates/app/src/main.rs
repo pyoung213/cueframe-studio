@@ -8,6 +8,7 @@ mod compose;
 mod engine;
 mod jobs;
 mod knob;
+mod layout;
 mod mcp;
 mod media;
 mod mixer;
@@ -158,6 +159,8 @@ struct Studio {
     preview_until: Option<Micros>,
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
+    /// The window's width, to decide which side panels fit.
+    window_width: f32,
     /// Fingerprints of the audio files that have word timings, to tell when they went stale.
     fingerprints: HashMap<Uuid, String>,
     /// The asset whose words are being timed, and the last problem doing so.
@@ -217,6 +220,7 @@ enum Message {
     Take(take::Message),
     CheckSound,
     ToggleStory,
+    Resized(f32),
     Story(story::Action),
     TimeWords(Uuid),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
@@ -277,6 +281,7 @@ impl Studio {
             story_pick: None,
             preview_until: None,
             story_open: true,
+            window_width: 1440.0,
             fingerprints: HashMap::new(),
             timing_words: None,
             words_problem: None,
@@ -297,6 +302,7 @@ impl Studio {
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::close_requests().map(|_| Message::Close),
+            window::resize_events().map(|(_, size)| Message::Resized(size.width)),
             keyboard::listen().map(Message::Key),
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
@@ -773,6 +779,7 @@ impl Studio {
             }
             Message::Seek(at) => self.seek(at),
             Message::ToggleStory => self.story_open = !self.story_open,
+            Message::Resized(width) => self.window_width = width,
             Message::Story(action) => return self.story_action(action),
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
@@ -916,10 +923,11 @@ impl Studio {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
-        if !matches!(self.page, Page::Editor | Page::Media) {
+        if self.page == Page::Projects {
             return Task::none();
         }
         let message = match key.as_ref() {
+            Key::Character("e") if modifiers.command() => Message::Export,
             Key::Named(Named::Space) => Message::PlayPause,
             Key::Named(Named::Delete | Named::Backspace) => Message::Delete,
             Key::Named(Named::Home) => Message::ToStart,
@@ -1642,25 +1650,10 @@ impl Studio {
 
     fn view(&self) -> Element<'_, Message> {
         let page = match self.page {
-            Page::Editor => self.editor(),
-            Page::Media => self.media(),
-            Page::Narration => self
-                .narration
-                .view(&self.voices.profiles, self.session.project())
-                .map(Message::Narration),
-            Page::Voices => self
-                .voices
-                .view(
-                    matches!(self.engine, EngineState::Ready),
-                    self.session.project(),
-                )
-                .map(Message::Voices),
             Page::Projects => self.projects(),
+            _ => self.editor(),
         };
-        let mut body = column![
-            self.top_bar(),
-            row![self.sidebar(), page].height(Length::Fill)
-        ];
+        let mut body = column![self.top_bar(), container(page).height(Length::Fill)];
         if let Some(notice) = &self.notice {
             body = body.push(
                 container(
@@ -1700,6 +1693,7 @@ impl Studio {
                 button(text(&self.session.project().title).size(14))
                     .style(style::nav(self.page == Page::Projects))
                     .on_press(Message::Page(Page::Projects)),
+                self.drawer_tabs(),
                 Space::new().width(Length::Fill),
                 self.draft_bar(),
                 button(text("Undo").size(13))
@@ -1713,7 +1707,7 @@ impl Studio {
                     text(if self.exporting {
                         "Exporting…"
                     } else {
-                        "Export audio"
+                        "Export"
                     })
                     .size(13)
                 )
@@ -1722,7 +1716,8 @@ impl Studio {
                 .on_press_maybe((!self.exporting).then_some(Message::Export)),
             ]
             .spacing(12)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .wrap(),
         )
         .padding([8, 16])
         .width(Length::Fill)
@@ -1765,81 +1760,81 @@ impl Studio {
             .into()
     }
 
-    fn sidebar(&self) -> Element<'_, Message> {
-        let nav = |label, page| {
-            button(text(label).size(14))
-                .width(Length::Fill)
-                .padding([9, 14])
-                .style(style::nav(self.page == page))
-                .on_press(Message::Page(page))
+    /// Media, Narration and Voices open beside the canvas; choosing an open one closes it.
+    fn drawer_tabs(&self) -> Element<'_, Message> {
+        [
+            ("Media", Page::Media),
+            ("Narration", Page::Narration),
+            ("Voices", Page::Voices),
+        ]
+        .into_iter()
+        .fold(row![].spacing(4), |tabs, (label, page)| {
+            let open = self.page == page;
+            tabs.push(
+                button(text(label).size(13))
+                    .padding([5, 10])
+                    .style(style::chip(open))
+                    .on_press(Message::Page(if open { Page::Editor } else { page })),
+            )
+        })
+        .into()
+    }
+
+    /// The open drawer, if any, at a fixed width beside the canvas.
+    fn drawer(&self) -> Option<(f32, Element<'_, Message>)> {
+        let (width, content) = match self.page {
+            Page::Media => (layout::MEDIA, self.media()),
+            Page::Narration => (
+                layout::NARRATION,
+                self.narration
+                    .view(&self.voices.profiles, self.session.project())
+                    .map(Message::Narration),
+            ),
+            Page::Voices => (
+                layout::VOICES,
+                self.voices
+                    .view(
+                        matches!(self.engine, EngineState::Ready),
+                        self.session.project(),
+                    )
+                    .map(Message::Voices),
+            ),
+            Page::Editor | Page::Projects => return None,
         };
-        let clips: usize = self
-            .session
-            .project()
-            .tracks
-            .iter()
-            .map(|t| t.clips.len())
-            .sum();
-        let stat = |name, value: String| {
-            row![
-                text(name).size(13).color(style::MUTED).width(Length::Fill),
-                text(value).size(13)
-            ]
-        };
+        let panel = container(content)
+            .width(width)
+            .height(Length::Fill)
+            .style(style::panel);
+        Some((width, panel.into()))
+    }
+
+    /// Agent access and the voice engine's state, shown with the project's settings.
+    fn status_view(&self) -> Element<'_, Message> {
         let (dot, status) = match &self.engine {
             EngineState::Starting => (style::MUTED, "Voice engine starting…".to_owned()),
             EngineState::Ready => (style::ACCENT, "Voice engine ready".to_owned()),
             EngineState::Failed(error) => (style::DANGER, error.clone()),
         };
-        container(
-            column![
-                column![
-                    text(&self.session.project().title)
-                        .size(15)
-                        .font(style::BOLD),
-                    style::label(format!(
-                        "{} · {} clips",
-                        style::time(self.session.project().duration_us()),
-                        clips
-                    )),
-                ]
-                .spacing(2),
-                Space::new().height(14),
-                nav("Editor", Page::Editor),
-                nav("Media", Page::Media),
-                nav("Narration", Page::Narration),
-                nav("Voices", Page::Voices),
-                Space::new().height(18),
-                style::label("PROJECT"),
-                stat("Media", self.session.project().assets.len().to_string()),
-                stat("Tracks", self.session.project().tracks.len().to_string()),
-                stat("Voices", self.voices.profiles.len().to_string()),
-                Space::new().height(Length::Fill),
-                style::label("AGENT ACCESS"),
-                session::Access::ALL
-                    .into_iter()
-                    .fold(row![].spacing(4), |row, access| {
-                        row.push(
-                            button(text(access.to_string()).size(11))
-                                .padding([3, 8])
-                                .style(style::chip(self.session.access() == access))
-                                .on_press(Message::AgentAccess(access)),
-                        )
-                    }),
-                Space::new().height(10),
-                row![
-                    text("●").size(10).color(dot),
-                    text(status).size(11).color(style::MUTED)
-                ]
-                .spacing(8)
-                .align_y(Alignment::Center),
+        column![
+            text("Agent access").size(14).font(style::BOLD),
+            session::Access::ALL
+                .into_iter()
+                .fold(row![].spacing(4), |row, access| {
+                    row.push(
+                        button(text(access.to_string()).size(11))
+                            .padding([3, 8])
+                            .style(style::chip(self.session.access() == access))
+                            .on_press(Message::AgentAccess(access)),
+                    )
+                }),
+            row![
+                text("●").size(10).color(dot),
+                text(status).size(11).color(style::MUTED)
             ]
-            .spacing(4),
-        )
-        .width(220)
-        .height(Length::Fill)
-        .padding(16)
-        .style(style::panel)
+            .spacing(8)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(6)
         .into()
     }
 
@@ -1879,46 +1874,14 @@ impl Studio {
             .into()
     }
 
-    fn editor(&self) -> Element<'_, Message> {
-        let program = Timeline {
-            project: self.session.project(),
-            audio: &self.audio,
-            cached_peaks: &self.cached_peaks,
-            px_per_s: self.px_per_s,
-            playhead: self.playhead,
-            selected: self.selected,
-            thumbs: &self.thumbs,
-            videos: &self.videos,
-        };
-        let (width, height) = (program.width(), program.height());
-        let lanes =
-            Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
-        let headers = self.session.project().tracks.iter().fold(
-            column![
-                button(text("+ Track").size(12))
-                    .style(style::ghost)
-                    .height(timeline::RULER_H)
-                    .on_press(Message::NewTrack)
-            ],
-            |c, track| c.push(self.lane_header(track)),
-        );
-        let timeline = row![
-            container(headers).width(140).style(style::panel),
-            scrollable(lanes)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().spacing(2)
-                ))
-                .on_scroll(Message::TimelineScrolled)
-                .width(Length::Fill),
-        ]
-        .height(height + 12.0);
-
+    /// Play, time, record, split, delete and zoom; wraps rather than hiding in narrow windows.
+    fn transport(&self) -> Element<'_, Message> {
         let play = if self.playing.is_some() {
             "❚❚"
         } else {
             "▶"
         };
-        let transport = row![
+        row![
             button(text("Story").size(13))
                 .style(style::chip(self.story_open))
                 .on_press(Message::ToggleStory),
@@ -1958,25 +1921,74 @@ impl Studio {
                 .on_press(Message::Zoom(self.px_per_s * 1.25)),
         ]
         .spacing(8)
-        .align_y(Alignment::Center);
+        .align_y(Alignment::Center)
+        .wrap()
+        .into()
+    }
+
+    fn editor(&self) -> Element<'_, Message> {
+        let program = Timeline {
+            project: self.session.project(),
+            audio: &self.audio,
+            cached_peaks: &self.cached_peaks,
+            px_per_s: self.px_per_s,
+            playhead: self.playhead,
+            selected: self.selected,
+            thumbs: &self.thumbs,
+            videos: &self.videos,
+        };
+        let (width, height) = (program.width(), program.height());
+        let lanes =
+            Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
+        let headers = self.session.project().tracks.iter().fold(
+            column![
+                button(text("+ Track").size(12))
+                    .style(style::ghost)
+                    .height(timeline::RULER_H)
+                    .on_press(Message::NewTrack)
+            ],
+            |c, track| c.push(self.lane_header(track)),
+        );
+        let timeline = row![
+            container(headers).width(140).style(style::panel),
+            scrollable(lanes)
+                .direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().spacing(2)
+                ))
+                .on_scroll(Message::TimelineScrolled)
+                .width(Length::Fill),
+        ]
+        .height(height + 12.0);
+
+        let transport = self.transport();
 
         let main = column![
             self.preview_view(),
             container(transport).padding([8, 16]),
             scrollable(timeline).height((height + 12.0).min(340.0)),
         ];
+        let main = Element::from(container(main).width(Length::Fill));
+        let drawer = self.drawer();
+        let shown = layout::panels(
+            self.window_width,
+            self.story_open,
+            drawer.as_ref().map(|d| d.0),
+        );
         let mut layout = row![];
-        if self.story_open {
+        if let Some((_, drawer)) = drawer {
+            layout = layout.push(drawer);
+        } else if shown.story {
             let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
             layout = layout.push(
                 story::view(self.session.project(), self.playhead, self.selected, pick)
                     .map(Message::Story),
             );
         }
-        layout
-            .push(container(main).width(Length::Fill))
-            .push(self.inspector())
-            .into()
+        layout = layout.push(main);
+        if shown.inspector {
+            layout = layout.push(self.inspector());
+        }
+        layout.into()
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
@@ -2102,6 +2114,7 @@ impl Studio {
                     ),
                     self.sound_check_view(),
                     self.captions_view(),
+                    self.status_view(),
                 ]
                 .spacing(14)
             }

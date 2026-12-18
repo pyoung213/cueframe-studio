@@ -23,8 +23,13 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
 
 ## The app
 
-`crates/app` is one iced window: a top bar (project, undo/redo, save state, export), a sidebar
-(Editor, Media, Narration, Voices) and the page.
+`crates/app` is one iced window: a top bar (project, Media/Narration/Voices, agent drafts,
+undo/redo, save state, export) over the editor. Media, Narration and Voices open as a drawer beside
+the canvas, so the playhead, selection and playback carry on underneath; choosing the open one
+again closes it. `layout.rs` decides which side panels fit: the canvas keeps at least 480 px, the
+story panel collapses first and then the inspector, and an open drawer takes the story panel's
+place. The top bar and transport wrap instead of clipping in narrow windows, and ⌘E exports from
+anywhere but the project list, as Space plays.
 
 - **Editor.** Preview of the picture under the playhead, transport, and the timeline canvas
   (`timeline.rs`): a scrubbable ruler, one lane per track, waveforms from 10 ms peaks. Dragging a
@@ -71,7 +76,7 @@ error) to each subscriber. An edit or batch that names an older revision than th
 refused as stale and changes nothing; the live editor passes no revision. Pages never mutate the
 project directly.
 
-**Agent access.** The sidebar's Agent access sets what agents may do for every connection at
+**Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.
 The session enforces it: each agent-reachable mutation takes an `Actor` and calls `allow`
