@@ -3,6 +3,49 @@
 Cueframe Studio is intended to ship as a closed-source commercial product. Everything bundled into
 the shipped app must allow that.
 
+## What ships and what does not
+
+| Component | Ships? | Licence | Notice duties |
+|---|---|---|---|
+| `cueframe-studio`, `cueframe` (our crates, `crates/dsp`) | Yes | Ours (`UNLICENSED`, closed) | None |
+| Third-party Rust crates linked into those two binaries | Yes | See below; checked by `cargo x licenses` | Licence texts (and Apache NOTICE files) in the app's credits; MPL-2.0 symphonia: say where its source is |
+| FFmpeg `ffmpeg` / `ffprobe` executables | Yes, as separate processes | LGPL build required (see FFmpeg) | LGPL notice and source offer |
+| Voice engine (`voicebox/backend`, Python runtime and packages) | Not yet decided: today it is a development sidecar | MIT source; GPL packages inside | See "Voicebox components" |
+| Model weights | Not bundled; downloaded on first use | Per model, below | Per model, below |
+| `xtask`, `scripts/`, `voicebox/` web/Tauri apps (deleted), mise/conda FFmpeg, pytest, uv | No (development only) | Various | None |
+
+### Rust crates
+
+`cargo x licenses` (part of `cargo x check`) walks the normal dependencies of `cueframe-studio` and
+`cueframe-cli` on every target and fails when a crate has no SPDX licence, or no choice of
+licences that are all allowed. Allowed: MIT, Apache-2.0 (with or without LLVM-exception),
+BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0, 0BSD, BSL-1.0, NCSA,
+MPL-2.0. GPL, LGPL and AGPL are allowed only as one choice beside an allowed one (taken as the
+allowed one). On 2026-12-17 it found 517 crates and no blockers. Notable entries:
+
+| Crate | Licence | Taken as |
+|---|---|---|
+| symphonia and its codec crates (12) | MPL-2.0 | MPL-2.0: file-level copyleft, unmodified, source location in credits |
+| self_cell (via cosmic-text) | Apache-2.0 OR GPL-2.0-only | Apache-2.0 |
+| r-efi (UEFI targets only, not built for desktop) | MIT OR Apache-2.0 OR LGPL-2.1+ | MIT |
+| libfuzzer-sys (via rav1e, only under `cfg(fuzzing)`, not built) | (MIT OR Apache-2.0) AND NCSA | — |
+
+## Release blockers
+
+Each of these must be resolved before a commercial release:
+
+1. **No third-party notices file yet.** The app needs a credits screen or file with each shipped
+   crate's licence text, FFmpeg's LGPL notice and source offer, Voicebox's MIT notice and model
+   attributions. Nothing generates it yet.
+2. **FFmpeg build.** Only the development (GPL) build exists; an LGPL build with VP9/Opus must be
+   produced and bundled (see FFmpeg).
+3. **Voice engine GPL packages.** pedalboard, pykakasi, and espeak-ng/phonemizer (pulled in for
+   Kokoro and misaki) are GPL; the Python sidecar cannot ship with them (see below and #88).
+4. **Model weights:** OmniVoice is non-commercial and must stay out; TADA needs a decision on the
+   Llama 3.2 licence; Parakeet needs attribution (CC-BY-4.0).
+5. **Packaging.** There is no packaged build to inspect yet; the check covers what Cargo links.
+   When release packaging lands (#88, #89), check the bundle's files against this table.
+
 ## Vendored code
 
 | Path | From | Licence | Notes |
@@ -43,9 +86,23 @@ Each TTS/STT/LLM model has its own licence, separate from the code. Before a mod
 the shipped app, record its licence here and confirm it allows commercial use and redistribution
 (or download on demand under the user's acceptance). Known now:
 
-| Model | Status |
-|---|---|
-| OmniVoice | CC-BY-NC: **excluded** from commercial builds |
-| Qwen3-TTS family, Chatterbox, Kokoro, LuxTTS, TADA, Whisper, Parakeet, Qwen3 LLM | **To check** |
+Licences as the Hugging Face model cards state them on 2026-12-17 (repositories named in
+`voicebox/backend`):
+
+| Model | Repositories | Licence | Status |
+|---|---|---|---|
+| OmniVoice | k2-fsa/OmniVoice | CC-BY-NC (no SPDX tag on the card) | **Excluded** from commercial builds |
+| TADA | HumeAI/tada-1b, tada-3b-ml (codec: MIT) | Llama 3.2 Community Licence | **Blocker until reviewed**: commercial use allowed with conditions (attribution, acceptable-use policy, user cap) |
+| Parakeet TDT 0.6B v3 | nvidia/…, istupakov/…-onnx, mlx-community/… | CC-BY-4.0 | Allowed with attribution |
+| Kokoro-82M | hexgrad/Kokoro-82M | Apache-2.0 | Weights allowed; its phonemizer (espeak-ng) is GPL, see blockers |
+| Qwen3-TTS (0.6B/1.7B Base, CustomVoice, VoiceDesign) and mlx conversions | Qwen/…, mlx-community/… | Apache-2.0 | Allowed |
+| Qwen3 LLM (0.6B, 1.7B, 4B) and mlx 4-bit conversions | Qwen/…, mlx-community/… | Apache-2.0 | Allowed |
+| Chatterbox, Chatterbox Turbo, multilingual mlx | ResembleAI/…, mlx-community/… | MIT | Allowed |
+| LuxTTS | YatharthS/LuxTTS | Apache-2.0 | Allowed |
+| Whisper base/small/medium/large-v3 | openai/… | Apache-2.0 | Allowed |
+| Whisper large-v3-turbo | openai/whisper-large-v3-turbo | MIT | Allowed |
+
+A card's licence is the publisher's statement; conversions (mlx-community, onnx) inherit the
+original's terms whatever their own card says.
 
 This page tracks engineering facts, not legal advice; have the final list reviewed before release.

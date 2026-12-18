@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 mod check;
+mod licenses;
 mod setup;
 
 #[derive(Parser)]
@@ -31,6 +32,10 @@ enum Task {
     Check(check::CheckArgs),
     #[command(about = "Every Rust test and the voice engine's Cueframe tests")]
     Test,
+    #[command(
+        about = "List the licences of every crate in the shipped binaries; fail on a release blocker"
+    )]
+    Licenses,
 }
 
 fn main() -> Result<()> {
@@ -62,6 +67,7 @@ fn main() -> Result<()> {
         }
         Task::Check(args) => check::check(&args),
         Task::Test => test(),
+        Task::Licenses => licenses::licenses(),
     }
 }
 

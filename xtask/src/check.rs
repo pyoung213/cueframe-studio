@@ -3,7 +3,7 @@
 use anyhow::Result;
 use clap::Args;
 
-use crate::{command, phase, run, voicebox};
+use crate::{command, licenses, phase, run, voicebox};
 
 /// Our crates. `dsp` is vendored from audio-platform with a slow parity suite; `--all` runs it.
 const CUEFRAME_CRATES: [&str; 5] = [
@@ -40,6 +40,7 @@ pub fn check(args: &CheckArgs) -> Result<()> {
             ],
         ))
     })?;
+    phase("licences", licenses::licenses)?;
     phase("tests", || {
         let mut test = command("cargo", &["test", "--quiet"]);
         if args.all {

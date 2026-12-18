@@ -10,7 +10,8 @@ Tools come from `.mise.toml`, installed by `scripts/bootstrap.sh`.
 | `cargo x app` | Builds the `cueframe` tool and runs Cueframe Studio. The app starts the voice engine (`voicebox/backend/venv`, port 17493, `voicebox/data`) unless one is already answering, logs it to `cueframe-voice-engine.log` in the temp folder, and stops it on quit; the engine also exits within seconds if the app dies |
 | `cargo x voice` | Builds the `cueframe` tool and runs the voice engine headless on http://localhost:17493 with reload; API docs at http://localhost:17493/docs |
 | `cueframe mcp` | The stdio MCP server for agents. Run by an MCP client while Studio is open (see the README's Agents section); `CUEFRAME_MCP_FILE` points it at another Studio's connection file |
-| `cargo x check` | `cargo fmt --check`, clippy with warnings as errors, and the tests of `cueframe-core`, `cueframe-audio`, `cueframe-cli`, `cueframe-studio` and `xtask`. `--all` also runs the vendored `dsp` crate's parity suite, which is slow |
+| `cargo x check` | `cargo fmt --check`, clippy with warnings as errors, `cargo x licenses`, and the tests of `cueframe-core`, `cueframe-audio`, `cueframe-cli`, `cueframe-studio` and `xtask`. `--all` also runs the vendored `dsp` crate's parity suite, which is slow |
+| `cargo x licenses` | Lists the licences of every third-party crate compiled into `cueframe-studio` and `cueframe` on any target, and fails on a release blocker: no SPDX licence, or no choice of licences that are all on docs/Licensing.md's allowed list. `cargo x check` runs it |
 | `cargo x test` | Every Rust test and the voice engine's Cueframe tests (`voicebox/backend/tests/test_cueframe_*`) |
 
 The project is a proof of concept: tests cover what must not break and the math (DSP, timing,
