@@ -21,6 +21,8 @@ use uuid::Uuid;
 pub use work::{Output, Start};
 
 mod edit;
+#[cfg(test)]
+mod exercise;
 mod inspect;
 mod look;
 mod work;

@@ -196,6 +196,14 @@ whole timeline off the UI thread and lists the results with times that seek; age
 `analyze_audio` (Review) as a job over a scene, range or everything, live or in a draft, for the
 mix or one sound track, and get timeline times back. Neither touches playback.
 
+**Agent rough-cut exercise.** `crates/app/src/mcp/exercise.rs` drives one MCP client through a
+whole rough cut of `fixtures/video/rough-cut.mp4` (three one-second colour sections under a tone,
+made with FFmpeg's test sources): inspect the project, timeline and frames; split the linked
+picture and sound and reorder scenes in a draft; preview the draft; hit a stale-revision conflict
+and retry; promote (refused under Suggest, one live step under Edit); export WebM; then one undo
+restores the original. Frame hashes before and after show what the editor would draw. Run it with
+`cargo test -p cueframe-studio rough_cut`; it is part of `cargo x check`.
+
 **Picture observations.** `visual.rs` samples a range (every 250 ms by default, at most 600
 samples), composes each sample at 64 × 36 through `compose.rs`, reuses the picture while the shot is
 unchanged, and compares grey pixels. A stretch whose mean change stays under `still_below` (0.01)
