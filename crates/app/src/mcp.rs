@@ -19,6 +19,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use uuid::Uuid;
 
+mod edit;
 mod inspect;
 
 const PROTOCOL: &str = "2025-06-18";
@@ -222,6 +223,7 @@ fn tools() -> Value {
         }),
     ];
     tools.extend(inspect::tools(&handle));
+    tools.extend(edit::tools(&handle));
     Value::Array(tools)
 }
 
@@ -235,7 +237,7 @@ impl Agents {
         &mut self,
         connection: u64,
         message: &Value,
-        session: &Session,
+        session: &mut Session,
         view: &View,
     ) -> Option<Value> {
         let id = message.get("id").cloned()?;
@@ -274,7 +276,7 @@ impl Agents {
         connection: u64,
         name: &str,
         arguments: &Value,
-        session: &Session,
+        session: &mut Session,
         view: &View,
     ) -> Result<Value, ToolError> {
         let project = session.project();
@@ -315,7 +317,10 @@ impl Agents {
             }
             other => {
                 self.check(connection, arguments, session)?;
-                inspect::call(other, arguments, session, view).unwrap_or_else(|| {
+                if let Some(answer) = inspect::call(other, arguments, session, view) {
+                    return answer;
+                }
+                edit::call(other, arguments, session).unwrap_or_else(|| {
                     Err(
                         format!("No tool {other}. Call tools/list to see what is available.")
                             .into(),
@@ -365,7 +370,7 @@ mod tests {
     fn call(
         agents: &mut Agents,
         connection: u64,
-        session: &Session,
+        session: &mut Session,
         name: &str,
         args: Value,
     ) -> Value {
@@ -379,17 +384,17 @@ mod tests {
 
     #[test]
     fn a_client_lists_tools_and_reads_the_revision_through_a_handle() {
-        let session = Session::new(PathBuf::new(), Project::new("Agents"));
+        let mut session = Session::new(PathBuf::new(), Project::new("Agents"));
         let mut agents = Agents::default();
         let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": { "protocolVersion": PROTOCOL } });
-        let answer = agents.respond(1, &init, &session, &VIEW).unwrap();
+        let answer = agents.respond(1, &init, &mut session, &VIEW).unwrap();
         assert_eq!(answer["result"]["capabilities"]["tools"], json!({}));
         let listed = agents
             .respond(
                 1,
                 &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
-                &session,
+                &mut session,
                 &VIEW,
             )
             .unwrap();
@@ -399,18 +404,18 @@ mod tests {
                 .respond(
                     1,
                     &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
-                    &session,
+                    &mut session,
                     &VIEW
                 )
                 .is_none()
         );
 
-        let connected = call(&mut agents, 1, &session, "connect", json!({}));
+        let connected = call(&mut agents, 1, &mut session, "connect", json!({}));
         let handle = connected["structuredContent"]["handle"].clone();
         let revision = call(
             &mut agents,
             1,
-            &session,
+            &mut session,
             "get_revision",
             json!({ "handle": handle }),
         );
@@ -424,15 +429,15 @@ mod tests {
     fn closing_or_switching_projects_invalidates_handles() {
         let mut session = Session::new(PathBuf::new(), Project::new("First"));
         let mut agents = Agents::default();
-        let handle =
-            call(&mut agents, 1, &session, "connect", json!({}))["structuredContent"]["handle"]
-                .clone();
+        let handle = call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]
+            ["handle"]
+            .clone();
         // Another connection cannot borrow it.
         assert_eq!(
             call(
                 &mut agents,
                 2,
-                &session,
+                &mut session,
                 "get_revision",
                 json!({ "handle": handle })
             )["isError"],
@@ -443,21 +448,21 @@ mod tests {
         let after_switch = call(
             &mut agents,
             1,
-            &session,
+            &mut session,
             "get_revision",
             json!({ "handle": handle }),
         );
         assert_eq!(after_switch["isError"], json!(true));
 
         let fresh =
-            call(&mut agents, 1, &session, "connect", json!({}))["structuredContent"]["handle"]
+            call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]["handle"]
                 .clone();
         agents.closed(1);
         assert_eq!(
             call(
                 &mut agents,
                 1,
-                &session,
+                &mut session,
                 "get_revision",
                 json!({ "handle": fresh })
             )["isError"],

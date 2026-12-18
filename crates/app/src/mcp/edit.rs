@@ -1,0 +1,256 @@
+//! Tools that change things: ordered command batches on live work or a draft, undo and redo,
+//! drafts and checkpoints. Each goes through the session as the agent, so the person's access
+//! level, revision checks and one-undo-step-per-batch apply exactly as they do in the editor.
+
+use super::ToolError;
+use super::inspect::uuid;
+use crate::session::{Access, Actor, Session, SessionError};
+use crate::store;
+use cueframe_core::Command;
+use serde_json::{Value, json};
+
+const COMMANDS: &str = "Each command is an object with a \"command\" name and its fields; IDs are strings and times are microseconds. Clips: split {track, clip, at_us, right?}, trim {track, clip, start_us, end_us}, move {track, clip, to, start_us}, delete {track, clip}, link {clips:[{track, clip}]}, unlink {track, clip}, ripple_delete {start_us, end_us, tracks?}. Mix: clip_gain {track, clip, gain_db}, fades {track, clip, fade_in_us, fade_out_us}, track_gain {track, gain_db}, mute {track, muted}. Tracks: add_track {kind, name, id?}, rename_track {track, name}, reorder_track {track, index}. Scenes: add_scene {name, start_us, end_us, id?}, rename_scene {scene, name}, resize_scene {scene, start_us, end_us}, split_scene {scene, at_us, right?}, remove_scene {scene}, move_scene {scene, index}, duplicate_scene {scene, id?}. Pass your own new UUID as right or id to refer to what a step creates in later steps.";
+
+pub fn tools(handle: &Value) -> Vec<Value> {
+    let schema = |properties: Value, required: &[&str]| {
+        let mut schema = handle.clone();
+        for (key, value) in properties.as_object().into_iter().flatten() {
+            schema["properties"][key] = value.clone();
+        }
+        let mut needed = vec![json!("handle")];
+        needed.extend(required.iter().map(|r| json!(r)));
+        schema["required"] = json!(needed);
+        schema
+    };
+    let draft = json!({ "type": "string", "description": "A draft ID from create_draft." });
+    vec![
+        json!({ "name": "apply_edits",
+            "description": format!("Apply commands in order as one change and one undo step, or none of them. Without draft this edits live work and needs Edit access; with draft it edits that draft and needs Suggest. expected_revision must be the revision you last read (the draft's revision for a draft); if the project moved on you get a conflict and nothing changes. {COMMANDS}"),
+            "inputSchema": schema(json!({
+                "expected_revision": { "type": "integer" },
+                "draft": draft,
+                "commands": { "type": "array", "items": { "type": "object" }, "minItems": 1 }
+            }), &["expected_revision", "commands"]) }),
+        json!({ "name": "undo", "description": "Undo the last live change, the person's or an agent's. Needs Edit.",
+            "inputSchema": schema(json!({}), &[]) }),
+        json!({ "name": "redo", "description": "Redo the last undone live change. Needs Edit.",
+            "inputSchema": schema(json!({}), &[]) }),
+        json!({ "name": "create_draft", "description": "Copy live work into a draft to propose changes the person reviews. Needs Suggest.",
+            "inputSchema": schema(json!({}), &[]) }),
+        json!({ "name": "get_draft", "description": "A draft's revision, the live revision it was forked from, and whether promoting it is still possible.",
+            "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
+        json!({ "name": "discard_draft", "description": "Drop a draft. Needs Suggest.",
+            "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
+        json!({ "name": "promote_draft", "description": "Make a draft live as one undo step, only if live work has not changed since it was forked. Needs Edit.",
+            "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
+        json!({ "name": "list_checkpoints", "description": "Named checkpoints saved for this project, newest first.",
+            "inputSchema": schema(json!({}), &[]) }),
+        json!({ "name": "save_checkpoint", "description": "Save the live project as a named checkpoint. Needs Edit.",
+            "inputSchema": schema(json!({ "name": { "type": "string" } }), &["name"]) }),
+        json!({ "name": "restore_checkpoint", "description": "Replace live work with a checkpoint as one undo step. Needs Edit.",
+            "inputSchema": schema(json!({ "checkpoint": { "type": "string" } }), &["checkpoint"]) }),
+    ]
+}
+
+fn session_error(error: SessionError) -> ToolError {
+    ToolError(match error {
+        SessionError::Stale { expected, current } => json!({
+            "conflict": true,
+            "expected_revision": expected,
+            "current_revision": current,
+            "message": "The project changed since you read it. Nothing was applied; read it again and retry.",
+        })
+        .to_string(),
+        SessionError::Batch(failed) => json!({
+            "failed_step": failed.index,
+            "message": failed.error.to_string(),
+            "applied": false,
+        })
+        .to_string(),
+        other => other.to_string(),
+    })
+}
+
+fn commands(arguments: &Value) -> Result<Vec<Command>, ToolError> {
+    let list = arguments["commands"]
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or_else(|| ToolError("Pass commands as a non-empty array.".into()))?;
+    list.iter()
+        .enumerate()
+        .map(|(index, command)| {
+            serde_json::from_value(command.clone())
+                .map_err(|e| ToolError(format!("Step {index} is not a command Studio knows: {e}")))
+        })
+        .collect()
+}
+
+/// Runs an editing tool, or returns `None` when `name` is not one.
+pub fn call(
+    name: &str,
+    arguments: &Value,
+    session: &mut Session,
+) -> Option<Result<Value, ToolError>> {
+    let agent = Actor::Agent;
+    let result = match name {
+        "apply_edits" => (|| {
+            let expected = arguments["expected_revision"]
+                .as_u64()
+                .ok_or_else(|| ToolError("Pass expected_revision.".into()))?;
+            let steps = commands(arguments)?;
+            let results = if arguments.get("draft").is_some_and(|d| !d.is_null()) {
+                let draft = uuid(arguments, "draft")?;
+                let results = session
+                    .edit_draft(agent, draft, Some(expected), steps)
+                    .map_err(session_error)?;
+                let revision = session.draft(draft).map(|d| d.revision);
+                return Ok(json!({ "results": results, "draft_revision": revision }));
+            } else {
+                session
+                    .apply_batch(agent, Some(expected), steps)
+                    .map_err(session_error)?
+            };
+            Ok(json!({ "results": results }))
+        })(),
+        "undo" | "redo" => {
+            let stepped = if name == "undo" {
+                session.undo(agent)
+            } else {
+                session.redo(agent)
+            };
+            stepped
+                .map(|changed| json!({ "changed": changed }))
+                .map_err(session_error)
+        }
+        "create_draft" => session
+            .fork_draft(agent)
+            .map(|draft| json!({ "draft": draft, "draft_revision": 1 }))
+            .map_err(session_error),
+        "get_draft" => uuid(arguments, "draft").and_then(|id| {
+            let draft = session
+                .draft(id)
+                .ok_or_else(|| session_error(SessionError::NoDraft(id)))?;
+            Ok(json!({
+                "draft": id,
+                "draft_revision": draft.revision,
+                "forked_from_revision": draft.base,
+                "can_promote": draft.base == session.revision(),
+            }))
+        }),
+        "discard_draft" => uuid(arguments, "draft").and_then(|id| {
+            session
+                .discard_draft(agent, id)
+                .map(|found| json!({ "discarded": found }))
+                .map_err(session_error)
+        }),
+        "promote_draft" => uuid(arguments, "draft").and_then(|id| {
+            session
+                .promote_draft(agent, id)
+                .map(|()| json!({ "promoted": true }))
+                .map_err(session_error)
+        }),
+        "list_checkpoints" => Ok(json!({ "checkpoints": store::checkpoints(session.dir()) })),
+        "save_checkpoint" => (|| {
+            session.allow(agent, Access::Edit).map_err(session_error)?;
+            let name = arguments["name"].as_str().unwrap_or_default();
+            let saved = store::save_checkpoint(session.dir(), name, session.project())?;
+            Ok(json!({ "checkpoint": saved }))
+        })(),
+        "restore_checkpoint" => (|| {
+            session.allow(agent, Access::Edit).map_err(session_error)?;
+            let id = uuid(arguments, "checkpoint")?;
+            let project = store::load_checkpoint(session.dir(), id, session.project())?;
+            session.restore(agent, project).map_err(session_error)?;
+            Ok(json!({ "restored": id }))
+        })(),
+        _ => return None,
+    };
+    Some(result.map(|mut answer| {
+        answer["revision"] = json!(session.revision());
+        answer
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cueframe_core::{Clip, Media, Project};
+    use std::path::PathBuf;
+    use uuid::Uuid;
+
+    const S: u64 = 1_000_000;
+
+    fn project() -> (Project, Uuid, Uuid, [Uuid; 2]) {
+        let mut project = Project::new("Agent edits");
+        let track = project.tracks[1].id;
+        let clip = project
+            .insert_clip(track, Media::Audio, Clip::new(Uuid::new_v4(), 0, 0, 8 * S))
+            .unwrap();
+        let mut scenes = [Uuid::nil(); 2];
+        for (i, (start, end)) in [(0, 4 * S), (4 * S, 8 * S)].into_iter().enumerate() {
+            scenes[i] = project
+                .apply(Command::AddScene {
+                    name: format!("Scene {i}"),
+                    start_us: start,
+                    end_us: end,
+                    id: None,
+                })
+                .unwrap()
+                .created[0];
+        }
+        (project, track, clip, scenes)
+    }
+
+    #[test]
+    fn a_split_trim_gain_and_scene_reorder_is_one_undo_step() {
+        let (project, track, clip, [first, _]) = project();
+        let mut session = Session::new(PathBuf::new(), project.clone());
+        session.set_access(Access::Edit);
+        let right = Uuid::new_v4();
+        let edits = json!({
+            "expected_revision": session.revision(),
+            "commands": [
+                { "command": "split", "track": track, "clip": clip, "at_us": 4 * S, "right": right },
+                { "command": "trim", "track": track, "clip": right, "start_us": 4 * S, "end_us": 7 * S },
+                { "command": "clip_gain", "track": track, "clip": right, "gain_db": -6.0 },
+                { "command": "move_scene", "scene": first, "index": 1 }
+            ]
+        });
+        let answer = call("apply_edits", &edits, &mut session).unwrap().unwrap();
+        assert_eq!(answer["results"][0]["created"][0], json!(right));
+        assert_eq!(session.project().scenes[1].id, first);
+        call("undo", &json!({}), &mut session).unwrap().unwrap();
+        assert_eq!(session.project(), &project);
+    }
+
+    #[test]
+    fn a_stale_batch_conflicts_and_changes_neither_draft_nor_live_work() {
+        let (project, track, _, _) = project();
+        let mut session = Session::new(PathBuf::new(), project.clone());
+        let draft = call("create_draft", &json!({}), &mut session)
+            .unwrap()
+            .unwrap()["draft"]
+            .clone();
+        let mute = json!([{ "command": "mute", "track": track, "muted": true }]);
+        let stale_draft = json!({ "draft": draft, "expected_revision": 7, "commands": mute });
+        let Err(ToolError(conflict)) = call("apply_edits", &stale_draft, &mut session).unwrap()
+        else {
+            panic!("a stale draft batch must conflict");
+        };
+        assert!(conflict.contains("\"conflict\":true"), "{conflict}");
+        let draft_id = Uuid::parse_str(draft.as_str().unwrap()).unwrap();
+        assert_eq!(session.draft(draft_id).unwrap().project, project);
+
+        // Suggest cannot touch live work at all, stale or not.
+        let live = json!({ "expected_revision": session.revision(), "commands": mute });
+        assert!(call("apply_edits", &live, &mut session).unwrap().is_err());
+        session.set_access(Access::Edit);
+        let stale_live = json!({ "expected_revision": 0, "commands": mute });
+        assert!(
+            call("apply_edits", &stale_live, &mut session)
+                .unwrap()
+                .is_err()
+        );
+        assert_eq!(session.project(), &project);
+    }
+}

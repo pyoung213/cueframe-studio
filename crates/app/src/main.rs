@@ -161,6 +161,8 @@ enum Message {
     Key(keyboard::Event),
     Agent(mcp::Event),
     AgentAccess(session::Access),
+    AcceptDraft(Uuid),
+    DiscardDraft(Uuid),
     Dismiss,
     Close,
 }
@@ -523,6 +525,24 @@ impl Studio {
             Message::Dismiss => self.notice = None,
             Message::Agent(event) => return self.agent(event),
             Message::AgentAccess(access) => self.session.set_access(access),
+            Message::AcceptDraft(id) => {
+                match self.session.promote_draft(session::Actor::Person, id) {
+                    Ok(()) => {
+                        self.after_history();
+                        return self.load_audio();
+                    }
+                    Err(session::SessionError::Stale { .. }) => {
+                        self.notice = Some(
+                            "You changed the project after the agent started this draft, so it can't be applied as is. Discard it or ask the agent to redo it."
+                                .into(),
+                        );
+                    }
+                    Err(error) => self.notice = Some(error.to_string()),
+                }
+            }
+            Message::DiscardDraft(id) => {
+                let _ = self.session.discard_draft(session::Actor::Person, id);
+            }
             Message::Close => {
                 engine::stop();
                 mcp::forget();
@@ -546,10 +566,15 @@ impl Studio {
                     }),
                     playhead_us: self.playhead,
                 };
-                let _ = reply.send(
-                    self.agents
-                        .respond(connection, &message, &self.session, &view),
-                );
+                let revision = self.session.revision();
+                let answer = self
+                    .agents
+                    .respond(connection, &message, &mut self.session, &view);
+                let _ = reply.send(answer);
+                if self.session.revision() != revision {
+                    self.after_history();
+                    return self.load_audio();
+                }
             }
             mcp::Event::Closed(connection) => self.agents.closed(connection),
             mcp::Event::Failed(error) => self.notice = Some(error),
@@ -1056,6 +1081,7 @@ impl Studio {
                     .style(style::nav(self.page == Page::Projects))
                     .on_press(Message::Page(Page::Projects)),
                 Space::new().width(Length::Fill),
+                self.draft_bar(),
                 button(text("Undo").size(13))
                     .style(style::ghost)
                     .on_press_maybe(self.session.can_undo().then_some(Message::Undo)),
@@ -1082,6 +1108,41 @@ impl Studio {
         .width(Length::Fill)
         .style(style::panel)
         .into()
+    }
+
+    /// Drafts agents proposed, waiting for the person to accept or discard them.
+    fn draft_bar(&self) -> Element<'_, Message> {
+        self.session
+            .drafts()
+            .into_iter()
+            .fold(row![].spacing(6), |bar, (id, draft)| {
+                let current = draft.base == self.session.revision();
+                bar.push(
+                    container(
+                        row![
+                            text(if current {
+                                "Agent draft"
+                            } else {
+                                "Agent draft (outdated)"
+                            })
+                            .size(12),
+                            button(text("Accept").size(12))
+                                .padding([2, 8])
+                                .style(style::primary)
+                                .on_press_maybe(current.then_some(Message::AcceptDraft(id))),
+                            button(text("Discard").size(12))
+                                .padding([2, 8])
+                                .style(style::ghost)
+                                .on_press(Message::DiscardDraft(id)),
+                        ]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                    )
+                    .padding([2, 8])
+                    .style(style::card),
+                )
+            })
+            .into()
     }
 
     fn sidebar(&self) -> Element<'_, Message> {

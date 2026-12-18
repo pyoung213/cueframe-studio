@@ -116,6 +116,15 @@ scenes; cast; length), `list_media` (ID, name, kind, length; no file names), `ge
 carries its `revision`; passing `revision` pins the read and fails once the project moves on.
 Unknown IDs name the tool that lists valid ones.
 
+Editing tools (`mcp/edit.rs`) run as the agent through the session: `apply_edits` takes
+`expected_revision` and an ordered list of the same JSON commands `Project::apply` reads, on live
+work (Edit) or on a `draft` (Suggest), and answers with each step's created IDs. A stale revision
+answers `{"conflict": true, "current_revision": …}` and a failing step `{"failed_step": i}`;
+neither changes anything. `undo`, `redo`, `promote_draft`, `save_checkpoint` and
+`restore_checkpoint` need Edit; `create_draft`, `discard_draft` need Suggest; `get_draft` and
+`list_checkpoints` only read. The top bar shows each pending agent draft with Accept and
+Discard; a draft forked before later live changes is marked outdated and cannot be accepted.
+
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.

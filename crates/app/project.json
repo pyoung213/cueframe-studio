@@ -1,10 +1,10 @@
 {
   "schema_version": 6,
-  "id": "1b49dd54-b9c8-4b7e-a18c-94948ad994d8",
-  "title": "Inspect",
+  "id": "77a5dcf9-dc75-46ce-8efb-e3cb45fcffe3",
+  "title": "Agent edits",
   "tracks": [
     {
-      "id": "1a751ac3-91aa-404b-8073-d5de7aff2280",
+      "id": "02c5ea54-2be4-47f2-bad1-ffdac465c3db",
       "name": "Video",
       "kind": "video",
       "muted": false,
@@ -18,10 +18,10 @@
       "clips": []
     },
     {
-      "id": "6cc50dad-1c35-4fb0-b61d-40b61fb35964",
+      "id": "57668181-94ab-4afb-b417-28ad8bc7f6fb",
       "name": "Narration",
       "kind": "narration",
-      "muted": true,
+      "muted": false,
       "gain_db": 0.0,
       "tone": {
         "warmth": 0.0,
@@ -31,11 +31,11 @@
       },
       "clips": [
         {
-          "id": "e3261017-cba0-49af-9b30-edbed7a25828",
-          "asset_id": "9ed5ee16-0349-4ac5-97da-a2831530d166",
-          "start_us": 1000000,
+          "id": "c9ab20a6-2d0d-4201-8234-7616ea431e86",
+          "asset_id": "58f2d434-7806-49a3-94e1-0d7b8575f5e8",
+          "start_us": 0,
           "source_in_us": 0,
-          "duration_us": 2000000,
+          "duration_us": 8000000,
           "gain_db": 0.0,
           "fade_in_us": 0,
           "fade_out_us": 0
@@ -43,7 +43,7 @@
       ]
     },
     {
-      "id": "3498dc38-129b-4a7f-908c-b660bbc6d4c4",
+      "id": "8fcd6292-137e-46cd-9bc8-146000a8200c",
       "name": "Music",
       "kind": "music",
       "muted": false,
@@ -57,7 +57,7 @@
       "clips": []
     },
     {
-      "id": "be131dc9-9a11-404e-a82c-18b394589e66",
+      "id": "80f8fb02-e16d-4481-99ad-ba6f464a7b13",
       "name": "My Voice",
       "kind": "recording",
       "muted": false,
@@ -76,10 +76,16 @@
   "assets": [],
   "scenes": [
     {
-      "id": "cf1ba85e-dc32-4ad5-b21f-e7ac619f1e74",
-      "name": "Intro",
+      "id": "6dc1db10-30c0-4ee8-b1f8-07d522cc6701",
+      "name": "Scene 0",
       "start_us": 0,
-      "end_us": 5000000
+      "end_us": 4000000
+    },
+    {
+      "id": "d87c833c-604e-45c8-bcd0-778da280e316",
+      "name": "Scene 1",
+      "start_us": 4000000,
+      "end_us": 8000000
     }
   ]
 }

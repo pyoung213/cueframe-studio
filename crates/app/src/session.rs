@@ -1,10 +1,6 @@
 //! The open project's one owner: every change goes through here, gets a new revision, joins the
 //! undo history, saves once and tells every subscriber. Callers that saw an older revision are
 //! refused instead of overwriting a change they never saw.
-#![allow(
-    dead_code,
-    reason = "revisions, batches and drafts are for agents; the MCP server (#11) calls them"
-)]
 
 use cueframe_core::{BatchError, Command, CommandResult, EditError, Project};
 use std::path::{Path, PathBuf};
@@ -167,6 +163,10 @@ impl Session {
     pub fn can_redo(&self) -> bool {
         !self.future.is_empty()
     }
+    #[allow(
+        dead_code,
+        reason = "for listeners off the UI thread; the editor reads the session directly"
+    )]
     pub fn subscribe(&mut self) -> mpsc::Receiver<Change> {
         let (sender, receiver) = mpsc::channel();
         self.subscribers.push(sender);
@@ -271,6 +271,13 @@ impl Session {
             },
         );
         Ok(id)
+    }
+
+    /// Every pending draft, oldest live revision first.
+    pub fn drafts(&self) -> Vec<(uuid::Uuid, &Draft)> {
+        let mut drafts: Vec<_> = self.drafts.iter().map(|(id, d)| (*id, d)).collect();
+        drafts.sort_by_key(|(id, d)| (d.base, *id));
+        drafts
     }
 
     pub fn draft(&self, id: uuid::Uuid) -> Option<&Draft> {

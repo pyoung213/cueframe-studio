@@ -17,7 +17,7 @@ own repository and keeps working. Nothing here is released yet.
 | `crates/dsp` | DSP from audio-platform, with its reference-parity tests and fixtures |
 | `crates/cli` | `cueframe` binary: JSON in, JSON out. Edits and compiles performances and renders narration takes (pitch, gaps) to one WAV, runs audio through the tone chain, so the voice server uses the Rust rules instead of copying them |
 | `voicebox/` | Voicebox 0.7.1's Python backend only, run headless as the voice engine (TTS, cloning, transcription); its React, web and Tauri apps are deleted. Cueframe adds endpoints for transcript correction by an LLM that keeps every spoken word (Azure supported), narration editing and per-engine compilation, narration generation (takes, pitch and gaps rendered by `cueframe`), and re-toning a finished take |
-| MCP | `cueframe mcp` connects an MCP client to the running Studio: `connect` returns a handle bound to the open project; agents read its revision, tracks, media, selection, scenes and timeline ranges. See [Agents](#agents) |
+| MCP | `cueframe mcp` connects an MCP client to the running Studio: `connect` returns a handle bound to the open project; agents read its tracks, media, selection, scenes and timeline ranges, apply command batches to live work or drafts (by the sidebar's Agent access: Review, Suggest or Edit), undo, redo and use checkpoints. Agent drafts wait in the top bar for Accept or Discard. See [Agents](#agents) |
 | Not yet | Video files (the Video track takes pictures and screenshots; video needs a decoder), screen capture, video export, captions, recording narration onto the timeline. See the [roadmap](docs/Roadmap.md) |
 
 ## Run it
