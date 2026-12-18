@@ -1,6 +1,10 @@
 //! The open project's one owner: every change goes through here, gets a new revision, joins the
 //! undo history, saves once and tells every subscriber. Callers that saw an older revision are
 //! refused instead of overwriting a change they never saw.
+#![allow(
+    dead_code,
+    reason = "revisions, batches and drafts are for agents; the MCP server (#11) calls them"
+)]
 
 use cueframe_core::{BatchError, Command, CommandResult, EditError, Project};
 use std::path::{Path, PathBuf};
@@ -17,7 +21,6 @@ pub struct Change {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code, reason = "batches arrive with the MCP server (#11)")]
 pub enum SessionError {
     /// The caller edited from an older revision; nothing changed.
     Stale {
@@ -26,6 +29,7 @@ pub enum SessionError {
     },
     Edit(EditError),
     Batch(BatchError),
+    NoDraft(uuid::Uuid),
 }
 
 impl std::fmt::Display for SessionError {
@@ -37,11 +41,23 @@ impl std::fmt::Display for SessionError {
             ),
             Self::Edit(error) => error.fmt(f),
             Self::Batch(error) => error.fmt(f),
+            Self::NoDraft(id) => write!(f, "No draft {id}; it was promoted or discarded."),
         }
     }
 }
 
 type Save = fn(&Path, &Project) -> Result<(), String>;
+
+/// Proposed edits kept apart from live work. Drafts are never saved or played as the live
+/// project; promoting one applies it as a single change, only if live work has not moved on.
+#[derive(Clone, Debug)]
+pub struct Draft {
+    /// The live revision this draft was forked from.
+    pub base: u64,
+    /// Bumped by every change to the draft, for stale checks on draft edits.
+    pub revision: u64,
+    pub project: Project,
+}
 
 pub struct Session {
     dir: PathBuf,
@@ -54,6 +70,7 @@ pub struct Session {
     saved: Result<(), String>,
     subscribers: Vec<mpsc::Sender<Change>>,
     save: Save,
+    drafts: std::collections::HashMap<uuid::Uuid, Draft>,
 }
 
 impl Session {
@@ -72,6 +89,7 @@ impl Session {
             saved: Ok(()),
             subscribers: Vec::new(),
             save,
+            drafts: std::collections::HashMap::new(),
         }
     }
 
@@ -82,8 +100,6 @@ impl Session {
     pub fn dir(&self) -> &Path {
         &self.dir
     }
-
-    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -99,8 +115,6 @@ impl Session {
     pub fn can_redo(&self) -> bool {
         !self.future.is_empty()
     }
-
-    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
     pub fn subscribe(&mut self) -> mpsc::Receiver<Change> {
         let (sender, receiver) = mpsc::channel();
         self.subscribers.push(sender);
@@ -115,6 +129,7 @@ impl Session {
         self.future.clear();
         self.gesture = None;
         self.saved = Ok(());
+        self.drafts.clear();
         self.announce();
     }
 
@@ -153,7 +168,6 @@ impl Session {
     }
 
     /// Applies commands in order as one change and one undo step, or none of them.
-    #[allow(dead_code, reason = "used by agents through the MCP server (#11)")]
     pub fn apply_batch(
         &mut self,
         expected: Option<u64>,
@@ -166,6 +180,71 @@ impl Session {
         let before = std::mem::replace(&mut self.project, draft);
         self.commit(before);
         Ok(results)
+    }
+
+    /// Starts a draft from the live project as it is now.
+    pub fn fork_draft(&mut self) -> uuid::Uuid {
+        self.finish_gesture();
+        let id = uuid::Uuid::new_v4();
+        self.drafts.insert(
+            id,
+            Draft {
+                base: self.revision,
+                revision: 1,
+                project: self.project.clone(),
+            },
+        );
+        id
+    }
+
+    pub fn draft(&self, id: uuid::Uuid) -> Option<&Draft> {
+        self.drafts.get(&id)
+    }
+
+    /// Applies commands to a draft as one change, or none of them. Live work, its history,
+    /// revision and file are untouched.
+    pub fn edit_draft(
+        &mut self,
+        id: uuid::Uuid,
+        expected: Option<u64>,
+        commands: Vec<Command>,
+    ) -> Result<Vec<CommandResult>, SessionError> {
+        let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
+        if let Some(expected) = expected
+            && expected != draft.revision
+        {
+            return Err(SessionError::Stale {
+                expected,
+                current: draft.revision,
+            });
+        }
+        let results = draft
+            .project
+            .apply_batch(commands)
+            .map_err(SessionError::Batch)?;
+        draft.revision += 1;
+        Ok(results)
+    }
+
+    pub fn discard_draft(&mut self, id: uuid::Uuid) -> bool {
+        self.drafts.remove(&id).is_some()
+    }
+
+    /// Makes a draft live as one undoable change. If live work changed since the draft was
+    /// forked, nothing happens and the draft is kept so it can be reviewed or redone.
+    pub fn promote_draft(&mut self, id: uuid::Uuid) -> Result<(), SessionError> {
+        self.finish_gesture();
+        let draft = self.drafts.get(&id).ok_or(SessionError::NoDraft(id))?;
+        if draft.base != self.revision {
+            return Err(SessionError::Stale {
+                expected: draft.base,
+                current: self.revision,
+            });
+        }
+        let draft = self.drafts.remove(&id).ok_or(SessionError::NoDraft(id))?;
+        let before = std::mem::replace(&mut self.project, draft.project);
+        self.commit(before);
+        Ok(())
     }
 
     /// Replaces the project with a checkpoint of it, as one undoable change.
@@ -344,6 +423,55 @@ mod tests {
             change.save_error.as_deref(),
             Some("Could not save: disk full")
         );
+    }
+
+    #[test]
+    fn a_draft_changes_nothing_live_until_promoted() {
+        SAVES.set(0);
+        let (mut session, track, clip) = session(counted);
+        let live = session.project().clone();
+        let revision = session.revision();
+        let draft = session.fork_draft();
+        session
+            .edit_draft(draft, Some(1), vec![Command::Delete { track, clip }])
+            .unwrap();
+        assert_eq!(session.project(), &live);
+        assert_eq!((session.revision(), SAVES.get()), (revision, 0));
+        assert_eq!(
+            session.draft(draft).unwrap().project.tracks[1].clips.len(),
+            0
+        );
+
+        session.promote_draft(draft).unwrap();
+        assert_eq!(session.project().tracks[1].clips.len(), 0);
+        assert_eq!(SAVES.get(), 1);
+        assert!(session.draft(draft).is_none());
+        assert!(session.undo());
+        assert_eq!(session.project(), &live);
+    }
+
+    #[test]
+    fn a_live_edit_blocks_promotion_and_keeps_the_draft() {
+        let (mut session, track, clip) = session(counted);
+        let draft = session.fork_draft();
+        session
+            .edit_draft(draft, None, vec![Command::Delete { track, clip }])
+            .unwrap();
+        session
+            .apply(None, Command::Mute { track, muted: true })
+            .unwrap();
+        let live = session.project().clone();
+        assert!(matches!(
+            session.promote_draft(draft),
+            Err(SessionError::Stale { .. })
+        ));
+        assert_eq!(session.project(), &live);
+        assert_eq!(
+            session.draft(draft).unwrap().project.tracks[1].clips.len(),
+            0
+        );
+        let stale = session.edit_draft(draft, Some(1), vec![]);
+        assert!(matches!(stale, Err(SessionError::Stale { .. })));
     }
 
     #[test]

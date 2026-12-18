@@ -64,6 +64,12 @@ error) to each subscriber. An edit or batch that names an older revision than th
 refused as stale and changes nothing; the live editor passes no revision. Pages never mutate the
 project directly.
 
+**Drafts.** `fork_draft` copies the live project at the current revision into an in-memory
+draft with its own revision. Batches applied to a draft never touch the live project, its
+history, revision, file or playback, and are not autosaved. Discard drops it. Promote replaces
+the live project with the draft as one undoable change, but only while the live revision still
+equals the one the draft was forked from; otherwise it is refused as stale and the draft is kept.
+
 **Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
 refused on open and never rewritten.
