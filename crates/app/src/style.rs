@@ -119,6 +119,21 @@ pub fn time(us: u64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
+/// A marked clip's fill: dark enough that white names and waveforms stay readable on it.
+pub fn clip_color(color: cueframe_core::ClipColor) -> Color {
+    use cueframe_core::ClipColor;
+    match color {
+        ClipColor::Red => Color::from_rgb8(0x7a, 0x2e, 0x2e),
+        ClipColor::Orange => Color::from_rgb8(0x7d, 0x4a, 0x1f),
+        ClipColor::Yellow => Color::from_rgb8(0x6b, 0x5c, 0x1a),
+        ClipColor::Green => Color::from_rgb8(0x2f, 0x5e, 0x2c),
+        ClipColor::Teal => Color::from_rgb8(0x1b, 0x5c, 0x5a),
+        ClipColor::Blue => Color::from_rgb8(0x24, 0x45, 0x7a),
+        ClipColor::Purple => Color::from_rgb8(0x50, 0x33, 0x75),
+        ClipColor::Pink => Color::from_rgb8(0x74, 0x2d, 0x5a),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

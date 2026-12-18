@@ -24,7 +24,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 11;
+pub const SCHEMA_VERSION: u32 = 12;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -184,7 +184,43 @@ pub struct Clip {
     /// Clips sharing a link move, split, trim and delete together. Schema 6 added it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<Uuid>,
+    /// A name people give the clip; without one the clip shows its media's name. Schema 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A colour people give the clip; without one it keeps its track's colour. Schema 12.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<ClipColor>,
 }
+
+/// The colours a clip can be marked with, chosen to stay readable with white text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Teal,
+    Blue,
+    Purple,
+    Pink,
+}
+
+impl ClipColor {
+    pub const ALL: [Self; 8] = [
+        Self::Red,
+        Self::Orange,
+        Self::Yellow,
+        Self::Green,
+        Self::Teal,
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+    ];
+}
+
+/// The longest clip label, in characters.
+pub const MAX_LABEL_CHARS: usize = 60;
 
 impl Clip {
     pub fn new(
@@ -206,6 +242,8 @@ impl Clip {
             voice_id: None,
             speaker_id: None,
             link: None,
+            label: None,
+            color: None,
         }
     }
 
@@ -227,6 +265,11 @@ impl Clip {
         }
         if self.source_in_us.checked_add(self.duration_us).is_none() {
             return invalid("The clip extends beyond the supported source range.");
+        }
+        if let Some(label) = &self.label
+            && (label.trim().is_empty() || label.chars().count() > MAX_LABEL_CHARS)
+        {
+            return invalid("A clip label needs 1 to 60 characters.");
         }
         command::check_gain(self.gain_db)?;
         self.check_fades(self.fade_in_us, self.fade_out_us)?;
@@ -644,7 +687,8 @@ impl Project {
             project.migrate_lanes();
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
-        // 10 caption corrections and 11 the caption style; older projects have none of them.
+        // 10 caption corrections, 11 the caption style and 12 clip labels and colours; older
+        // projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

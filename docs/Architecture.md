@@ -222,6 +222,12 @@ name marked "Untimed" and still jump to the clip. Clicking a word or line select
 seeks; the word under the playhead is lit while playing; the selected clip's line is raised.
 **Story** in the transport hides or shows the panel without touching the selection.
 
+**Clip labels and colours.** A clip may carry a `label` (1–60 characters) and a `color` from
+eight dark fills that keep white text readable (schema 12; older projects open with neither). The
+clip inspector sets both through the shared `clip_label` command; the timeline shows the label in
+place of the media name and the colour in place of the track's. Split halves and duplicated
+scenes copy them with the clip.
+
 **Command palette.** ⌘K (Ctrl+K elsewhere) opens a search over `palette::ACTIONS`, one table
 of every editor action with its name, search words and shortcut. Key presses go through the same
 table (`palette::bound`), so a shortcut shown in the palette is the shortcut that runs it. The

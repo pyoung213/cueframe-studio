@@ -415,12 +415,15 @@ impl Timeline<'_> {
         let height = LANE_H - 12.0;
         let left = self.x(start);
         let size = Size::new((self.x(end) - left).max(2.0), height);
-        let base = match kind {
-            TrackKind::Video => color!(0x33_44_56),
-            TrackKind::Narration => color!(0x15_5c_51),
-            TrackKind::Music => color!(0x1d_4a_57),
-            TrackKind::Recording => color!(0x43_3a_66),
-        };
+        let base = clip.color.map_or(
+            match kind {
+                TrackKind::Video => color!(0x33_44_56),
+                TrackKind::Narration => color!(0x15_5c_51),
+                TrackKind::Music => color!(0x1d_4a_57),
+                TrackKind::Recording => color!(0x43_3a_66),
+            },
+            style::clip_color,
+        );
         let shape = Path::rounded_rectangle(Point::new(left, top), size, 6.0.into());
         frame.fill(&shape, base);
 
@@ -482,6 +485,7 @@ impl Timeline<'_> {
         }
 
         let name = match (&clip.performance, asset) {
+            _ if clip.label.is_some() => clip.label.clone().unwrap_or_default(),
             (Some(performance), _) => performance.plain_text(),
             (None, Some(asset)) => asset.name.clone(),
             (None, None) => "Missing media".into(),

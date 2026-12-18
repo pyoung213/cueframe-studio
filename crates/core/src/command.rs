@@ -22,6 +22,15 @@ pub enum Command {
         clip: Uuid,
         gain_db: f32,
     },
+    /// Names and colours one clip; `None` clears either. Split halves and copies keep them.
+    ClipLabel {
+        track: Uuid,
+        clip: Uuid,
+        #[serde(default)]
+        label: Option<String>,
+        #[serde(default)]
+        color: Option<crate::ClipColor>,
+    },
     Fades {
         track: Uuid,
         clip: Uuid,
@@ -339,6 +348,12 @@ impl Project {
                 check_gain(gain_db)?;
                 self.audio_clip_mut(track, clip)?.gain_db = gain_db;
             }
+            Command::ClipLabel {
+                track,
+                clip,
+                label,
+                color,
+            } => self.label_clip(track, clip, label, color)?,
             Command::Fades {
                 track,
                 clip,
@@ -422,6 +437,23 @@ impl Project {
             scene => return self.apply_scene(scene),
         }
         Ok(result)
+    }
+
+    fn label_clip(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        label: Option<String>,
+        color: Option<crate::ClipColor>,
+    ) -> Result<(), EditError> {
+        let lane = self.track(track)?;
+        let index = lane.clip_index(clip)?;
+        let mut labelled = lane.clips[index].clone();
+        labelled.label = label.map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
+        labelled.color = color;
+        labelled.validate()?;
+        self.track_mut(track)?.clips[index] = labelled;
+        Ok(())
     }
 
     fn apply_scene(&mut self, command: Command) -> Result<CommandResult, EditError> {

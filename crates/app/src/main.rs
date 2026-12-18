@@ -165,6 +165,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// A clip label being typed, saved on Enter.
+    label_draft: Option<(ClipRef, String)>,
     /// The marked range's in and out points, in timeline time.
     marks: (Option<Micros>, Option<Micros>),
     /// The command palette's query and highlighted row, while it is open.
@@ -242,6 +244,9 @@ enum Message {
     Story(story::Action),
     SceneName(String),
     PaletteQuery(String),
+    ClipLabelTyped(String),
+    ClipLabelSave,
+    ClipColor(Option<cueframe_core::ClipColor>),
     /// Run the palette's highlighted action.
     PaletteRun,
     Act(palette::Act),
@@ -307,6 +312,7 @@ impl Studio {
             scene: None,
             palette: None,
             marks: (None, None),
+            label_draft: None,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -818,6 +824,9 @@ impl Studio {
             Message::Resized(width) => self.window_width = width,
             Message::Story(action) => return self.story_action(action),
             Message::SceneName(_) | Message::Deselect => self.selection(message),
+            Message::ClipLabelTyped(_) | Message::ClipLabelSave | Message::ClipColor(_) => {
+                self.label_clip(message);
+            }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
             Message::PaletteRun => {
                 let picked = self.palette.as_ref().and_then(|(query, row)| {
@@ -1586,6 +1595,33 @@ impl Studio {
             grid(frame)
         } else {
             grid(frame.saturating_sub(1))
+        }
+    }
+
+    /// Name or colour the selected clip through the shared command.
+    fn label_clip(&mut self, message: Message) {
+        let Some(at) = self.selected else { return };
+        let Some((_, clip)) = self.clip(at) else {
+            return;
+        };
+        let (label, color) = (clip.label.clone(), clip.color);
+        let command = |label, color| Command::ClipLabel {
+            track: at.track,
+            clip: at.clip,
+            label,
+            color,
+        };
+        match message {
+            Message::ClipLabelTyped(typed) => self.label_draft = Some((at, typed)),
+            Message::ClipLabelSave => {
+                if let Some((_, typed)) = self.label_draft.take().filter(|d| d.0 == at) {
+                    self.command(command(Some(typed), color));
+                }
+            }
+            Message::ClipColor(color) => {
+                self.command(command(label, color));
+            }
+            _ => {}
         }
     }
 
@@ -2701,6 +2737,49 @@ impl Studio {
         )
     }
 
+    /// A clip's own label and colour; both optional.
+    fn label_view<'a>(&'a self, clip: &'a Clip) -> Element<'a, Message> {
+        let typed = self
+            .label_draft
+            .as_ref()
+            .filter(|(at, _)| Some(*at) == self.selected)
+            .map_or(clip.label.as_deref().unwrap_or_default(), |(_, t)| {
+                t.as_str()
+            });
+        let swatch = |color: Option<cueframe_core::ClipColor>| {
+            let fill = color.map_or(style::PANEL, style::clip_color);
+            let chosen = clip.color == color;
+            button(text(if color.is_none() { "–" } else { "" }).size(11))
+                .width(22)
+                .height(22)
+                .padding(0)
+                .style(move |_, _| button::Style {
+                    background: Some(Background::Color(fill)),
+                    text_color: style::MUTED,
+                    border: iced::Border {
+                        color: if chosen { style::TEXT } else { style::LINE },
+                        width: if chosen { 2.0 } else { 1.0 },
+                        radius: 11.0.into(),
+                    },
+                    ..button::Style::default()
+                })
+                .on_press(Message::ClipColor(color))
+        };
+        column![
+            text_input("Label (Enter to save)", typed)
+                .on_input(Message::ClipLabelTyped)
+                .on_submit(Message::ClipLabelSave)
+                .padding(8),
+            cueframe_core::ClipColor::ALL
+                .into_iter()
+                .fold(row![swatch(None)].spacing(6), |row, color| {
+                    row.push(swatch(Some(color)))
+                }),
+        ]
+        .spacing(8)
+        .into()
+    }
+
     fn clip_panel<'a>(
         &'a self,
         track: &'a cueframe_core::Track,
@@ -2713,7 +2792,9 @@ impl Studio {
             .map_or("Missing media", |a| a.name.as_str());
         let mut parts = column![
             column![
-                text(name).size(16).font(style::BOLD),
+                text(clip.label.as_deref().unwrap_or(name))
+                    .size(16)
+                    .font(style::BOLD),
                 style::label(format!(
                     "{} · {} – {}",
                     track.name,
@@ -2721,7 +2802,8 @@ impl Studio {
                     style::time(clip.end_us())
                 )),
             ]
-            .spacing(2)
+            .spacing(2),
+            self.label_view(clip),
         ]
         .spacing(14);
         if track.kind.media() == Media::Audio {

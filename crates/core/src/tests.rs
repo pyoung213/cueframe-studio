@@ -667,13 +667,20 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(SCHEMA_VERSION, 12);
     assert_eq!(
         migrated.caption_style,
         captions::Style::default(),
         "burn-in stays off"
     );
-    for version in [9, 10] {
+    assert!(
+        migrated
+            .tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .all(|c| c.label.is_none() && c.color.is_none())
+    );
+    for version in [9, 10, 11] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -1002,4 +1009,56 @@ fn footage_lands_with_its_sound_linked_and_a_collision_places_neither() {
     let mut bad = project.clone();
     bad.assets.iter_mut().find(|a| a.id == take).unwrap().sound = Some(silent);
     assert!(bad.validate().is_err());
+}
+
+#[test]
+fn clip_labels_survive_save_split_and_duplication() {
+    let (mut project, narration, clip) = project_with_narration_clip();
+    let label = |label: Option<&str>, color| Command::ClipLabel {
+        track: narration,
+        clip,
+        label: label.map(str::to_owned),
+        color,
+    };
+    assert!(
+        project.apply(label(Some("   "), None)).is_ok(),
+        "blank clears"
+    );
+    assert_eq!(project.tracks[1].clips[0].label, None);
+    let long = "x".repeat(MAX_LABEL_CHARS + 1);
+    assert!(project.apply(label(Some(&long), None)).is_err());
+    project
+        .apply(label(Some(" Hook line "), Some(ClipColor::Teal)))
+        .unwrap();
+    let saved = Project::from_json(&project.to_json().unwrap()).unwrap();
+    assert_eq!(saved.tracks[1].clips[0].label.as_deref(), Some("Hook line"));
+    assert_eq!(saved.tracks[1].clips[0].color, Some(ClipColor::Teal));
+
+    project
+        .apply(Command::Split {
+            track: narration,
+            clip,
+            at_us: 5 * S,
+            right: None,
+        })
+        .unwrap();
+    project
+        .apply(Command::AddScene {
+            name: "Open".into(),
+            start_us: 0,
+            end_us: 12 * S,
+            id: None,
+        })
+        .unwrap();
+    let scene = project.scenes[0].id;
+    project
+        .apply(Command::DuplicateScene { scene, id: None })
+        .unwrap();
+    let clips = &project.tracks[1].clips;
+    assert_eq!(clips.len(), 4, "two halves and their copies");
+    assert!(
+        clips
+            .iter()
+            .all(|c| c.label.as_deref() == Some("Hook line") && c.color == Some(ClipColor::Teal))
+    );
 }
