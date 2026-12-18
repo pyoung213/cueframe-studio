@@ -235,7 +235,7 @@ pub fn export(
     solo: Option<Uuid>,
     progress: &crate::jobs::Progress,
 ) -> Result<(), String> {
-    let file = mix_wav(project, audio, solo, progress)?;
+    let file = mix_wav(project, audio, solo, (0, project.duration_us()), progress)?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
@@ -250,17 +250,20 @@ pub fn export(
         })
 }
 
-/// The whole mix as a float WAV, as exported. Reports progress and stops when canceled.
+/// The mix of `from_us` to `to_us` as a float WAV, as exported. Reports progress and stops when
+/// canceled.
 pub fn mix_wav(
     project: &Project,
     audio: &Audio,
     solo: Option<Uuid>,
+    (from_us, to_us): (Micros, Micros),
     progress: &crate::jobs::Progress,
 ) -> Result<Vec<u8>, String> {
-    let mut mix = Mix::new(project, audio, 0, solo);
+    let mut mix = Mix::new(project, audio, from_us, solo);
+    mix.end = mix.end.min(to_frames(to_us));
     let mut block = vec![[0.0; 2]; BLOCK];
     let mut data = Vec::new();
-    let total = to_frames(project.duration_us()).max(1) as f64;
+    let total = mix.end.saturating_sub(mix.pos).max(1) as f64;
     let mut frames = 0_u64;
     loop {
         if progress.canceled() {

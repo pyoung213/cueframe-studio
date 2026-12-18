@@ -130,7 +130,11 @@ by default, exact for fractional rates) is composed by `compose::render` at the 
 the last picture while the shot is unchanged, and piped as RGBA to one `ffmpeg` process; the sound is
 `mixer::mix_wav`, the same mix as live playback and WAV export. FFmpeg writes `<name>.webm.part`,
 renamed over the destination only on success; a cancel, a composition error or an encoder failure
-kills FFmpeg, removes the temporary files and leaves any earlier export as it was. Export picks the
+kills FFmpeg, removes the temporary files and leaves any earlier export as it was. A render can
+cover one range (`Settings::range`): the first frame composes exactly at the range start and the
+sound is mixed from the same instant. `preview_range` widens a range by context clamped to the
+project's edges and renders a small draft into the project's disposable `cache/previews`, never
+beside final exports; pass a draft's project to preview a proposal. Export picks the
 format from the chosen extension (`.webm` video, `.wav` sound only). Each video frame is decoded
 by its own FFmpeg call, so long exports of fast-changing footage are slow for now.
 

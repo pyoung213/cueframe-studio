@@ -8,7 +8,7 @@ use crate::compose::{self, Shot};
 use crate::jobs::Progress;
 use crate::mixer;
 use crate::video::{self, Frame, VideoInfo};
-use cueframe_core::Project;
+use cueframe_core::{Micros, Project};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,8 @@ pub struct Settings {
     /// Frames per second as numerator / denominator.
     pub rate: (u32, u32),
     pub solo: Option<Uuid>,
+    /// Only this part of the timeline, start included and end excluded; all of it when `None`.
+    pub range: Option<(Micros, Micros)>,
 }
 
 impl Default for Settings {
@@ -30,15 +32,68 @@ impl Default for Settings {
             size: compose::CANVAS,
             rate: (30, 1),
             solo: None,
+            range: None,
         }
     }
 }
 
-/// How many output frames cover the project, the last one possibly partial.
-pub fn frame_count(project: &Project, (numerator, denominator): (u32, u32)) -> u64 {
-    let us = u128::from(project.duration_us());
+/// How many output frames cover `duration_us`, the last one possibly partial.
+pub fn frame_count(duration_us: Micros, (numerator, denominator): (u32, u32)) -> u64 {
     let per = 1_000_000 * u128::from(denominator);
-    ((us * u128::from(numerator)).div_ceil(per)) as u64
+    ((u128::from(duration_us) * u128::from(numerator)).div_ceil(per)) as u64
+}
+
+/// The part of the timeline a render covers, clamped to the project.
+fn span(project: &Project, range: Option<(Micros, Micros)>) -> (Micros, Micros) {
+    let end = project.duration_us();
+    range.map_or((0, end), |(from, to)| {
+        (from.min(end), to.min(end).max(from.min(end)))
+    })
+}
+
+/// A range widened by `context_us` on both sides and clamped to the project's edges.
+pub fn with_context(
+    project: &Project,
+    (from, to): (Micros, Micros),
+    context_us: Micros,
+) -> (Micros, Micros) {
+    let end = project.duration_us();
+    (
+        from.min(end).saturating_sub(context_us),
+        to.saturating_add(context_us).min(end),
+    )
+}
+
+/// Renders a short draft of a range for review: widened by `context_us`, at `size`, into the
+/// project's disposable `cache/previews` folder, never beside final exports. Pass a draft's
+/// project to preview a proposal without touching the live timeline.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))] // Agents request previews through MCP next (#40).
+pub fn preview_range(
+    project: &Project,
+    dir: &Path,
+    videos: &HashMap<Uuid, Arc<VideoInfo>>,
+    audio: &mixer::Audio,
+    range: (Micros, Micros),
+    context_us: Micros,
+    size: (u32, u32),
+    progress: &Progress,
+) -> Result<PathBuf, String> {
+    let range = with_context(project, range, context_us);
+    if range.1 <= range.0 {
+        return Err("That range is empty.".into());
+    }
+    let path = dir
+        .join("cache")
+        .join("previews")
+        .join(format!("{}.webm", Uuid::new_v4().simple()));
+    let settings = Settings {
+        size,
+        range: Some(range),
+        ..Settings::default()
+    };
+    export_video(project, dir, videos, audio, &path, &settings, progress)?;
+    Ok(path)
 }
 
 fn part_of(path: &Path) -> PathBuf {
@@ -68,7 +123,8 @@ pub fn export_video(
     settings: &Settings,
     progress: &Progress,
 ) -> Result<(), String> {
-    let frames = frame_count(project, settings.rate);
+    let (from, to) = span(project, settings.range);
+    let frames = frame_count(to - from, settings.rate);
     if frames == 0 {
         return Err("The timeline is empty.".into());
     }
@@ -81,13 +137,13 @@ pub fn export_video(
     let quiet = Progress::default();
     std::fs::write(
         &sound,
-        mixer::mix_wav(project, audio, settings.solo, &quiet)?,
+        mixer::mix_wav(project, audio, settings.solo, (from, to), &quiet)?,
     )
     .map_err(|e| format!("Could not prepare the sound: {e}"))?;
 
     let (width, height) = settings.size;
     let (numerator, denominator) = settings.rate;
-    let duration = project.duration_us();
+    let duration = to - from;
     let mut encoder = Command::new(video::tool("ffmpeg"))
         .args(["-v", "error", "-y"])
         .args(["-f", "rawvideo", "-pix_fmt", "rgba"])
@@ -125,7 +181,7 @@ pub fn export_video(
         dir,
         videos,
         settings,
-        frames,
+        (from, frames),
         progress,
     );
     if written.is_err() {
@@ -148,7 +204,7 @@ fn feed(
     dir: &Path,
     videos: &HashMap<Uuid, Arc<VideoInfo>>,
     settings: &Settings,
-    frames: u64,
+    (from, frames): (Micros, u64),
     progress: &Progress,
 ) -> Result<(), String> {
     let mut stdin = encoder
@@ -161,7 +217,7 @@ fn feed(
         if progress.canceled() {
             return Err("Canceled.".into());
         }
-        let t = compose::frame_time(n, numerator, denominator);
+        let t = from + compose::frame_time(n, numerator, denominator);
         let shot = compose::shot_at(project, videos, t)
             .ok_or("A video in the project could not be read.")?;
         if last.as_ref().is_none_or(|(s, _)| *s != shot) {
@@ -327,6 +383,103 @@ mod tests {
     }
 
     #[test]
+    fn a_range_preview_starts_on_the_requested_frame_with_its_sound() {
+        let dir = std::env::temp_dir().join(format!("cueframe-render-{}", Uuid::new_v4()));
+        let (mut project, mut videos, audio) = mixed_project(&dir);
+        // Swap the picture for the red-then-green fixture: green starts at 0.5 s.
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/vfr-red-green.mp4");
+        std::fs::copy(&fixture, dir.join("media").join("v.mp4")).unwrap();
+        let picture = project
+            .assets
+            .iter()
+            .find(|a| a.kind == AssetKind::Video)
+            .unwrap()
+            .id;
+        videos.insert(picture, Arc::new(video::probe(&fixture).unwrap()));
+        let progress = Progress::default();
+        let path = preview_range(
+            &project,
+            &dir,
+            &videos,
+            &audio,
+            (S / 2, 7 * S / 10),
+            0,
+            (64, 36),
+            &progress,
+        )
+        .unwrap();
+        assert!(path.starts_with(dir.join("cache").join("previews")));
+        assert!(
+            !dir.join("exports").exists(),
+            "previews stay out of exports"
+        );
+        let about = probe(&path);
+        let streams = about["streams"].as_array().unwrap();
+        let picture_stream = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
+        assert_eq!(picture_stream["nb_read_frames"], "6");
+        let sound = streams.iter().find(|s| s["codec_type"] == "audio").unwrap();
+        let length: f64 = sound["duration"].as_str().map_or_else(
+            || {
+                about["format"]["duration"]
+                    .as_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            },
+            |d| d.parse().unwrap(),
+        );
+        assert!((length - 0.2).abs() < 0.05, "{length}");
+        // The very first frame is the green one at 0.5 s, not red from before the range.
+        let first = Command::new(video::tool("ffmpeg"))
+            .args(["-v", "error", "-i"])
+            .arg(&path)
+            .args([
+                "-frames:v",
+                "1",
+                "-vf",
+                "scale=1:1",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "rgb24",
+                "-",
+            ])
+            .output()
+            .unwrap()
+            .stdout;
+        assert!(first[1] > 150 && first[0] < 100, "{first:?}");
+        // Context clamps at the start of the project.
+        let wide = preview_range(
+            &project,
+            &dir,
+            &videos,
+            &audio,
+            (S / 10, S / 5),
+            S / 2,
+            (64, 36),
+            &progress,
+        )
+        .unwrap();
+        assert_eq!(probe(&wide)["streams"][0]["nb_read_frames"], "21");
+        project.tracks.iter_mut().for_each(|t| t.clips.clear());
+        assert!(
+            preview_range(
+                &project,
+                &dir,
+                &videos,
+                &audio,
+                (0, S),
+                0,
+                (64, 36),
+                &progress
+            )
+            .is_err()
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn frame_counts_cover_the_whole_project() {
         let mut project = Project::new("Count");
         let id = Uuid::new_v4();
@@ -344,9 +497,16 @@ mod tests {
         project
             .insert_clip(track, Media::Video, Clip::new(id, 0, 0, S))
             .unwrap();
-        assert_eq!(frame_count(&project, (30, 1)), 30);
-        assert_eq!(frame_count(&project, (30_000, 1_001)), 30);
-        assert_eq!(frame_count(&project, (24, 1)), 24);
-        assert_eq!(frame_count(&Project::new("Empty"), (30, 1)), 0);
+        assert_eq!(frame_count(project.duration_us(), (30, 1)), 30);
+        assert_eq!(frame_count(project.duration_us(), (30_000, 1_001)), 30);
+        assert_eq!(frame_count(project.duration_us(), (24, 1)), 24);
+        assert_eq!(frame_count(0, (30, 1)), 0);
+        // Context widens a range but never past the project's edges.
+        assert_eq!(
+            with_context(&project, (S / 10, S / 2), S / 5),
+            (0, 7 * S / 10)
+        );
+        assert_eq!(with_context(&project, (S / 2, 3 * S), S), (0, S));
+        assert_eq!(span(&project, Some((2 * S, 3 * S))), (S, S));
     }
 }
