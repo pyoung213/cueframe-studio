@@ -149,6 +149,8 @@ pub enum Action {
     Preview(Micros, Micros),
     /// Apply a shared timeline command as one undo step.
     Edit(Command),
+    /// Select a scene and seek to its start.
+    Scene(Uuid, Micros),
     Close,
 }
 
@@ -161,7 +163,6 @@ pub fn view<'a>(
 ) -> Element<'a, Action> {
     let sections = outline(project);
     let lit = current(&sections, playhead);
-    let order: Vec<&Line> = sections.iter().flat_map(|s| &s.lines).collect();
     let mut body = column![].spacing(18);
     if sections.is_empty() {
         body = body.push(style::label(
@@ -188,9 +189,13 @@ pub fn view<'a>(
             .padding([2, 0])
             .on_press_maybe(
                 section
-                    .lines
-                    .first()
-                    .map(|l| Action::Jump(l.clip, section.start_us))
+                    .scene
+                    .as_ref()
+                    .map(|scene| Action::Scene(scene.0, section.start_us))
+                    .or_else(|| section
+                        .lines
+                        .first()
+                        .map(|l| Action::Jump(l.clip, section.start_us)))
             ),
         ]
         .spacing(8);
@@ -202,14 +207,11 @@ pub fn view<'a>(
                 .speaker
                 .clone()
                 .unwrap_or_else(|| "Unassigned".to_owned());
-            let mut card = column![
+            let card = column![
                 style::label(format!("{who} · {}", style::time(line.start_us))),
                 words
             ]
             .spacing(4);
-            if let Some(word) = picked {
-                card = card.push(edits(project, &order, line, word));
-            }
             part = part.push(container(card).padding(8).style(if chosen {
                 style::card
             } else {
@@ -272,7 +274,26 @@ fn said_view<'a>(
     }
 }
 
-/// Edits for the picked word's sentence and its whole line.
+/// Edits for the picked word's sentence and its whole line, for the inspector.
+pub fn picked<'a>(project: &Project, clip: ClipRef, word: usize) -> Option<Element<'a, Action>> {
+    let sections = outline(project);
+    let order: Vec<&Line> = sections.iter().flat_map(|s| &s.lines).collect();
+    let line = order.iter().find(|l| l.clip == clip)?;
+    let Said::Timed(words) = &line.said else {
+        return None;
+    };
+    let said = words.get(word)?.text.clone();
+    Some(
+        column![
+            text("Words").size(14).font(style::BOLD),
+            style::label(format!("“{said}” and its sentence")),
+            edits(project, &order, line, word),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
 fn edits<'a>(project: &Project, order: &[&Line], line: &Line, word: usize) -> Element<'a, Action> {
     let small = |label: &'static str| button(text(label).size(12)).style(style::ghost);
     let mut panel = column![].spacing(6);
@@ -342,6 +363,7 @@ mod tests {
     const S: Micros = 1_000_000;
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn lines_sit_under_their_scenes_and_the_current_word_follows_the_playhead() {
         let mut project = Project::new("Story");
         let speaker = Speaker::new("Ava".into(), None);
@@ -440,5 +462,19 @@ mod tests {
         };
         assert_eq!(current(&sections, 6 * S + 1), Some((clip, 1)));
         assert_eq!(current(&sections, 5 * S + 3 * S / 4), None, "between words");
+        // Picking a timed word gives the inspector its sentence edits; untimed lines have none.
+        assert!(picked(&project, clip, 1).is_some());
+        assert!(picked(&project, clip, 9).is_none());
+        assert!(
+            picked(
+                &project,
+                ClipRef {
+                    track: recording,
+                    clip: Uuid::new_v4()
+                },
+                0
+            )
+            .is_none()
+        );
     }
 }

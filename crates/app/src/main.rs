@@ -153,6 +153,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// The selected scene and the name being typed for it; a clip selection takes precedence.
+    scene: Option<(Uuid, String)>,
     /// The word last picked in the story panel.
     story_pick: Option<(ClipRef, usize)>,
     /// Where a range preview stops playing.
@@ -222,6 +224,9 @@ enum Message {
     ToggleStory,
     Resized(f32),
     Story(story::Action),
+    SceneName(String),
+    /// Clear every selection, leaving the project's own settings in the inspector.
+    Deselect,
     TimeWords(Uuid),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
@@ -279,6 +284,7 @@ impl Studio {
             sound_check: None,
             checking_sound: false,
             story_pick: None,
+            scene: None,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -781,6 +787,7 @@ impl Studio {
             Message::ToggleStory => self.story_open = !self.story_open,
             Message::Resized(width) => self.window_width = width,
             Message::Story(action) => return self.story_action(action),
+            Message::SceneName(_) | Message::Deselect => self.selection(message),
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
                 self.timeline_view = (left, left + viewport.bounds().width);
@@ -928,6 +935,7 @@ impl Studio {
         }
         let message = match key.as_ref() {
             Key::Character("e") if modifiers.command() => Message::Export,
+            Key::Named(Named::Escape) => Message::Deselect,
             Key::Named(Named::Space) => Message::PlayPause,
             Key::Named(Named::Delete | Named::Backspace) => Message::Delete,
             Key::Named(Named::Home) => Message::ToStart,
@@ -1236,9 +1244,13 @@ impl Studio {
         self.track_editor = None;
         self.adding_track = false;
         match gesture {
-            Gesture::Select(clip) => self.selected = Some(clip),
+            Gesture::Select(clip) => {
+                self.selected = Some(clip);
+                self.scene = None;
+            }
             Gesture::Background(at) => {
                 self.selected = None;
+                self.scene = None;
                 self.seek(at);
             }
             Gesture::Seek(at) => self.seek(at),
@@ -1306,16 +1318,48 @@ impl Studio {
         }
     }
 
+    fn selection(&mut self, message: Message) {
+        match message {
+            Message::SceneName(name) => {
+                if let Some((_, typed)) = &mut self.scene {
+                    *typed = name;
+                }
+            }
+            Message::Deselect => {
+                self.selected = None;
+                self.scene = None;
+                self.story_pick = None;
+                self.track_editor = None;
+                self.adding_track = false;
+            }
+            _ => {}
+        }
+    }
+
     fn story_action(&mut self, action: story::Action) -> Task<Message> {
         match action {
             story::Action::Jump(clip, at) => {
                 self.selected = Some(clip);
+                self.scene = None;
                 self.story_pick = None;
                 self.seek(at);
             }
             story::Action::Pick(clip, word, at) => {
                 self.selected = Some(clip);
+                self.scene = None;
                 self.story_pick = Some((clip, word));
+                self.seek(at);
+            }
+            story::Action::Scene(id, at) => {
+                let name = self
+                    .session
+                    .project()
+                    .scene(id)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_default();
+                self.selected = None;
+                self.story_pick = None;
+                self.scene = Some((id, name));
                 self.seek(at);
             }
             story::Action::Preview(start, end) => {
@@ -2095,29 +2139,17 @@ impl Studio {
             ]
             .spacing(12)
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
-            self.clip_panel(track, clip)
-        } else {
+            let mut parts = column![].spacing(14);
+            if let Some((at, word)) = self.story_pick.filter(|p| self.selected == Some(p.0))
+                && let Some(words) = story::picked(self.session.project(), at, word)
             {
-                column![
-                    text("Project").size(16).font(style::BOLD),
-                    text_input("Title", &self.session.project().title)
-                        .on_input(|t| Message::Adjust(Adjust::Title(t)))
-                        .on_submit(Message::AdjustDone)
-                        .padding(8),
-                    style::label(format!(
-                        "{} long · {} media",
-                        style::time(self.session.project().duration_us()),
-                        self.session.project().assets.len()
-                    )),
-                    style::label(
-                        "Select a clip for volume and fades, or a lane name for track settings."
-                    ),
-                    self.sound_check_view(),
-                    self.captions_view(),
-                    self.status_view(),
-                ]
-                .spacing(14)
+                parts = parts.push(words.map(Message::Story));
             }
+            parts.push(self.clip_panel(track, clip))
+        } else if let Some(panel) = self.scene_panel() {
+            panel
+        } else {
+            self.project_panel()
         };
         container(scrollable(parts).height(Length::Fill))
             .width(310)
@@ -2125,6 +2157,85 @@ impl Studio {
             .padding(18)
             .style(style::panel)
             .into()
+    }
+
+    /// Nothing selected: the project's own settings.
+    fn project_panel(&self) -> iced::widget::Column<'_, Message> {
+        column![
+            text("Project").size(16).font(style::BOLD),
+            text_input("Title", &self.session.project().title)
+                .on_input(|t| Message::Adjust(Adjust::Title(t)))
+                .on_submit(Message::AdjustDone)
+                .padding(8),
+            style::label(format!(
+                "{} long · {} media",
+                style::time(self.session.project().duration_us()),
+                self.session.project().assets.len()
+            )),
+            style::label("Select a clip for volume and fades, or a lane name for track settings."),
+            self.sound_check_view(),
+            self.captions_view(),
+            self.status_view(),
+        ]
+        .spacing(14)
+    }
+
+    /// The selected scene: its name, span and the scene commands.
+    fn scene_panel(&self) -> Option<iced::widget::Column<'_, Message>> {
+        let (id, typed) = self.scene.as_ref()?;
+        let project = self.session.project();
+        let scene = project.scene(*id).ok()?;
+        let index = project.scenes.iter().position(|s| s.id == *id)?;
+        let id = *id;
+        let edit = |command| Message::Story(story::Action::Edit(command));
+        let rename = edit(Command::RenameScene {
+            scene: id,
+            name: typed.trim().to_owned(),
+        });
+        let small = |label: &'static str| button(text(label).size(12)).style(style::ghost);
+        Some(
+            column![
+                text("Scene").size(16).font(style::BOLD),
+                text_input("Name", typed)
+                    .padding(8)
+                    .on_input(Message::SceneName)
+                    .on_submit(rename),
+                style::label(format!(
+                    "{} – {} · {}",
+                    style::time(scene.start_us),
+                    style::time(scene.end_us),
+                    style::time(scene.end_us - scene.start_us)
+                )),
+                row![
+                    small("Play").on_press(Message::Story(story::Action::Preview(
+                        scene.start_us + 1_000_000,
+                        scene.end_us.saturating_sub(1_000_000).max(scene.start_us)
+                    ))),
+                    small("Duplicate").on_press(edit(Command::DuplicateScene {
+                        scene: id,
+                        id: None
+                    })),
+                    small("Remove marker").on_press(edit(Command::RemoveScene { scene: id })),
+                ]
+                .spacing(4),
+                row![
+                    small("Move earlier").on_press_maybe(
+                        index
+                            .checked_sub(1)
+                            .map(|index| { edit(Command::MoveScene { scene: id, index }) })
+                    ),
+                    small("Move later").on_press_maybe((index + 1 < project.scenes.len()).then(
+                        || edit(Command::MoveScene {
+                            scene: id,
+                            index: index + 1
+                        })
+                    )),
+                ]
+                .spacing(4),
+                style::label("Esc clears the selection."),
+            ]
+            .spacing(12),
+        )
     }
 
     /// Burned-in captions: on or off, a preset and a position, each one shared command.

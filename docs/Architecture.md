@@ -222,8 +222,16 @@ name marked "Untimed" and still jump to the clip. Clicking a word or line select
 seeks; the word under the playhead is lit while playing; the selected clip's line is raised.
 **Story** in the transport hides or shows the panel without touching the selection.
 
+**One inspector.** The inspector shows only what the selection is about: a recording in progress,
+the new-track chooser, a track being renamed, a clip (picked words and their sentence edits first,
+then the clip's volume, fades, link, script and track), a scene picked by its title in the story
+panel (rename, play, duplicate, remove the marker, move earlier or later) or, with nothing
+selected, the project (title, sound check, captions, agent access and voice engine). Selecting a
+clip clears a scene selection and the other way round; Esc or a click on an empty lane clears
+everything.
+
 **Editing by transcript.** Picking a word in the story panel offers edits for its sentence and
-line. `Project::sentence_range` finds the sentence (words up to `.`, `!`, `?`, `…` or their CJK
+line in the inspector. `Project::sentence_range` finds the sentence (words up to `.`, `!`, `?`, `…` or their CJK
 forms) and cuts halfway through the silences around it, or at the clip's edges; it refuses when
 any word in the sentence or beside a cut has only an estimated time, asking for a timeline
 selection instead. **Delete** is a `ripple_delete` on every lane, **Delete, keep gap** the new
