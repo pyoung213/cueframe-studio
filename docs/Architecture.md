@@ -209,6 +209,14 @@ ripples, moves and undo need no extra bookkeeping, and older projects whose spli
 carry the whole script say their own words as soon as the take is timed. Untimed takes return
 nothing derived; the inspector then shows the whole script and says so.
 
+**Story panel.** `story.rs` builds the panel left of the preview from the project alone: scenes
+in order with their durations, and under each the speech lines (narration and recording clips)
+whose start falls in it, with the speaker's name; lines outside every scene get their own group.
+Timed clips list their own words (from `Project::spoken`); untimed ones show their script or media
+name marked "Untimed" and still jump to the clip. Clicking a word or line selects that clip and
+seeks; the word under the playhead is lit while playing; the selected clip's line is raised.
+**Story** in the transport hides or shows the panel without touching the selection.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

@@ -19,6 +19,7 @@ mod sample_trim;
 mod script;
 mod session;
 mod store;
+mod story;
 mod style;
 mod take;
 mod thumbs;
@@ -109,6 +110,7 @@ struct Playing {
 
 type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
+#[allow(clippy::struct_excessive_bools, reason = "independent editor toggles")]
 struct Studio {
     session: session::Session,
     agents: mcp::Agents,
@@ -144,6 +146,8 @@ struct Studio {
     /// The latest sound check of the whole mix, and whether one is running.
     sound_check: Option<Result<cueframe_audio::analysis::Report, String>>,
     checking_sound: bool,
+    /// Whether the story panel is open. Hiding it keeps the selection.
+    story_open: bool,
     /// Fingerprints of the audio files that have word timings, to tell when they went stale.
     fingerprints: HashMap<Uuid, String>,
     /// The asset whose words are being timed, and the last problem doing so.
@@ -202,6 +206,9 @@ enum Message {
     DiscardDraft(Uuid),
     Take(take::Message),
     CheckSound,
+    ToggleStory,
+    /// Select a clip from the story panel and seek.
+    StoryJump(ClipRef, Micros),
     TimeWords(Uuid),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
@@ -257,6 +264,7 @@ impl Studio {
             cached_peaks: HashMap::new(),
             sound_check: None,
             checking_sound: false,
+            story_open: true,
             fingerprints: HashMap::new(),
             timing_words: None,
             words_problem: None,
@@ -718,6 +726,11 @@ impl Studio {
                 self.sound_check = Some(report);
             }
             Message::Seek(at) => self.seek(at),
+            Message::ToggleStory => self.story_open = !self.story_open,
+            Message::StoryJump(clip, at) => {
+                self.selected = Some(clip);
+                self.seek(at);
+            }
             Message::TimelineScrolled(viewport) => {
                 let left = viewport.absolute_offset().x;
                 self.timeline_view = (left, left + viewport.bounds().width);
@@ -1819,6 +1832,9 @@ impl Studio {
             "▶"
         };
         let transport = row![
+            button(text("Story").size(13))
+                .style(style::chip(self.story_open))
+                .on_press(Message::ToggleStory),
             button(text("⏮").size(14))
                 .style(style::ghost)
                 .on_press(Message::ToStart),
@@ -1862,7 +1878,20 @@ impl Studio {
             container(transport).padding([8, 16]),
             scrollable(timeline).height((height + 12.0).min(340.0)),
         ];
-        row![container(main).width(Length::Fill), self.inspector()].into()
+        let mut layout = row![];
+        if self.story_open {
+            layout = layout.push(story::view(
+                &story::outline(self.session.project()),
+                self.playhead,
+                self.selected,
+                Message::StoryJump,
+                Message::ToggleStory,
+            ));
+        }
+        layout
+            .push(container(main).width(Length::Fill))
+            .push(self.inspector())
+            .into()
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
