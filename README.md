@@ -157,3 +157,5 @@ Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODE
 `CUEFRAME_LLM_API_KEY`. Reasoning models are detected and sent `max_completion_tokens`.
 
 See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md), [native inference](docs/Native-inference.md) and [roadmap](docs/Roadmap.md).
+
+Switch between Editor and Voices in the header. Voice drafts stay open while editing the project. Cancel asks before discarding a draft.

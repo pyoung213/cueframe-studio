@@ -107,6 +107,7 @@ pub struct Flow {
     previous: Option<String>,
     name: String,
     busy: Busy,
+    confirm_cancel: bool,
     notice: Option<String>,
 }
 
@@ -143,6 +144,7 @@ pub enum Message {
     Kept(Result<Profile, String>),
     Discard,
     Discarded(Result<(), String>),
+    AskCancel(bool),
     Cancel,
 }
 
@@ -172,6 +174,7 @@ impl Flow {
             previous: None,
             name: String::new(),
             busy: Busy::Idle,
+            confirm_cancel: false,
             notice: None,
         }
     }
@@ -573,6 +576,10 @@ impl Flow {
                 self.notice = Some(error);
                 Task::none()
             }
+            Message::AskCancel(confirm) => {
+                self.confirm_cancel = confirm;
+                Task::none()
+            }
             Message::Cancel if matches!(self.step, Step::Listen { .. }) => {
                 self.finish_audition(Busy::Cancelling)
             }
@@ -664,6 +671,22 @@ impl Flow {
     }
 
     pub fn view<'a>(&'a self, ready: bool, profiles: &'a [Profile]) -> Element<'a, Message> {
+        if self.confirm_cancel {
+            return column![
+                style::heading("Discard this voice draft?"),
+                row![
+                    button("Continue editing")
+                        .style(style::primary)
+                        .on_press(Message::AskCancel(false)),
+                    button("Discard draft")
+                        .style(style::ghost)
+                        .on_press(Message::Cancel)
+                ]
+                .spacing(12)
+            ]
+            .spacing(20)
+            .into();
+        }
         let (index, body) = match &self.step {
             Step::Record { recorder, problem } => {
                 (0, Self::record_view(recorder.as_ref(), problem.as_ref()))
@@ -692,16 +715,9 @@ impl Flow {
             row![
                 text("New voice").size(22).font(style::BOLD),
                 Space::new().width(Length::Fill),
-                button(
-                    text(if matches!(self.step, Step::Listen { .. }) {
-                        "Discard"
-                    } else {
-                        "Cancel"
-                    })
-                    .size(13)
-                )
-                .style(style::ghost)
-                .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Cancel)),
+                button("Cancel")
+                    .style(style::nav(false))
+                    .on_press_maybe((self.busy == Busy::Idle).then_some(Message::AskCancel(true))),
             ]
             .align_y(Alignment::Center),
             steps,
@@ -1060,6 +1076,17 @@ mod tests {
         })));
         let _ = flow.use_sample();
         flow
+    }
+
+    #[test]
+    fn cancelling_discard_keeps_the_sample() {
+        let mut flow = sample_flow();
+        let range = flow.sample_range.clone();
+        for confirm in [true, false] {
+            assert!(flow.update(Message::AskCancel(confirm)).1.is_none());
+        }
+        assert_eq!(flow.sample_range, range);
+        assert!(matches!(flow.step, Step::Check));
     }
 
     #[test]

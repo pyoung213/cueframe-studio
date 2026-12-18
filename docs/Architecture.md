@@ -843,3 +843,5 @@ filters clips by scene, applies linked trims through `Command::Trim` and reports
 `changes::summarize`. Only the C ABI borrows the host's UTF-8 buffer. Each host
 copies and frees the reply. Errors carry no document and leave the previous
 draft in place. Media stays on desktop. See the mobile README for verification.
+
+Voices uses its own page with the same in-memory flow. Navigation stops preview playback and hides project shortcuts without rebuilding the session.

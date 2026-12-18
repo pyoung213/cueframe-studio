@@ -556,6 +556,8 @@ impl Studio {
                 let (task, event) = self.voices.update(message);
                 let mut tasks = vec![task.map(Message::Voices)];
                 match event {
+                    Some(voices::Event::Listen(_) | voices::Event::Exchange(..))
+                        if self.page != Page::Voices => {}
                     Some(voices::Event::Changed) => tasks.push(
                         self.narration
                             .voices_changed(&self.voices.profiles)
@@ -573,15 +575,7 @@ impl Studio {
                 }
                 return Task::batch(tasks);
             }
-            Message::Page(page) => {
-                self.voices.stop_loop();
-                if page == Page::Projects {
-                    self.projects = store::list();
-                    self.cuts = store::cuts(self.session.dir());
-                    self.checkpoints = store::checkpoints(self.session.dir());
-                }
-                self.page = page;
-            }
+            Message::Page(page) => self.navigate(page),
             Message::Timeline(gesture) => self.gesture(gesture),
             Message::CheckpointName(name) => self.checkpoint_name = name,
             Message::SaveCheckpoint => {
@@ -956,6 +950,7 @@ impl Studio {
                 Ok(project) => return self.switch(dir, project),
                 Err(error) => self.notice = Some(error),
             },
+            Message::Key(_) if self.page == Page::Voices => {}
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
@@ -1248,6 +1243,23 @@ impl Studio {
             },
             Message::Imported,
         )
+    }
+
+    fn navigate(&mut self, page: Page) {
+        self.voices.stop_loop();
+        if self.page == Page::Voices || page == Page::Voices {
+            self.stop();
+            if let Some(speaker) = &mut self.speaker {
+                speaker.preview = None;
+            }
+            self.palette = None;
+        }
+        if page == Page::Projects {
+            self.projects = store::list();
+            self.cuts = store::cuts(self.session.dir());
+            self.checkpoints = store::checkpoints(self.session.dir());
+        }
+        self.page = page;
     }
 
     fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
@@ -3536,6 +3548,19 @@ impl Studio {
     fn view(&self) -> Element<'_, Message> {
         let page = match self.page {
             Page::Projects => self.projects(),
+            Page::Voices => container(
+                container(
+                    self.voices
+                        .view(
+                            matches!(self.engine, EngineState::Ready),
+                            self.session.project(),
+                        )
+                        .map(Message::Voices),
+                )
+                .max_width(860),
+            )
+            .center_x(Length::Fill)
+            .into(),
             _ => self.editor(),
         };
         let page: Element<'_, Message> = match self.palette_view() {
@@ -3569,51 +3594,73 @@ impl Studio {
     }
 
     fn top_bar(&self) -> Element<'_, Message> {
-        let saved = match self.session.saved() {
-            Ok(()) => style::label("Saved"),
-            Err(error) => text(error).size(12).color(style::DANGER).into(),
-        };
-        container(
-            row![
-                text("▶").size(18).color(style::ACCENT),
-                text("Cueframe Studio").size(16).font(style::BOLD),
-                container(Space::new().width(1).height(20)).style(|_| container::Style {
-                    background: Some(Background::Color(style::LINE)),
-                    ..container::Style::default()
-                }),
-                button(text(&self.session.project().title).size(14))
-                    .style(style::nav(self.page == Page::Projects))
-                    .on_press(Message::Page(Page::Projects)),
-                self.drawer_tabs(),
-                Space::new().width(Length::Fill),
-                self.draft_bar(),
-                button(text("Undo").size(13))
-                    .style(style::ghost)
-                    .on_press_maybe(self.session.can_undo().then_some(Message::Undo)),
-                button(text("Redo").size(13))
-                    .style(style::ghost)
-                    .on_press_maybe(self.session.can_redo().then_some(Message::Redo)),
-                saved,
+        let editor = !matches!(self.page, Page::Voices | Page::Projects);
+        let bar = row![
+            container(
+                button(
+                    text(&self.session.project().title)
+                        .size(14)
+                        .wrapping(iced::widget::text::Wrapping::None)
+                )
+                .style(style::nav(self.page == Page::Projects))
+                .on_press(Message::Page(Page::Projects))
+            )
+            .clip(true)
+            .width(Length::Fill),
+            button("Editor")
+                .style(style::nav(editor))
+                .on_press(Message::Page(Page::Editor)),
+            button("Voices")
+                .style(style::nav(self.page == Page::Voices))
+                .on_press(Message::Page(Page::Voices)),
+        ]
+        .align_y(Alignment::Center)
+        .spacing(8);
+        let mut actions = row![].align_y(Alignment::Center).spacing(4);
+        if editor {
+            actions = actions.push(self.drawer_tabs()).push(
                 button(
                     text(if self.exporting {
                         "Exporting…"
                     } else {
                         "Export"
                     })
-                    .size(13)
+                    .size(13),
                 )
                 .padding([7, 14])
                 .style(style::primary)
                 .on_press_maybe((!self.exporting).then_some(Message::Export)),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center)
-            .wrap(),
-        )
-        .padding([8, 16])
-        .width(Length::Fill)
-        .style(style::panel)
-        .into()
+            );
+        }
+        if editor && self.window_width >= 900.0 {
+            if self.session.can_undo() {
+                actions = actions.push(
+                    button("Undo")
+                        .style(style::nav(false))
+                        .on_press(Message::Undo),
+                );
+            }
+            if self.session.can_redo() {
+                actions = actions.push(
+                    button("Redo")
+                        .style(style::nav(false))
+                        .on_press(Message::Redo),
+                );
+            }
+        }
+        let bar = bar.push(container(actions).align_right(Length::Fill));
+        let mut header = column![bar];
+        if editor && !self.session.drafts().is_empty() {
+            header = header.push(self.draft_bar());
+        }
+        if let Err(error) = self.session.saved() {
+            header = header.push(text(error).size(12).color(style::DANGER));
+        }
+        container(header)
+            .padding([8, 16])
+            .width(Length::Fill)
+            .style(style::panel)
+            .into()
     }
 
     /// Drafts agents proposed, waiting for the person to accept or discard them.
@@ -3684,24 +3731,20 @@ impl Studio {
             .into()
     }
 
-    /// Media, Narration and Voices open beside the canvas; choosing an open one closes it.
+    /// Media and Narration open beside the canvas; choosing an open one closes it.
     fn drawer_tabs(&self) -> Element<'_, Message> {
-        [
-            ("Media", Page::Media),
-            ("Narration", Page::Narration),
-            ("Voices", Page::Voices),
-        ]
-        .into_iter()
-        .fold(row![].spacing(4), |tabs, (label, page)| {
-            let open = self.page == page;
-            tabs.push(
-                button(text(label).size(13))
-                    .padding([5, 10])
-                    .style(style::chip(open))
-                    .on_press(Message::Page(if open { Page::Editor } else { page })),
-            )
-        })
-        .into()
+        [("Media", Page::Media), ("Narration", Page::Narration)]
+            .into_iter()
+            .fold(row![].spacing(4), |tabs, (label, page)| {
+                let open = self.page == page;
+                tabs.push(
+                    button(text(label).size(13))
+                        .padding([5, 10])
+                        .style(style::nav(open))
+                        .on_press(Message::Page(if open { Page::Editor } else { page })),
+                )
+            })
+            .into()
     }
 
     /// The open drawer, if any, at a fixed width beside the canvas.
@@ -3718,16 +3761,7 @@ impl Studio {
                     )
                     .map(Message::Narration),
             ),
-            Page::Voices => (
-                layout::VOICES,
-                self.voices
-                    .view(
-                        matches!(self.engine, EngineState::Ready),
-                        self.session.project(),
-                    )
-                    .map(Message::Voices),
-            ),
-            Page::Editor | Page::Projects => return None,
+            Page::Voices | Page::Editor | Page::Projects => return None,
         };
         let panel = container(content)
             .width(width)

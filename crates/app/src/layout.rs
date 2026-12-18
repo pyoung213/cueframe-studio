@@ -1,10 +1,10 @@
 //! Which side panels fit beside the canvas. The canvas keeps at least [`MIN_CANVAS`]; secondary
 //! panels collapse before it shrinks further: the story panel first, then the inspector. An open
-//! drawer (Media, Narration or Voices) takes the story panel's place, since the person asked for
+//! drawer (Media or Narration) takes the story panel's place, since the person asked for
 //! it; each drawer has the width its content needs.
 
 pub const MEDIA: f32 = 460.0;
-pub const VOICES: f32 = 600.0;
+
 pub const NARRATION: f32 = 720.0;
 pub const STORY: f32 = 300.0;
 pub const INSPECTOR: f32 = 320.0;
