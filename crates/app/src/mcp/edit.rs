@@ -4,7 +4,7 @@
 
 use super::ToolError;
 use super::inspect::uuid;
-use crate::session::{Access, Actor, Session, SessionError};
+use crate::session::{Access, Actor, Decision, Session, SessionError, Status};
 use crate::store;
 use cueframe_core::Command;
 use serde_json::{Value, json};
@@ -41,7 +41,13 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
         json!({ "name": "discard_draft", "description": "Drop a draft. Needs Suggest.",
             "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
-        json!({ "name": "promote_draft", "description": "Make a draft live as one undo step, only if live work has not changed since it was forked. Needs Edit.",
+        json!({ "name": "promote_draft", "description": "Accept a whole draft: saves a \"Before agent draft\" checkpoint, then makes the draft live as one undo step, only if live work has not changed since it was forked or reconciled. Needs Edit.",
+            "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
+        json!({ "name": "decide_proposal", "description": "Decide one proposal (one apply_edits batch) in a draft. accept applies it and any open proposal it depends_on to live work as one undo step (needs Edit and a current draft; reconcile first if live work moved on). reject drops it and anything built on it from the draft; revise sends it back with a note for the agent. reject and revise need Suggest.",
+            "inputSchema": schema(json!({ "draft": draft, "proposal": { "type": "string" },
+                "decision": { "type": "string", "enum": ["accept", "reject", "revise"] },
+                "note": { "type": "string" } }), &["draft", "proposal", "decision"]) }),
+        json!({ "name": "reconcile_draft", "description": "Replay a draft's open proposals on current live work after it moved on. Proposals that no longer apply are marked revise with the reason. Needs Suggest.",
             "inputSchema": schema(json!({ "draft": draft }), &["draft"]) }),
         json!({ "name": "list_checkpoints", "description": "Named checkpoints saved for this project, newest first.",
             "inputSchema": schema(json!({}), &[]) }),
@@ -85,6 +91,28 @@ fn commands(arguments: &Value) -> Result<Vec<Command>, ToolError> {
         .collect()
 }
 
+/// Accept, reject or send back one proposal in a draft.
+fn decide(arguments: &Value, session: &mut Session) -> Result<Value, ToolError> {
+    let id = uuid(arguments, "draft")?;
+    let proposal = uuid(arguments, "proposal")?;
+    let decision = match arguments["decision"].as_str() {
+        Some("accept") => Decision::Accept,
+        Some("reject") => Decision::Reject,
+        Some("revise") => Decision::Revise(
+            arguments["note"]
+                .as_str()
+                .unwrap_or("Please revise this.")
+                .to_owned(),
+        ),
+        _ => return Err(ToolError("decision is accept, reject or revise.".into())),
+    };
+    session
+        .decide(Actor::Agent, id, proposal, decision)
+        .map_err(session_error)?;
+    let revision = session.draft(id).map(|d| d.revision);
+    Ok(json!({ "decided": proposal, "draft_revision": revision }))
+}
+
 /// Runs an editing tool, or returns `None` when `name` is not one.
 pub fn call(
     name: &str,
@@ -103,8 +131,12 @@ pub fn call(
                 let results = session
                     .edit_draft(agent, draft, Some(expected), steps)
                     .map_err(session_error)?;
-                let revision = session.draft(draft).map(|d| d.revision);
-                return Ok(json!({ "results": results, "draft_revision": revision }));
+                let found = session.draft(draft);
+                let revision = found.map(|d| d.revision);
+                let proposal = found.and_then(|d| d.proposals.last()).map(|p| p.id);
+                return Ok(
+                    json!({ "results": results, "draft_revision": revision, "proposal": proposal }),
+                );
             } else {
                 session
                     .apply_batch(agent, Some(expected), steps)
@@ -136,6 +168,13 @@ pub fn call(
                 "forked_from_revision": draft.base,
                 "can_promote": draft.base == session.revision(),
                 "changes": draft.changes(),
+                "proposals": draft.proposals.iter().map(|p| json!({
+                    "proposal": p.id,
+                    "status": p.status.name(),
+                    "note": match &p.status { Status::Revise(note) => Some(note), _ => None },
+                    "depends_on": p.depends_on,
+                    "changes": p.changes,
+                })).collect::<Vec<_>>(),
             }))
         }),
         "discard_draft" => uuid(arguments, "draft").and_then(|id| {
@@ -145,10 +184,14 @@ pub fn call(
                 .map_err(session_error)
         }),
         "promote_draft" => uuid(arguments, "draft").and_then(|id| {
-            session
-                .promote_draft(agent, id)
-                .map(|()| json!({ "promoted": true }))
-                .map_err(session_error)
+            let checkpoint = store::accept_draft(session, agent, id)?;
+            Ok(json!({ "promoted": true, "checkpoint": checkpoint }))
+        }),
+        "decide_proposal" => decide(arguments, session),
+        "reconcile_draft" => uuid(arguments, "draft").and_then(|id| {
+            session.reconcile(agent, id).map_err(session_error)?;
+            let draft = session.draft(id).map(|d| d.revision);
+            Ok(json!({ "reconciled": id, "draft_revision": draft }))
         }),
         "list_checkpoints" => Ok(json!({ "checkpoints": store::checkpoints(session.dir()) })),
         "save_checkpoint" => (|| {
@@ -252,5 +295,60 @@ mod tests {
                 .is_err()
         );
         assert_eq!(session.project(), &project);
+    }
+
+    #[test]
+    fn an_agent_accepts_one_proposal_and_sends_another_back() {
+        let (project, track, clip, [first, _]) = project();
+        let mut session = Session::in_memory(project);
+        session.set_access(Access::Edit);
+        let draft = call("create_draft", &json!({}), &mut session)
+            .unwrap()
+            .unwrap()["draft"]
+            .clone();
+        let propose = |commands: Value, session: &mut Session| {
+            let revision = session
+                .draft(Uuid::parse_str(draft.as_str().unwrap()).unwrap())
+                .unwrap()
+                .revision;
+            let batch =
+                json!({ "draft": draft, "expected_revision": revision, "commands": commands });
+            call("apply_edits", &batch, session).unwrap().unwrap()["proposal"].clone()
+        };
+        let gain = propose(
+            json!([{ "command": "clip_gain", "track": track, "clip": clip, "gain_db": -4.0 }]),
+            &mut session,
+        );
+        let rename = propose(
+            json!([{ "command": "rename_scene", "scene": first, "name": "Opening" }]),
+            &mut session,
+        );
+        let decide = |proposal: &Value, decision: &str| json!({ "draft": draft, "proposal": proposal, "decision": decision, "note": "Shorter name" });
+        call("decide_proposal", &decide(&rename, "accept"), &mut session)
+            .unwrap()
+            .unwrap();
+        call("decide_proposal", &decide(&gain, "revise"), &mut session)
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.project().scenes[0].name, "Opening");
+        assert!(session.project().tracks[1].clips[0].gain_db.abs() < f32::EPSILON);
+        let read = call("get_draft", &json!({ "draft": draft }), &mut session)
+            .unwrap()
+            .unwrap();
+        let statuses: Vec<(&str, Value)> = read["proposals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["status"].as_str().unwrap(), p["note"].clone()))
+            .collect();
+        assert_eq!(
+            statuses,
+            vec![("revise", json!("Shorter name")), ("accepted", Value::Null)]
+        );
+        assert_eq!(
+            read["can_promote"],
+            json!(true),
+            "accepting kept the draft current"
+        );
     }
 }

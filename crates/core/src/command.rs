@@ -185,6 +185,28 @@ pub struct CommandResult {
     pub created: Vec<Uuid>,
 }
 
+impl Command {
+    /// The same command naming what it created, so replaying it elsewhere creates the same IDs
+    /// and later commands that refer to them still apply.
+    #[must_use]
+    pub fn pinned(mut self, result: &CommandResult) -> Self {
+        if let Some(&made) = result.created.first() {
+            match &mut self {
+                Self::Split { right, .. } | Self::SplitScene { right, .. } => {
+                    right.get_or_insert(made);
+                }
+                Self::AddScene { id, .. }
+                | Self::DuplicateScene { id, .. }
+                | Self::AddTrack { id, .. } => {
+                    id.get_or_insert(made);
+                }
+                _ => {}
+            }
+        }
+        self
+    }
+}
+
 /// A batch that stopped: the zero-based step that failed and why. Nothing was applied.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BatchError {

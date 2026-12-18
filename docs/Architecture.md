@@ -95,6 +95,19 @@ across ripple cuts and scene moves. Each change in the inspector has ▶ to play
 side of it, in the earlier version for removals. Done, Accept or Discard leave review and restore
 the selection, scene and playhead from before; so does the agent dropping the draft.
 
+**Deciding proposals.** Each `apply_edits` batch on a draft becomes a proposal (`session::Proposal`):
+its commands pinned to the IDs they created (`Command::pinned`) so they replay identically, what
+it changed, and the earlier proposals it builds on (they share a clip, scene or created ID; the
+lane a clip sits on does not count). `Session::decide` accepts one, together with the open
+proposals it builds on, as one live undo step; rejects it (and so drops whatever builds on it from
+the draft); or marks it for revision with a note the agent reads in `get_draft`. Accepting moves
+the draft's base to the new live work and rebuilds the draft from its open proposals, so the
+draft stays current. When the person changed live work meanwhile, accepting is refused until
+`reconcile` replays the open proposals on current work; any that no longer apply are marked for
+revision with the reason. Accept all saves a "Before agent draft" checkpoint, then promotes. MCP:
+`decide_proposal`, `reconcile_draft`, `apply_edits` returns the new `proposal`, `get_draft` lists
+proposals with status, note, dependencies and changes.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.

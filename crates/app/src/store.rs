@@ -277,6 +277,33 @@ fn checkpoints_dir(dir: &Path) -> PathBuf {
     dir.join("checkpoints")
 }
 
+/// Accepts a whole draft: saves a checkpoint of live work first, then promotes the draft as one
+/// undo step. Nothing is saved when the draft cannot be promoted.
+pub fn accept_draft(
+    session: &mut crate::session::Session,
+    actor: crate::session::Actor,
+    draft: uuid::Uuid,
+) -> Result<Checkpoint, String> {
+    session
+        .allow(actor, crate::session::Access::Edit)
+        .map_err(|e| e.to_string())?;
+    let found = session
+        .draft(draft)
+        .ok_or_else(|| crate::session::SessionError::NoDraft(draft).to_string())?;
+    if found.base != session.revision() {
+        return Err(crate::session::SessionError::Stale {
+            expected: found.base,
+            current: session.revision(),
+        }
+        .to_string());
+    }
+    let checkpoint = save_checkpoint(session.dir(), "Before agent draft", session.project())?;
+    session
+        .promote_draft(actor, draft)
+        .map_err(|e| e.to_string())?;
+    Ok(checkpoint)
+}
+
 pub fn save_checkpoint(dir: &Path, name: &str, project: &Project) -> Result<Checkpoint, String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 100 {

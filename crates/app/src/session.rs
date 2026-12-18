@@ -96,14 +96,179 @@ pub struct Draft {
     /// Bumped by every change to the draft, for stale checks on draft edits.
     pub revision: u64,
     pub project: Project,
-    /// The live project as it was when the draft was forked, to say what the draft changes.
+    /// The live project as it was when the draft was forked (or last reconciled), to say what
+    /// the draft changes.
     pub from: Project,
+    /// Each batch the agent applied, in order, to accept, reject or send back on its own.
+    pub proposals: Vec<Proposal>,
+}
+
+/// One batch of commands an agent proposed in a draft.
+#[derive(Clone, Debug)]
+pub struct Proposal {
+    pub id: uuid::Uuid,
+    /// Pinned to the IDs they created, so they replay identically on live work.
+    pub commands: Vec<Command>,
+    pub status: Status,
+    /// Earlier proposals this one builds on: accepting it accepts them, rejecting them rejects it.
+    pub depends_on: Vec<uuid::Uuid>,
+    /// What it changes, against the draft just before it.
+    pub changes: cueframe_core::changes::Summary,
+    /// Every ID its commands and changes touch or create, to find what builds on it.
+    touched: std::collections::BTreeSet<uuid::Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Status {
+    Pending,
+    Accepted,
+    Rejected,
+    /// The person asked the agent to redo it, saying why.
+    Revise(String),
+}
+
+impl Status {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Accepted => "accepted",
+            Self::Rejected => "rejected",
+            Self::Revise(_) => "revise",
+        }
+    }
+}
+
+/// A person's or agent's decision on one proposal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Accept,
+    Reject,
+    Revise(String),
+}
+
+/// Every ID mentioned anywhere in a command, read from its serialized form.
+fn ids_in(value: &serde_json::Value, out: &mut std::collections::BTreeSet<uuid::Uuid>) {
+    match value {
+        serde_json::Value::String(text) => {
+            if let Ok(id) = text.parse::<uuid::Uuid>()
+                && !id.is_nil()
+            {
+                out.insert(id);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| ids_in(v, out)),
+        serde_json::Value::Object(fields) => fields.values().for_each(|v| ids_in(v, out)),
+        _ => {}
+    }
 }
 
 impl Draft {
     /// What the draft changes, by scene, against the work it was forked from.
     pub fn changes(&self) -> cueframe_core::changes::Summary {
         cueframe_core::changes::summarize(&self.from, &self.project)
+    }
+
+    pub fn proposal(&self, id: uuid::Uuid) -> Option<&Proposal> {
+        self.proposals.iter().find(|p| p.id == id)
+    }
+
+    /// Records a batch already applied to the draft, with what it changed and builds on.
+    fn propose(&mut self, before: &Project, commands: Vec<Command>, results: &[CommandResult]) {
+        let commands: Vec<Command> = commands
+            .into_iter()
+            .zip(results)
+            .map(|(command, result)| command.pinned(result))
+            .collect();
+        let changes = cueframe_core::changes::summarize(before, &self.project);
+        let mut touched = std::collections::BTreeSet::new();
+        ids_in(
+            &serde_json::to_value(&commands).unwrap_or_default(),
+            &mut touched,
+        );
+        // A track only says where a clip is; edits on one lane do not depend on each other
+        // unless they change the track itself, which the summary lists.
+        for track in &before.tracks {
+            touched.remove(&track.id);
+        }
+        for change in changes.scenes.iter().flat_map(|s| &s.changes) {
+            touched.extend(change.ids.iter().copied().filter(|id| !id.is_nil()));
+        }
+        for result in results {
+            touched.extend(result.created.iter().copied());
+        }
+        let depends_on = self
+            .proposals
+            .iter()
+            .filter(|p| p.status != Status::Rejected && !p.touched.is_disjoint(&touched))
+            .map(|p| p.id)
+            .collect();
+        self.proposals.push(Proposal {
+            id: uuid::Uuid::new_v4(),
+            commands,
+            status: Status::Pending,
+            depends_on,
+            changes,
+            touched,
+        });
+    }
+
+    /// The proposal and every still-open proposal it builds on, oldest first.
+    fn with_dependencies(&self, id: uuid::Uuid) -> Vec<uuid::Uuid> {
+        let mut wanted = vec![id];
+        let mut index = 0;
+        while let Some(&next) = wanted.get(index) {
+            if let Some(proposal) = self.proposal(next) {
+                for dep in &proposal.depends_on {
+                    let open = self
+                        .proposal(*dep)
+                        .is_some_and(|p| p.status != Status::Accepted);
+                    if open && !wanted.contains(dep) {
+                        wanted.push(*dep);
+                    }
+                }
+            }
+            index += 1;
+        }
+        self.proposals
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| wanted.contains(id))
+            .collect()
+    }
+
+    /// Rebuilds the draft as `from` plus every open proposal, in order. A proposal that no
+    /// longer applies, or builds on one that was dropped, is sent back for revision.
+    fn rebuild(&mut self) {
+        let mut project = self.from.clone();
+        let mut dropped: Vec<uuid::Uuid> = Vec::new();
+        for proposal in &mut self.proposals {
+            if matches!(proposal.status, Status::Accepted | Status::Rejected) {
+                if proposal.status == Status::Rejected {
+                    dropped.push(proposal.id);
+                }
+                continue;
+            }
+            if let Some(dep) = proposal.depends_on.iter().find(|d| dropped.contains(d)) {
+                if proposal.status == Status::Pending {
+                    proposal.status =
+                        Status::Revise(format!("It builds on proposal {dep}, which was not kept."));
+                }
+                dropped.push(proposal.id);
+                continue;
+            }
+            let mut next = project.clone();
+            match next.apply_batch(proposal.commands.clone()) {
+                Ok(_) => project = next,
+                Err(error) => {
+                    proposal.status = Status::Revise(format!(
+                        "It no longer applies to the current work: {error}"
+                    ));
+                    dropped.push(proposal.id);
+                }
+            }
+        }
+        self.project = project;
+        self.revision += 1;
     }
 }
 
@@ -284,6 +449,7 @@ impl Session {
                 revision: 1,
                 project: self.project.clone(),
                 from: self.project.clone(),
+                proposals: Vec::new(),
             },
         );
         Ok(id)
@@ -319,12 +485,90 @@ impl Session {
                 current: draft.revision,
             });
         }
+        let before = draft.project.clone();
         let results = draft
             .project
-            .apply_batch(commands)
+            .apply_batch(commands.clone())
             .map_err(SessionError::Batch)?;
         draft.revision += 1;
+        if before != draft.project {
+            draft.propose(&before, commands, &results);
+        }
         Ok(results)
+    }
+
+    /// Accepts, rejects or sends back one proposal. Accepting applies it, and any open
+    /// proposal it builds on, to live work as one undo step; it needs Edit and a draft whose
+    /// base is current. Rejecting or asking for a revision changes only the draft.
+    pub fn decide(
+        &mut self,
+        actor: Actor,
+        id: uuid::Uuid,
+        proposal: uuid::Uuid,
+        decision: Decision,
+    ) -> Result<(), SessionError> {
+        self.allow(
+            actor,
+            if decision == Decision::Accept {
+                Access::Edit
+            } else {
+                Access::Suggest
+            },
+        )?;
+        self.finish_gesture();
+        let revision = self.revision;
+        let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
+        let Some(index) = draft.proposals.iter().position(|p| p.id == proposal) else {
+            return Err(SessionError::Edit(EditError::Invalid(format!(
+                "No proposal {proposal} in this draft."
+            ))));
+        };
+        match decision {
+            Decision::Reject => draft.proposals[index].status = Status::Rejected,
+            Decision::Revise(note) => draft.proposals[index].status = Status::Revise(note),
+            Decision::Accept => {
+                if draft.base != revision {
+                    return Err(SessionError::Stale {
+                        expected: draft.base,
+                        current: revision,
+                    });
+                }
+                let group = draft.with_dependencies(proposal);
+                let commands: Vec<Command> = group
+                    .iter()
+                    .filter_map(|id| draft.proposal(*id))
+                    .flat_map(|p| p.commands.clone())
+                    .collect();
+                let mut live = self.project.clone();
+                live.apply_batch(commands).map_err(SessionError::Batch)?;
+                for proposal in &mut draft.proposals {
+                    if group.contains(&proposal.id) {
+                        proposal.status = Status::Accepted;
+                    }
+                }
+                draft.from = live.clone();
+                let before = std::mem::replace(&mut self.project, live);
+                self.commit(before);
+                let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
+                draft.base = self.revision;
+            }
+        }
+        let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
+        draft.rebuild();
+        Ok(())
+    }
+
+    /// Brings a draft whose live work moved on up to date: its open proposals are replayed on
+    /// the current work, and any that no longer apply are sent back for revision.
+    pub fn reconcile(&mut self, actor: Actor, id: uuid::Uuid) -> Result<(), SessionError> {
+        self.allow(actor, Access::Suggest)?;
+        self.finish_gesture();
+        let (live, revision) = (self.project.clone(), self.revision);
+        let draft = self.drafts.get_mut(&id).ok_or(SessionError::NoDraft(id))?;
+        draft.from = live;
+        draft.base = revision;
+        draft.rebuild();
+        Ok(())
     }
 
     pub fn discard_draft(&mut self, actor: Actor, id: uuid::Uuid) -> Result<bool, SessionError> {
@@ -699,5 +943,151 @@ mod tests {
         assert_eq!(said(&session), ["left right"]);
         session.redo(Actor::Person).unwrap();
         assert_eq!(said(&session), ["left", "right"]);
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn proposals_are_decided_one_by_one_and_stale_drafts_reconcile() {
+        let (mut session, track, clip) = session(counted);
+        session.set_access(Access::Edit);
+        let draft = session.fork_draft(Actor::Agent).unwrap();
+        let gain = |gain_db| {
+            vec![Command::ClipGain {
+                track,
+                clip,
+                gain_db,
+            }]
+        };
+        // Three batches: a split, a gain change on the left half (builds on nothing new), and a
+        // trim of the split's right half (builds on the split).
+        let right = Uuid::new_v4();
+        let split = vec![Command::Split {
+            track,
+            clip,
+            at_us: 5 * S,
+            right: Some(right),
+        }];
+        session
+            .edit_draft(Actor::Agent, draft, None, split)
+            .unwrap();
+        session
+            .edit_draft(Actor::Agent, draft, None, gain(-6.0))
+            .unwrap();
+        let trim = vec![Command::Trim {
+            track,
+            clip: right,
+            start_us: 5 * S,
+            end_us: 8 * S,
+        }];
+        session.edit_draft(Actor::Agent, draft, None, trim).unwrap();
+        let ids: Vec<Uuid> = session
+            .draft(draft)
+            .unwrap()
+            .proposals
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(ids.len(), 3);
+        let proposal = |s: &Session, i: usize| s.draft(draft).unwrap().proposals[i].clone();
+        assert!(
+            proposal(&session, 2).depends_on.contains(&ids[0]),
+            "trim builds on the split"
+        );
+
+        // Revising is only a note; accepting the trim takes the split with it as one undo step.
+        session
+            .decide(
+                Actor::Agent,
+                draft,
+                ids[1],
+                Decision::Revise("Too quiet".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            proposal(&session, 1).status,
+            Status::Revise("Too quiet".into())
+        );
+        let live_before = session.project().clone();
+        session
+            .decide(Actor::Agent, draft, ids[2], Decision::Accept)
+            .unwrap();
+        assert_eq!(proposal(&session, 0).status, Status::Accepted);
+        assert_eq!(proposal(&session, 2).status, Status::Accepted);
+        let lane = &session.project().tracks[1];
+        assert_eq!(lane.clips.len(), 2);
+        assert_eq!(lane.clips[1].end_us(), 8 * S);
+        assert!(
+            (lane.clips[0].gain_db).abs() < f32::EPSILON,
+            "the revised gain stays out"
+        );
+        // The draft still holds the open gain proposal on top of what was accepted.
+        assert!(
+            (session.draft(draft).unwrap().project.tracks[1].clips[0].gain_db + 6.0).abs() < 1e-6
+        );
+
+        // Undo restores the whole previous live state in one step.
+        session.undo(Actor::Person).unwrap();
+        assert_eq!(session.project(), &live_before);
+        session.redo(Actor::Person).unwrap();
+
+        // Live work moved on: accepting needs reconciliation first, which replays what's open.
+        session
+            .apply(None, Command::Mute { track, muted: true })
+            .unwrap();
+        assert!(matches!(
+            session.decide(Actor::Person, draft, ids[1], Decision::Accept),
+            Err(SessionError::Stale { .. })
+        ));
+        session.reconcile(Actor::Agent, draft).unwrap();
+        let reconciled = &session.draft(draft).unwrap().project;
+        assert!(reconciled.tracks[1].muted, "built on current work");
+        assert!((reconciled.tracks[1].clips[0].gain_db + 6.0).abs() < 1e-6);
+        session
+            .decide(Actor::Person, draft, ids[1], Decision::Accept)
+            .unwrap();
+        assert!((session.project().tracks[1].clips[0].gain_db + 6.0).abs() < 1e-6);
+
+        // Rejecting drops a proposal and what builds on it from the draft, not from live work.
+        let other = session.fork_draft(Actor::Agent).unwrap();
+        let right2 = Uuid::new_v4();
+        let split2 = vec![Command::Split {
+            track,
+            clip,
+            at_us: 2 * S,
+            right: Some(right2),
+        }];
+        session
+            .edit_draft(Actor::Agent, other, None, split2)
+            .unwrap();
+        session
+            .edit_draft(
+                Actor::Agent,
+                other,
+                None,
+                vec![Command::Delete {
+                    track,
+                    clip: right2,
+                }],
+            )
+            .unwrap();
+        let first = session.draft(other).unwrap().proposals[0].id;
+        session
+            .decide(Actor::Agent, other, first, Decision::Reject)
+            .unwrap();
+        let rejected = session.draft(other).unwrap();
+        assert_eq!(
+            rejected.project,
+            *session.project(),
+            "nothing left in the draft"
+        );
+        assert!(matches!(rejected.proposals[1].status, Status::Revise(_)));
+        session.set_access(Access::Suggest);
+        let second = session.draft(other).unwrap().proposals[1].id;
+        assert!(denied(session.decide(
+            Actor::Agent,
+            other,
+            second,
+            Decision::Accept
+        )));
     }
 }

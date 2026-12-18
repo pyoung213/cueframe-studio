@@ -113,6 +113,14 @@ struct Playing {
 
 const PALETTE_INPUT: &str = "palette";
 
+/// A person's decision on one proposal in a draft.
+#[derive(Clone, Copy, Debug)]
+enum Verdict {
+    Accept,
+    Reject,
+    Revise,
+}
+
 /// Which version the editor shows: the live revision, or a draft and whether it is the draft's
 /// own version (`true`) or the work it was forked from.
 type ShownKey = (u64, Option<(Uuid, u64, bool)>);
@@ -181,6 +189,8 @@ struct Studio {
     checking_sound: bool,
     /// The agent draft being reviewed, if any; the editor then shows it read-only.
     review: Option<Review>,
+    /// The note sent with "Ask to revise".
+    revise_note: String,
     /// A clip label being typed, saved on Enter.
     label_draft: Option<(ClipRef, String)>,
     /// The marked range's in and out points, in timeline time.
@@ -262,6 +272,9 @@ enum Message {
     PaletteQuery(String),
     /// Open review of a draft, or close it.
     Review(Option<Uuid>),
+    Decide(Uuid, Uuid, Verdict),
+    Reconcile(Uuid),
+    ReviseNote(String),
     /// Show the draft (`true`) or the work it was forked from.
     ReviewVersion(bool),
     /// Play a change: in the draft or, for something removed, the earlier version.
@@ -336,6 +349,7 @@ impl Studio {
             marks: (None, None),
             label_draft: None,
             review: None,
+            revise_note: String::new(),
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -901,22 +915,10 @@ impl Studio {
                 self.agents.publish(job, rendered, &self.session);
             }
             Message::AgentAccess(access) => self.session.set_access(access),
-            Message::AcceptDraft(id) => {
-                match self.session.promote_draft(session::Actor::Person, id) {
-                    Ok(()) => {
-                        self.end_review();
-                        self.after_history();
-                        return self.load_audio();
-                    }
-                    Err(session::SessionError::Stale { .. }) => {
-                        self.notice = Some(
-                            "You changed the project after the agent started this draft, so it can't be applied as is. Discard it or ask the agent to redo it."
-                                .into(),
-                        );
-                    }
-                    Err(error) => self.notice = Some(error.to_string()),
-                }
-            }
+            Message::AcceptDraft(_)
+            | Message::Decide(..)
+            | Message::Reconcile(_)
+            | Message::ReviseNote(_) => return self.draft_message(message),
             Message::DiscardDraft(id) => {
                 let _ = self.session.discard_draft(session::Actor::Person, id);
                 self.end_review();
@@ -1659,6 +1661,67 @@ impl Studio {
         }
     }
 
+    /// Accepting a whole draft, deciding one proposal, or reconciling a stale draft.
+    fn draft_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::AcceptDraft(id) => {
+                let stale = self
+                    .session
+                    .draft(id)
+                    .is_some_and(|d| d.base != self.session.revision());
+                if stale {
+                    self.notice = Some(
+                        "You changed the project after the agent made this draft. Reconcile it to replay the agent's changes on your current work, then review again."
+                            .into(),
+                    );
+                } else {
+                    match store::accept_draft(&mut self.session, session::Actor::Person, id) {
+                        Ok(_) => {
+                            self.end_review();
+                            self.after_history();
+                            return self.load_audio();
+                        }
+                        Err(error) => self.notice = Some(error),
+                    }
+                }
+            }
+            Message::Decide(draft, proposal, decision) => {
+                let decision = match decision {
+                    Verdict::Accept => session::Decision::Accept,
+                    Verdict::Reject => session::Decision::Reject,
+                    Verdict::Revise => session::Decision::Revise(
+                        Some(self.revise_note.trim())
+                            .filter(|n| !n.is_empty())
+                            .unwrap_or("Please revise this.")
+                            .to_owned(),
+                    ),
+                };
+                let accepted = decision == session::Decision::Accept;
+                match self
+                    .session
+                    .decide(session::Actor::Person, draft, proposal, decision)
+                {
+                    Ok(()) => {
+                        self.revise_note.clear();
+                        if accepted {
+                            self.after_history();
+                            return self.load_audio();
+                        }
+                    }
+                    Err(error) => self.notice = Some(error.to_string()),
+                }
+            }
+            Message::Reconcile(draft) => {
+                if let Err(error) = self.session.reconcile(session::Actor::Person, draft) {
+                    self.notice = Some(error.to_string());
+                }
+            }
+            Message::ReviseNote(note) => self.revise_note = note,
+            _ => {}
+        }
+        Task::none()
+    }
+
     /// While reviewing, editing is paused so what is shown is what would change.
     fn reviewing(&mut self) -> bool {
         if self.review.is_some() {
@@ -1791,7 +1854,8 @@ impl Studio {
             }
             panel = panel.push(group);
         }
-        let accept = button(text("Accept").size(12))
+        panel = panel.push(self.proposals_view(review.draft, draft, current));
+        let accept = button(text("Accept all").size(12))
             .style(style::primary)
             .on_press_maybe(current.then_some(Message::AcceptDraft(review.draft)));
         Some(
@@ -1812,6 +1876,87 @@ impl Studio {
                     "Reviewing never changes live work. Done returns to it as you left it.",
                 )),
         )
+    }
+
+    /// Each proposal the agent made, to accept, reject or send back on its own.
+    fn proposals_view<'a>(
+        &'a self,
+        id: Uuid,
+        draft: &'a session::Draft,
+        current: bool,
+    ) -> Element<'a, Message> {
+        let mut list = column![text("Proposals").size(13).font(style::BOLD)].spacing(8);
+        if !current {
+            list = list.push(
+                row![
+                    style::label("Live work changed since this draft."),
+                    button(text("Reconcile").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::Reconcile(id)),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        for (index, proposal) in draft.proposals.iter().enumerate() {
+            let open = matches!(
+                proposal.status,
+                session::Status::Pending | session::Status::Revise(_)
+            );
+            let small = |label: &'static str| button(text(label).size(11)).padding([2, 8]);
+            let mut card = column![
+                text(format!(
+                    "{}. {} · {}",
+                    index + 1,
+                    proposal.changes.headline(),
+                    proposal.status.name()
+                ))
+                .size(12),
+            ]
+            .spacing(4);
+            for change in proposal
+                .changes
+                .scenes
+                .iter()
+                .flat_map(|s| &s.changes)
+                .take(4)
+            {
+                card = card.push(style::label(change.description.clone()));
+            }
+            if let session::Status::Revise(note) = &proposal.status {
+                card = card.push(style::label(format!("Revise: {note}")));
+            }
+            if !proposal.depends_on.is_empty() {
+                card = card.push(style::label(
+                    "Builds on earlier proposals; accepting takes them too.",
+                ));
+            }
+            if open {
+                card = card.push(
+                    row![
+                        small("Accept").style(style::primary).on_press_maybe(
+                            current.then_some(Message::Decide(id, proposal.id, Verdict::Accept))
+                        ),
+                        small("Reject")
+                            .style(style::ghost)
+                            .on_press(Message::Decide(id, proposal.id, Verdict::Reject)),
+                        small("Ask to revise")
+                            .style(style::ghost)
+                            .on_press(Message::Decide(id, proposal.id, Verdict::Revise)),
+                    ]
+                    .spacing(4),
+                );
+            }
+            list = list.push(container(card).padding(8).style(style::card));
+        }
+        if !draft.proposals.is_empty() {
+            list = list.push(
+                text_input("Note for “Ask to revise”", &self.revise_note)
+                    .on_input(Message::ReviseNote)
+                    .padding(6),
+            );
+        }
+        list.into()
     }
 
     /// Name or colour the selected clip through the shared command.
