@@ -904,6 +904,20 @@ mod tests {
         );
         let read = &read["structuredContent"];
         assert_eq!(read["cues"][0]["text"], "Hello world.");
+        // Every listed inspection tool is reachable, including the edit check.
+        let checked = call(
+            &mut agents,
+            1,
+            &mut session,
+            "check_edit",
+            json!({ "handle": handle }),
+        );
+        // The take's file was never written here, so the check says export would fail.
+        assert_eq!(
+            checked["structuredContent"]["errors"],
+            json!(1),
+            "{checked}"
+        );
         assert_eq!(
             read["text"],
             "WEBVTT\n\n00:00:00.000 --> 00:00:00.900\nHello world.\n\n"
