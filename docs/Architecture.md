@@ -95,6 +95,17 @@ across ripple cuts and scene moves. Each change in the inspector has ▶ to play
 side of it, in the earlier version for removals. Done, Accept or Discard leave review and restore
 the selection, scene and playhead from before; so does the agent dropping the draft.
 
+**Asking an agent.** Typing a request in the command palette (⌘K) offers a last row, "Ask agent:
+…". Studio cannot reach an agent on its own, so `mcp::ask` keeps the request (one at a time) with
+the selection as context: playhead, the selected or current scene, the selected clip and the
+marked range. It is refused, with nothing queued or changed, when no agent is connected to the
+project or agent access is Review. The agent reads it with `get_requests`, works in a draft and
+calls `answer_request` with the draft (refused while the draft changes nothing) or a short
+question. A draft answer opens straight into Review, so the person previews the change without a
+chat panel and accepts or discards it; a question shows as a notice. Invalid commands fail in
+`apply_edits` and leave the draft and live work as they were. The project panel shows the waiting
+request with Cancel.
+
 **Deciding proposals.** Each `apply_edits` batch on a draft becomes a proposal (`session::Proposal`):
 its commands pinned to the IDs they created (`Command::pinned`) so they replay identically, what
 it changed, and the earlier proposals it builds on (they share a clip, scene or created ID; the

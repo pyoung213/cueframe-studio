@@ -57,6 +57,10 @@ tool; register it with your MCP client as a stdio server, for example in Claude 
 claude mcp add cueframe -- "$PWD/target/debug/cueframe" mcp
 ```
 
+Ask for an edit in the command palette (⌘K, then "Ask agent: …"): the connected agent reads it
+with `get_requests`, drafts the change and answers with `answer_request`, and the draft opens for
+review. With no agent connected nothing is sent or changed.
+
 [docs/Agent-workflow.md](docs/Agent-workflow.md) walks an agent through inspecting, proposing,
 checking, revising, rendering and presenting a draft on fixture media, with a runnable client.
 

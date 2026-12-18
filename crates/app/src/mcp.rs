@@ -20,6 +20,7 @@ use std::time::Duration;
 use uuid::Uuid;
 pub use work::{Output, Start};
 
+mod ask;
 mod edit;
 #[cfg(test)]
 mod exercise;
@@ -194,7 +195,12 @@ pub struct Agents {
     handles: HashMap<Uuid, Handle>,
     jobs: crate::jobs::Jobs,
     starts: Vec<Start>,
+    /// The person's palette request waiting for an agent.
+    requests: Vec<ask::Request>,
+    answers: Vec<(String, ask::Answer)>,
 }
+
+pub use ask::Answer;
 
 /// A tool failure, reported to the agent as an error result it can act on.
 #[derive(Debug)]
@@ -233,6 +239,7 @@ fn tools() -> Value {
     tools.extend(edit::tools(&handle));
     tools.extend(work::tools(&handle));
     tools.extend(look::tools(&handle));
+    tools.extend(ask::tools(&handle));
     Value::Array(tools)
 }
 
@@ -256,7 +263,7 @@ impl Agents {
                 "protocolVersion": message["params"]["protocolVersion"].as_str().unwrap_or(PROTOCOL),
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "cueframe-studio", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": "Call connect first. It returns a handle bound to the project open in Cueframe Studio; pass it to every other tool. If a tool says the handle is no longer valid, the person opened another project or your connection restarted: call connect again and re-read before editing."
+                "instructions": "Call connect first. It returns a handle bound to the project open in Cueframe Studio; pass it to every other tool. The person may also ask you for edits from Studio's command palette: get_requests lists them; make the change in a draft and answer_request with it, or with a question if the request is unclear. If a tool says the handle is no longer valid, the person opened another project or your connection restarted: call connect again and re-read before editing."
             }),
             "ping" => json!({}),
             "tools/list" => json!({ "tools": tools() }),
@@ -348,6 +355,9 @@ impl Agents {
                 if let Some(answer) = self.job_tool(other, arguments, session) {
                     return answer;
                 }
+                if let Some(answer) = self.request_tool(other, arguments, session) {
+                    return answer;
+                }
                 edit::call(other, arguments, session).unwrap_or_else(|| {
                     Err(
                         format!("No tool {other}. Call tools/list to see what is available.")
@@ -394,7 +404,7 @@ mod tests {
         View::default()
     }
 
-    fn call(
+    pub(super) fn call(
         agents: &mut Agents,
         connection: u64,
         session: &mut Session,

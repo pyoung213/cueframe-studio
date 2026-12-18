@@ -293,6 +293,9 @@ enum Message {
     Story(story::Action),
     SceneName(String),
     PaletteQuery(String),
+    /// Send the palette's text to the connected agent.
+    AskAgent(String),
+    CancelRequest,
     /// Open review of a draft, or close it.
     Review(Option<Uuid>),
     Decide(Uuid, Uuid, Verdict),
@@ -971,7 +974,15 @@ impl Studio {
                     self.palette = None;
                     return self.act(entry.act);
                 }
+                if let Some((query, _)) = self.palette.take() {
+                    self.ask_agent(&query);
+                }
             }
+            Message::AskAgent(text) => {
+                self.palette = None;
+                self.ask_agent(&text);
+            }
+            Message::CancelRequest => self.agents.cancel_request(),
             Message::Act(act) => {
                 self.palette = None;
                 return self.act(act);
@@ -1036,6 +1047,22 @@ impl Studio {
                     .agents
                     .respond(connection, &message, &mut self.session, &view);
                 let _ = reply.send(answer);
+                let mut review = Task::none();
+                if let Some((asked, answer)) = self.agents.take_answer() {
+                    match answer {
+                        mcp::Answer::Draft(draft) => {
+                            self.notice = Some(format!(
+                                "The agent drafted “{asked}”. Review it, then accept or discard."
+                            ));
+                            review = self.review_message(Message::Review(Some(draft)));
+                        }
+                        mcp::Answer::Unclear(question) => {
+                            self.notice = Some(format!(
+                                "The agent asks about “{asked}”: {question} Nothing was changed."
+                            ));
+                        }
+                    }
+                }
                 let mut tasks: Vec<_> = self
                     .agents
                     .take_starts()
@@ -1046,6 +1073,7 @@ impl Studio {
                     self.after_history();
                     tasks.push(self.load_audio());
                 }
+                tasks.push(review);
                 return Task::batch(tasks);
             }
             mcp::Event::Closed(connection) => self.agents.closed(connection),
@@ -1116,10 +1144,12 @@ impl Studio {
             return iced::widget::operation::focus(PALETTE_INPUT);
         }
         if let Some((query, _)) = &self.palette {
+            // The last row asks an agent, once something is typed.
             let shown = palette::search(query)
                 .into_iter()
                 .filter(|entry| self.applies(entry.act))
-                .count();
+                .count()
+                + usize::from(!query.trim().is_empty());
             let Some((_, row)) = &mut self.palette else {
                 return Task::none();
             };
@@ -1343,9 +1373,26 @@ impl Studio {
             );
             shown += usize::from(applies);
         }
+        if !query.trim().is_empty() {
+            list = list.push(
+                button(
+                    row![
+                        text(format!("Ask agent: “{}”", query.trim()))
+                            .size(14)
+                            .width(Length::Fill),
+                        text("Draft for review").size(12).color(style::MUTED),
+                    ]
+                    .align_y(Alignment::Center),
+                )
+                .width(Length::Fill)
+                .padding([6, 10])
+                .style(style::nav(shown == *row))
+                .on_press(Message::AskAgent(query.clone())),
+            );
+        }
         let panel = container(
             column![
-                text_input("Search actions", query)
+                text_input("Search actions, or ask the agent", query)
                     .id(PALETTE_INPUT)
                     .on_input(Message::PaletteQuery)
                     .on_submit(Message::PaletteRun)
@@ -1366,6 +1413,41 @@ impl Studio {
                 .align_x(Alignment::Center)
                 .padding(iced::Padding::new(0.0).top(80.0)),
         ))
+    }
+
+    /// Sends a request with what is selected to the connected agent. Refused, with nothing
+    /// changed, when no agent is connected.
+    fn ask_agent(&mut self, text: &str) {
+        let project = self.session.project();
+        let scene = self
+            .scene
+            .as_ref()
+            .and_then(|(id, _)| project.scene(*id).ok())
+            .or_else(|| project.scene_at(self.playhead));
+        let clip = self.selected.and_then(|timeline::ClipRef { track, clip }| {
+            project
+                .tracks
+                .iter()
+                .find(|t| t.id == track)
+                .and_then(|t| t.clips.iter().find(|c| c.id == clip))
+                .map(|c| {
+                    serde_json::json!({ "track": track, "clip": clip, "start_us": c.start_us, "end_us": c.end_us() })
+                })
+        });
+        let context = serde_json::json!({
+            "playhead_us": self.playhead,
+            "revision": self.session.revision(),
+            "scene": scene.map(|s| serde_json::json!({ "id": s.id, "name": s.name, "start_us": s.start_us, "end_us": s.end_us })),
+            "clip": clip,
+            "marked": match self.marks { (Some(a), Some(b)) => Some([a.min(b), a.max(b)]), _ => None },
+        });
+        self.notice = Some(match self.agents.ask(text, context, &self.session) {
+            Ok(_) => format!(
+                "Asked the agent: “{}”. Its draft opens for review here.",
+                text.trim()
+            ),
+            Err(error) => error,
+        });
     }
 
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
@@ -2889,6 +2971,20 @@ impl Studio {
             .spacing(8)
             .align_y(Alignment::Center),
         ]
+        .extend(self.agents.waiting().map(|request| {
+            row![
+                text(format!("Waiting for the agent: “{}”", request.text))
+                    .size(11)
+                    .color(style::MUTED)
+                    .width(Length::Fill),
+                button(text("Cancel").size(11))
+                    .padding([2, 8])
+                    .style(style::ghost)
+                    .on_press(Message::CancelRequest),
+            ]
+            .align_y(Alignment::Center)
+            .into()
+        }))
         .spacing(6)
         .into()
     }
