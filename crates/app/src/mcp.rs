@@ -779,6 +779,122 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
+    fn a_client_previews_a_focus_in_a_draft_that_returns_to_full_frame() {
+        use cueframe_core::{Asset, AssetKind, Clip, Media};
+        use std::sync::Arc;
+        let dir = std::env::temp_dir().join(format!("cueframe-mcp-camera-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/video/vfr-red-green.mp4");
+        std::fs::copy(&fixture, dir.join("media").join("v.mp4")).unwrap();
+        let mut project = Project::new("Camera");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Video,
+                file: "v.mp4".into(),
+                duration_us: Some(1_000_000),
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        let clip = project
+            .insert_clip(track, Media::Video, Clip::new(asset, 0, 0, 1_000_000))
+            .unwrap();
+        let mut session = Session::new(dir.clone(), project);
+        let live_before = session.project().clone();
+        let view = View {
+            videos: HashMap::from([(asset, Arc::new(crate::video::probe(&fixture).unwrap()))]),
+            ..View::default()
+        };
+        let mut agents = Agents::default();
+        let mut ask = |session: &mut Session, name: &str, args: Value| {
+            let message = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": name, "arguments": args } });
+            agents.respond(1, &message, session, &view).unwrap()["result"].clone()
+        };
+        let handle = ask(&mut session, "connect", json!({}))["structuredContent"]["handle"].clone();
+        let created = ask(&mut session, "create_draft", json!({ "handle": handle }));
+        let draft = created["structuredContent"]["draft"].clone();
+        let revision = created["structuredContent"]["revision"].as_u64().unwrap();
+        let focus = |x: f64, width: f64| {
+            json!({ "command": "camera_focus", "track": track, "clip": clip,
+                "focus": { "x": x, "y": 0.0, "width": width, "height": 0.25 },
+                "zoom": 2.0, "dim": 0.5, "start_us": 250_000, "end_us": 750_000 })
+        };
+        // Invalid regions are refused and change nothing.
+        for bad in [focus(0.9, 0.25), focus(0.1, 0.0)] {
+            let refused = ask(
+                &mut session,
+                "apply_edits",
+                json!({ "handle": handle, "draft": draft, "expected_revision": revision, "commands": [bad] }),
+            );
+            assert_eq!(refused["isError"], json!(true), "{refused}");
+            assert!(
+                refused["structuredContent"]["conflict"].is_null(),
+                "{refused}"
+            );
+        }
+        let applied = ask(
+            &mut session,
+            "apply_edits",
+            json!({ "handle": handle, "draft": draft, "expected_revision": revision,
+                "commands": [focus(0.0, 0.25)] }),
+        );
+        assert_eq!(applied["isError"], json!(false), "{applied}");
+        let read = |session: &mut Session,
+                    ask: &mut dyn FnMut(&mut Session, &str, Value) -> Value,
+                    draft: Option<&Value>| {
+            let mut args = json!({ "handle": handle });
+            if let Some(draft) = draft {
+                args["draft"] = draft.clone();
+            }
+            ask(session, "get_camera", args)["structuredContent"]["clips"].clone()
+        };
+        let moves = read(&mut session, &mut ask, Some(&draft));
+        let item = &moves[0]["moves"][0];
+        assert_eq!(
+            (item["start_us"].as_u64(), item["end_us"].as_u64()),
+            (Some(250_000), Some(750_000))
+        );
+        assert_eq!(
+            read(&mut session, &mut ask, None),
+            json!([]),
+            "live has no moves"
+        );
+        assert_eq!(session.project(), &live_before, "live work is untouched");
+
+        // The draft's frames zoom in during the hold and are back to full frame after.
+        let times = json!([100_000, 500_000, 900_000]);
+        let frames = |session: &mut Session,
+                      ask: &mut dyn FnMut(&mut Session, &str, Value) -> Value,
+                      draft: Option<&Value>|
+         -> Vec<String> {
+            let mut args = json!({ "handle": handle, "times_us": times, "width": 64,
+                "revision": if draft.is_some() { revision + 1 } else { session.revision() } });
+            if let Some(draft) = draft {
+                args["draft"] = draft.clone();
+            }
+            let answer = ask(session, "get_frames", args);
+            answer["structuredContent"]["frames"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{answer}"))
+                .iter()
+                .map(|f| f["hash"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let live = frames(&mut session, &mut ask, None);
+        let proposed = frames(&mut session, &mut ask, Some(&draft));
+        assert_eq!(live[0], proposed[0], "before the focus");
+        assert_ne!(live[1], proposed[1], "focused");
+        assert_eq!(live[2], proposed[2], "back to full frame");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn sound_analysis_of_silence_is_a_valid_report_with_timeline_times() {
         use crate::session::Access;
         use cueframe_core::{Asset, AssetKind, Clip, Media};

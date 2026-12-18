@@ -22,6 +22,18 @@ pub enum Command {
         clip: Uuid,
         moves: Vec<crate::camera::Move>,
     },
+    /// Adds one smooth move to `focus` on a picture clip from `start_us` to `end_us` on the
+    /// timeline: it eases in, holds and is back to full frame at `end_us`.
+    CameraFocus {
+        track: Uuid,
+        clip: Uuid,
+        focus: crate::camera::Focus,
+        zoom: f64,
+        #[serde(default)]
+        dim: f64,
+        start_us: Micros,
+        end_us: Micros,
+    },
     ClipGain {
         track: Uuid,
         clip: Uuid,
@@ -450,6 +462,7 @@ impl Project {
                 self.audio_clip_mut(track, clip)?.gain_db = gain_db;
             }
             Command::SetCamera { track, clip, moves } => self.set_camera(track, clip, moves)?,
+            command @ Command::CameraFocus { .. } => self.camera_focus(command)?,
             Command::ClipLabel {
                 track,
                 clip,
@@ -547,6 +560,35 @@ impl Project {
         }
         lane.tone = tone;
         Ok(())
+    }
+
+    fn camera_focus(&mut self, command: Command) -> Result<(), EditError> {
+        let Command::CameraFocus {
+            track,
+            clip,
+            focus,
+            zoom,
+            dim,
+            start_us,
+            end_us,
+        } = command
+        else {
+            return invalid("Not a camera focus.");
+        };
+        let lane = self.track(track)?;
+        let target = &lane.clips[lane.clip_index(clip)?];
+        if start_us < target.start_us || end_us > target.end_us() || end_us < start_us + 300_000 {
+            return invalid("A focus needs at least 0.3 s inside its clip.");
+        }
+        let item = crate::camera::Move::around(
+            focus,
+            zoom,
+            dim,
+            target.source_at(start_us),
+            target.source_at(end_us),
+        );
+        let moves = crate::camera::with(&target.camera, item);
+        self.set_camera(track, clip, moves)
     }
 
     fn set_camera(

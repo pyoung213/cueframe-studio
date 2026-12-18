@@ -58,6 +58,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "get_captions",
             "description": "Caption cues grouped from timed words: times, speaker, lines (\\n between them), whether a person corrected the wording, and a key naming the words covered. Correct a cue with apply_edits caption_text {key, text}. Corrections whose words were cut or retaken are listed as stale. Pass format srt or vtt to also get the file text.",
             "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] }, "revision": revision["revision"] }), &[]) }),
+        json!({ "name": "get_camera",
+            "description": "Camera moves on every picture clip, live or in a draft: for each move its timeline start_us (starts zooming in), arrive_us (holding), leave_us (starts returning) and end_us (back to full frame), the focus rectangle in canvas fractions from the upper left, zoom (1 = highlight only), dim (darkening outside the focus) and motion. Add one with apply_edits camera_focus, replace or clear a clip's moves with set_camera.",
+            "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
         json!({ "name": "check_edit",
             "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed. Pass draft to check a draft instead of live work.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
@@ -109,6 +112,19 @@ pub fn call(
                     "findings": findings,
                 })
             }
+            "get_camera" => {
+                let shown = match arguments["draft"].as_str() {
+                    Some(_) => {
+                        let id = uuid(arguments, "draft")?;
+                        &session
+                            .draft(id)
+                            .ok_or_else(|| ToolError(format!("No draft {id}.")))?
+                            .project
+                    }
+                    None => project,
+                };
+                camera_json(shown)
+            }
             "get_captions" => {
                 let (cues, stale) = project.captions();
                 let mut answer = json!({ "cues": cues, "stale_corrections": stale });
@@ -146,6 +162,7 @@ pub fn call(
             | "get_timeline"
             | "get_scene"
             | "get_captions"
+            | "get_camera"
             | "check_edit"
     )
     .then(run)
@@ -234,6 +251,36 @@ fn clip_json(project: &Project, track: &Track, clip: &Clip) -> Value {
         "speaker_id": clip.speaker_id,
         "words": clip.performance.as_ref().map(|p| p.plain_text().chars().take(500).collect::<String>()),
     })
+}
+
+fn camera_json(project: &Project) -> Value {
+    let clips: Vec<Value> = project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == cueframe_core::TrackKind::Video)
+        .flat_map(|track| track.clips.iter().map(move |clip| (track, clip)))
+        .filter(|(_, clip)| !clip.camera.is_empty())
+        .map(|(track, clip)| {
+            let at = |source| clip.timeline_at(source).min(clip.end_us());
+            json!({
+                "track": track.id,
+                "clip": clip.id,
+                "start_us": clip.start_us,
+                "end_us": clip.end_us(),
+                "moves": clip.camera.iter().map(|item| json!({
+                    "start_us": at(item.start_us),
+                    "arrive_us": at(item.arrive_us),
+                    "leave_us": at(item.leave_us),
+                    "end_us": at(item.end_us),
+                    "focus": item.focus,
+                    "zoom": item.zoom,
+                    "dim": item.dim,
+                    "motion": item.motion,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({ "clips": clips })
 }
 
 fn selection(project: &Project, view: &View) -> Value {

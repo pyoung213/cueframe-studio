@@ -247,6 +247,12 @@ scenes; cast; length), `list_media` (ID, name, kind, length; no file names), `ge
 carries its `revision`; passing `revision` pins the read and fails once the project moves on.
 Unknown IDs name the tool that lists valid ones.
 
+`get_camera` (Review) lists every picture clip's camera moves, live or in a draft, with
+timeline times for zooming in, holding, returning and being back at full frame, the focus in canvas
+fractions, zoom, dimming and motion. Agents add a move with the `camera_focus` command (timeline
+start and end, so it can begin and end on a word from `get_captions`), which builds the same smooth
+move the editor draws and is checked by core like `set_camera`; `get_frames` on the draft shows it.
+
 Editing tools (`mcp/edit.rs`) run as the agent through the session: `apply_edits` takes
 `expected_revision` and an ordered list of the same JSON commands `Project::apply` reads, on live
 work (Edit) or on a `draft` (Suggest), and answers with each step's created IDs. A stale revision
