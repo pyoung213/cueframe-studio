@@ -83,15 +83,48 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
-/// Removes the connection file when Studio quits, so adapters fail fast instead of hanging.
+/// Removes the connection file when Studio quits, so adapters fail fast instead of hanging, unless
+/// another Studio wrote it.
 pub fn forget() {
-    let _ = std::fs::remove_file(connection_file());
+    forget_at(&connection_file());
+}
+
+fn forget_at(path: &std::path::Path) {
+    let ours = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|file| file["pid"].as_u64() == Some(u64::from(std::process::id())));
+    if ours {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The process of another Studio that the connection file names and that still answers on its
+/// port. A file left by one that quit or crashed is stale and is replaced.
+fn served_elsewhere(path: &std::path::Path) -> Option<u64> {
+    let file: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    let pid = file["pid"].as_u64()?;
+    let port = u16::try_from(file["port"].as_u64()?).ok()?;
+    if pid == u64::from(std::process::id()) {
+        return None;
+    }
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    TcpStream::connect_timeout(&address, std::time::Duration::from_millis(300)).ok()?;
+    Some(pid)
 }
 
 /// Listens for adapters for as long as Studio runs.
 pub fn listen() -> impl Stream<Item = Event> {
     iced::stream::channel(32, async |mut sender| {
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+        if let Some(pid) = served_elsewhere(&connection_file()) {
+            let _ = sender
+                .send(Event::Failed(format!(
+                    "Agents are connected to another Cueframe Studio (process {pid}); quit it and reopen this one to connect them here."
+                )))
+                .await;
+            return std::future::pending::<()>().await;
+        }
         let started = TcpListener::bind("127.0.0.1:0").and_then(|listener| {
             let port = listener.local_addr()?.port();
             let file = json!({ "port": port, "token": token, "pid": std::process::id() });
@@ -413,6 +446,28 @@ impl Agents {
 mod tests {
     use super::*;
     use cueframe_core::Project;
+
+    #[test]
+    fn a_second_studio_leaves_a_running_ones_connection_file_alone() {
+        let path = std::env::temp_dir().join(format!("cueframe-mcp-{}.json", Uuid::new_v4()));
+        let running = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = running.local_addr().unwrap().port();
+        let other = json!({ "port": port, "token": "t", "pid": 1 });
+        std::fs::write(&path, other.to_string()).unwrap();
+        // Another Studio answers: this one must not take over the file, nor remove it on quit.
+        assert_eq!(served_elsewhere(&path), Some(1));
+        forget_at(&path);
+        assert!(path.exists());
+        // Once that Studio is gone its file is stale and may be replaced.
+        drop(running);
+        assert_eq!(served_elsewhere(&path), None);
+        // A file this Studio wrote is removed when it quits.
+        let ours = json!({ "port": port, "token": "t", "pid": std::process::id() });
+        std::fs::write(&path, ours.to_string()).unwrap();
+        assert_eq!(served_elsewhere(&path), None);
+        forget_at(&path);
+        assert!(!path.exists());
+    }
 
     fn view() -> View {
         View::default()

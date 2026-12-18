@@ -405,7 +405,9 @@ the picture; no audio is invented. Either both clips land or neither does.
 
 **Agents (MCP).** `mcp.rs` listens on `127.0.0.1` at a random port and writes the port, a fresh
 random token and its PID to `mcp.json` in the user's config folder with owner-only permissions;
-the file is removed on quit. `cueframe mcp` (crates/cli/src/mcp.rs) is the stdio server an MCP
+the file is removed on quit. A second Studio leaves a file alone while the Studio it names still
+answers on its port (it says agents are connected elsewhere), replaces one whose Studio is gone, and
+never removes another's file on quit. `cueframe mcp` (crates/cli/src/mcp.rs) is the stdio server an MCP
 client starts: it reads that file, sends the token as its first line and, once accepted, pipes
 newline-delimited JSON-RPC both ways. Studio answers `initialize`, `ping`, `tools/list` and
 `tools/call` on the UI thread against the session, so agents and the editor share one project
