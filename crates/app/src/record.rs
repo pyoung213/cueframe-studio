@@ -1,8 +1,8 @@
 //! Recording from the default microphone: mixed to mono at the device's rate, on its own thread,
 //! and stopped at a limit: [`LIMIT`] for a cloning sample, [`TAKE_LIMIT`] for a timeline take.
 
-use rodio::Source;
 use rodio::microphone::MicrophoneBuilder;
+use rodio::{DeviceTrait, Source, cpal::traits::HostTrait};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -28,6 +28,7 @@ struct Shared {
 
 /// A recording in progress. Dropping it stops the microphone.
 pub struct Recorder {
+    pub device: String,
     stop: Arc<AtomicBool>,
     shared: Arc<Mutex<Shared>>,
     thread: Option<JoinHandle<()>>,
@@ -47,6 +48,13 @@ impl Recorder {
     }
 
     pub fn start_for(limit: Duration) -> Result<Self, String> {
+        let device = rodio::cpal::default_host()
+            .default_input_device()
+            .and_then(|input| input.description().ok())
+            .map_or_else(
+                || "Default microphone".to_owned(),
+                |description| description.name().to_owned(),
+            );
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (opened, open_result) = mpsc::channel();
@@ -56,6 +64,7 @@ impl Recorder {
         };
         match open_result.recv() {
             Ok(Ok(())) => Ok(Self {
+                device,
                 stop,
                 shared,
                 thread: Some(thread),

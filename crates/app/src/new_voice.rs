@@ -124,7 +124,7 @@ pub enum Message {
     Loop,
     Confirm,
     Back,
-    Adjust,
+
     ListenSample,
     SpeechDownload(uuid::Uuid, bool),
     Retry,
@@ -378,8 +378,16 @@ impl Flow {
                 Task::none()
             }
             Message::Trim(edit) => {
+                if self.busy == Busy::Creating {
+                    return (Task::none(), None);
+                }
                 if let Some(trim) = &mut self.trim {
                     trim.change(edit);
+                    if self.sample_range.as_ref() != Some(&trim.range) {
+                        self.request = None;
+                        self.busy = Busy::Idle;
+                        self.step = Step::Trim;
+                    }
                     self.notice = None;
                 }
                 Task::none()
@@ -391,11 +399,6 @@ impl Flow {
                 Task::none()
             }
             Message::Confirm => self.use_sample(),
-            Message::Adjust => {
-                self.step = Step::Trim;
-                self.notice = None;
-                Task::none()
-            }
             Message::Back => {
                 self.remove_recording();
                 self.trim = None;
@@ -448,10 +451,16 @@ impl Flow {
                 self.name = name;
                 Task::none()
             }
+            Message::Create if self.busy != Busy::Idle || !matches!(self.step, Step::Check) => {
+                Task::none()
+            }
             Message::Create => match &self.sample {
                 Some(sample)
                     if !self.name.trim().is_empty() && !self.transcript_text().is_empty() =>
                 {
+                    if let Some(trim) = &mut self.trim {
+                        trim.playback = None;
+                    }
                     self.busy = Busy::Creating;
                     self.notice = None;
                     Task::perform(
@@ -705,44 +714,38 @@ impl Flow {
             .spacing(20)
             .into();
         }
-        let (index, body) = match &self.step {
-            Step::Record { recorder, problem } => {
-                (0, Self::record_view(recorder.as_ref(), problem.as_ref()))
-            }
-            Step::Loading => (0, style::label("Reading audio…")),
-            Step::Trim => (1, self.trim_view(ready)),
-            Step::Check => (2, self.check_view(ready)),
+        let (title, body) = match &self.step {
+            Step::Record { recorder, problem } => (
+                "Record a sample",
+                Self::record_view(recorder.as_ref(), problem.as_ref()),
+            ),
+            Step::Loading => ("Import", style::label("Reading audio…")),
+            Step::Trim => ("Check recording", self.trim_view(ready)),
+            Step::Check => (
+                "Check recording",
+                column![self.trim_view(ready), self.check_view(ready)]
+                    .spacing(16)
+                    .into(),
+            ),
             Step::Listen {
                 voice,
                 lines,
                 model,
-            } => (3, self.listen_view(voice, lines, model.as_ref(), profiles)),
+            } => (
+                "Preview voice",
+                self.listen_view(voice, lines, model.as_ref(), profiles),
+            ),
         };
-        let steps = ["Record", "Select", "Check the words", "Try it out"]
-            .iter()
-            .enumerate()
-            .fold(row![].spacing(18), |r, (i, name)| {
-                let label = text(format!("{}  {name}", i + 1)).size(13);
-                r.push(if i == index {
-                    label.font(style::BOLD).color(style::ACCENT)
-                } else {
-                    label.color(style::MUTED)
-                })
-            });
         let mut page = column![
             row![
-                text("New voice").size(22).font(style::BOLD),
+                text(title).size(24).font(style::BOLD),
                 Space::new().width(Length::Fill),
                 button("Cancel")
                     .style(style::nav(false))
                     .on_press_maybe((self.busy == Busy::Idle).then_some(Message::AskCancel(true))),
             ]
             .align_y(Alignment::Center),
-            steps,
-            container(body)
-                .padding(20)
-                .width(Length::Fill)
-                .style(style::card),
+            body,
         ]
         .spacing(16)
         .max_width(760);
@@ -768,10 +771,10 @@ impl Flow {
                 .on_press(Message::StopRecording),
         };
         let mut body = column![
-            style::heading("Read this aloud"),
-            style::label(
-                "Or say anything you like. Speak as you normally would, close to the microphone, in a quiet room."
-            ),
+            style::label(recorder.map_or_else(
+                || "Default microphone".to_owned(),
+                |input| input.device.clone()
+            )),
             container(text(PASSAGE).size(17))
                 .padding(16)
                 .width(Length::Fill)
@@ -792,12 +795,7 @@ impl Flow {
             ]
             .spacing(14)
             .align_y(Alignment::Center),
-            style::label(format!(
-                "Record {} to {} seconds of one person speaking. It stops by itself at {} seconds.",
-                record::SHORTEST.as_secs(),
-                record::LIMIT.as_secs(),
-                record::LIMIT.as_secs()
-            )),
+            style::label("5–30 seconds · One speaker"),
         ]
         .spacing(12);
         if let Some(problem) = problem {
@@ -805,8 +803,7 @@ impl Flow {
         }
         body = body.push(
             row![
-                style::label("Already have a recording?"),
-                button(text("Choose a file…").size(12))
+                button(text("Import recording…").size(12))
                     .style(style::ghost)
                     .on_press_maybe(recorder.is_none().then_some(Message::Choose)),
             ]
@@ -822,13 +819,13 @@ impl Flow {
         };
         let range = &trim.range;
         let looping = trim.playback.is_some();
+        let review = matches!(self.step, Step::Check);
         column![
-            style::heading("Select one clear voice"),
             style::label(format!(
                 "{}   ·   Drag either edge to select 5–30 seconds.",
                 self.source_name
             )),
-            iced::widget::canvas(trim).width(Length::Fill).height(156),
+            iced::widget::canvas(trim).width(Length::Fill).height(120),
             row![
                 text(format!(
                     "{:.2} – {:.2} s",
@@ -852,13 +849,25 @@ impl Flow {
                 button("Reset")
                     .style(style::ghost)
                     .on_press(Message::Trim(None)),
-                button("Record again")
-                    .style(style::ghost)
-                    .on_press(Message::Back),
+                button("Start over")
+                    .style(style::nav(false))
+                    .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Back)),
                 Space::new().width(Length::Fill),
-                button("Use selection")
-                    .style(style::primary)
-                    .on_press_maybe((ready && trim.problem.is_none()).then_some(Message::Confirm))
+                if review {
+                    Element::from(Space::new())
+                } else {
+                    Element::from(
+                        button(if self.sample_range.as_ref() == Some(range) {
+                            "Review transcript"
+                        } else {
+                            "Transcribe selection"
+                        })
+                        .style(style::primary)
+                        .on_press_maybe(
+                            (ready && trim.problem.is_none()).then_some(Message::Confirm),
+                        ),
+                    )
+                }
             ]
             .spacing(8)
         ]
@@ -873,24 +882,10 @@ impl Flow {
             Busy::Transcribing => "Transcribing…",
             Busy::Fixing => "Fixing the transcript…",
             Busy::Creating => "Making the voice…",
-            Busy::Idle | Busy::Discarding | Busy::Keeping | Busy::Cancelling => {
-                "Listen, then make the words match the recording exactly, every um and uh included."
-            }
+            Busy::Idle | Busy::Discarding | Busy::Keeping | Busy::Cancelling => "Transcript",
         };
-        let source = &self.source_name;
         let has_words = !self.transcript_text().is_empty();
         let mut body = column![
-            row![
-                text(source).size(14).font(style::BOLD).width(Length::Fill),
-                button(text("Listen").size(12))
-                    .style(style::ghost)
-                    .on_press(Message::ListenSample),
-                button(text("Adjust selection").size(12))
-                    .style(style::ghost)
-                    .on_press_maybe((self.busy == Busy::Idle).then_some(Message::Adjust)),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
             row![
                 style::label(status),
                 Space::new().width(Length::Fill),
@@ -914,10 +909,14 @@ impl Flow {
                     .style(style::ghost)
                     .on_press_maybe((idle && has_words).then_some(Message::Fix)),
                 Space::new().width(Length::Fill),
-                button(text("Create voice").size(13))
+                button(text("Generate preview").size(13))
                     .style(style::primary)
                     .on_press_maybe(
-                        (idle && has_words && self.suggestion.is_none()).then_some(Message::Create)
+                        (idle
+                            && !self.name.trim().is_empty()
+                            && has_words
+                            && self.suggestion.is_none())
+                        .then_some(Message::Create)
                     ),
             ]
             .spacing(8)
@@ -1095,6 +1094,18 @@ mod tests {
         })));
         let _ = flow.use_sample();
         flow
+    }
+
+    #[test]
+    fn changing_range_rejects_old_transcript_and_preserves_corrections() {
+        let mut flow = sample_flow();
+        let stale = flow.request.unwrap();
+        flow.transcript = text_editor::Content::with_text("Corrected");
+        let _ = flow.update(Message::Trim(Some((Edge::End, 5500))));
+        flow.receive_words(stale, Ok("Stale".into()));
+        assert_eq!(flow.transcript_text(), "Corrected");
+        let _ = flow.use_sample();
+        assert_eq!(flow.previous.as_deref(), Some("Corrected"));
     }
 
     #[test]

@@ -163,3 +163,5 @@ Switch between Editor and Voices in the header. Voice drafts stay open while edi
 Voice previews start with one neutral line. The local engine checks delivery options before showing them. Speech downloads and transcription have separate progress states.
 
 Use Browse in Narration to audition library voices, then Use voice to return to the speaker. Open the row menu to rename or remove a voice.
+
+Choose New voice to record or import audio. Trim a 5–30 second sample and choose Transcribe selection. Check the words alongside the waveform, name the voice and generate a preview.

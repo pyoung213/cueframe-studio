@@ -849,3 +849,5 @@ Voices uses its own page with the same in-memory flow. Navigation stops preview 
 Audition probes supported emotions through narration compilation without generating audio. Request IDs guard responses and playback requires decodable audio.
 
 The voice library keys presets by engine identifier and preview requests by UUID. Only an explicit choice returns a profile to the narration picker.
+
+Sample review keeps the waveform mounted during transcription. Moving a handle invalidates pending recognition and retains the last corrected words for reference.
