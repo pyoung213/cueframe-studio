@@ -14,6 +14,9 @@ pub struct Scene {
     pub start_us: Micros,
     /// First microsecond after the scene. A position on a boundary belongs to the later scene.
     pub end_us: Micros,
+    /// How the scene is entered; a cut when absent (schema 18).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<crate::transition::Transition>,
 }
 
 impl Scene {
@@ -83,6 +86,7 @@ impl Project {
             name,
             start_us,
             end_us,
+            transition: None,
         })?;
         Ok(id)
     }
@@ -125,6 +129,7 @@ impl Project {
             name: scene.name.clone(),
             start_us: at_us,
             end_us: scene.end_us,
+            transition: None,
         };
         let created = later.id;
         self.scenes[index].end_us = at_us;

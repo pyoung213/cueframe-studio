@@ -3176,6 +3176,7 @@ impl Studio {
                     )),
                 ]
                 .spacing(4),
+                transition_view(scene, edit),
                 style::label("Esc clears the selection."),
             ]
             .spacing(12),
@@ -4148,6 +4149,75 @@ fn picture_panel(clip: &Clip) -> Element<'_, Message> {
         panel = panel.push(line(name, value, 0.0..=0.9, percent(value), set));
     }
     panel.into()
+}
+
+/// How a scene is entered: a cut, a dissolve or a fade through black, how long, and whether
+/// sound meeting the boundary fades too.
+fn transition_view(
+    scene: &cueframe_core::Scene,
+    edit: impl Fn(Command) -> Message,
+) -> Element<'static, Message> {
+    use cueframe_core::transition::{Kind, Transition};
+    let current = scene.transition;
+    let set = |transition| {
+        edit(Command::SceneTransition {
+            scene: scene.id,
+            transition,
+        })
+    };
+    let chip = |name: &'static str, on: bool, message| {
+        button(text(name).size(11))
+            .padding([2, 8])
+            .style(style::chip(on))
+            .on_press(message)
+    };
+    let mut kinds = row![chip("Cut", current.is_none(), set(None))].spacing(4);
+    for kind in Kind::ALL {
+        let next = Transition {
+            kind,
+            ..current.unwrap_or(Transition {
+                kind,
+                duration_us: 500_000,
+                audio: true,
+            })
+        };
+        kinds = kinds.push(chip(
+            kind.name(),
+            current.is_some_and(|t| t.kind == kind),
+            set(Some(next)),
+        ));
+    }
+    let mut part = column![
+        text("Enter with").size(12).color(style::MUTED),
+        row![kinds].wrap()
+    ]
+    .spacing(6);
+    if let Some(transition) = current {
+        let mut lengths = row![].spacing(4);
+        for (name, us) in [("0.25 s", 250_000), ("0.5 s", 500_000), ("1 s", 1_000_000)] {
+            lengths = lengths.push(chip(
+                name,
+                transition.duration_us == us,
+                set(Some(Transition {
+                    duration_us: us,
+                    ..transition
+                })),
+            ));
+        }
+        lengths = lengths.push(chip(
+            "Fade sound",
+            transition.audio,
+            set(Some(Transition {
+                audio: !transition.audio,
+                ..transition
+            })),
+        ));
+        part = part.push(lengths);
+        part = part.push(style::label(
+            "Centred on the scene's start; short scenes shorten it.",
+        ));
+    }
+    part.into()
 }
 
 /// A music track's dip under audible dialogue.

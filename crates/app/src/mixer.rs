@@ -149,6 +149,19 @@ pub fn track_chain(track: &Track) -> Option<ChainSpec> {
         .or_else(|| voice.then(|| voice_chain(&track.tone).ok()).flatten())
 }
 
+/// A sound clip that starts or ends on a scene boundary whose transition fades sound fades over
+/// that transition's half, never longer than the clip.
+fn transition_fade(
+    windows: &[cueframe_core::transition::Window],
+    edge: Micros,
+    clip: &cueframe_core::Clip,
+) -> Micros {
+    windows
+        .iter()
+        .find(|w| w.at_us == edge)
+        .map_or(0, |w| w.half_us.min(clip.duration_us))
+}
+
 pub struct Mix {
     tracks: Vec<TrackMix>,
     pos: u64,
@@ -159,6 +172,11 @@ pub struct Mix {
 impl Mix {
     /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
     pub fn new(project: &Project, audio: &Audio, from_us: Micros, solo: Option<Uuid>) -> Self {
+        let windows: Vec<_> = project
+            .transitions()
+            .into_iter()
+            .filter(|w| w.audio)
+            .collect();
         let mut tracks: Vec<TrackMix> = project
             .tracks
             .iter()
@@ -177,8 +195,13 @@ impl Mix {
                             source_in: to_frames(clip.source_in_us),
                             len: to_frames(clip.duration_us),
                             gain: gain(clip.gain_db),
-                            fade_in: to_frames(clip.fade_in_us),
-                            fade_out: to_frames(clip.fade_out_us),
+                            fade_in: to_frames(
+                                transition_fade(&windows, clip.start_us, clip).max(clip.fade_in_us),
+                            ),
+                            fade_out: to_frames(
+                                transition_fade(&windows, clip.end_us(), clip)
+                                    .max(clip.fade_out_us),
+                            ),
                             speed: clip.speed,
                         })
                     })
@@ -738,5 +761,88 @@ mod tests {
         let sample = |at: Micros| all[to_frames(at) as usize];
         let (under, pause) = (sample(3 * S / 2), sample(39 * S / 10));
         assert!(under < pause * 0.4, "{under} vs {pause}");
+    }
+
+    #[test]
+    fn scene_transitions_fade_only_the_sound_that_meets_the_boundary() {
+        use cueframe_core::Command;
+        use cueframe_core::transition::{Kind, Transition};
+        let (mut project, mut audio) = project_with_music(0.0, 0);
+        let music = project.tracks[2].id;
+        let source = project.tracks[2].clips[0].asset_id;
+        // Music 0.5–1.5 s, then another clip 1.5–2.5 s; a bed on the recording track throughout.
+        project
+            .insert_clip(music, Media::Audio, Clip::new(source, 3 * S / 2, 0, S))
+            .unwrap();
+        let bed = project
+            .apply(Command::AddTrack {
+                kind: TrackKind::Music,
+                name: "Bed".into(),
+                id: None,
+            })
+            .unwrap()
+            .created[0];
+        let long = Uuid::new_v4();
+        audio.insert(
+            long,
+            Arc::new(Pcm::new(vec![[0.5, 0.5]; RATE as usize * 3])),
+        );
+        project
+            .insert_clip(bed, Media::Audio, Clip::new(long, 0, 0, 5 * S / 2))
+            .unwrap();
+        let bed = project.tracks.iter().position(|t| t.id == bed).unwrap();
+        let scene = |project: &mut Project, start, end| {
+            project
+                .apply(Command::AddScene {
+                    name: "S".into(),
+                    start_us: start,
+                    end_us: end,
+                    id: None,
+                })
+                .unwrap()
+                .created[0]
+        };
+        scene(&mut project, 0, 3 * S / 2);
+        let second = scene(&mut project, 3 * S / 2, 5 * S / 2);
+        let fade = |audio| Command::SceneTransition {
+            scene: second,
+            transition: Some(Transition {
+                kind: Kind::Dissolve,
+                duration_us: 4 * S / 10,
+                audio,
+            }),
+        };
+        let music_at = |project: &Project, at: Micros| {
+            let mut solo = project.clone();
+            solo.tracks[bed].muted = true;
+            render(&solo, &audio, 0)[to_frames(at) as usize][0]
+        };
+        project.apply(fade(false)).unwrap();
+        assert!(
+            (music_at(&project, 14 * S / 10) - 0.5).abs() < 1e-4,
+            "no sound fade asked"
+        );
+        project.apply(fade(true)).unwrap();
+        // Half way through the 0.2 s fade out, and just past the boundary as the next fades in.
+        assert!((music_at(&project, 14 * S / 10) - 0.25).abs() < 1e-3);
+        assert!(music_at(&project, 3 * S / 2) < 1e-3);
+        assert!(
+            (music_at(&project, S) - 0.5).abs() < 1e-4,
+            "outside the window"
+        );
+        // The bed runs through the boundary, so it never dips.
+        let mut bed_only = project.clone();
+        bed_only.tracks[2].muted = true;
+        let bed_mix = render(&bed_only, &audio, 0);
+        assert!((bed_mix[to_frames(3 * S / 2) as usize][0] - 0.5).abs() < 1e-4);
+        // Playback from inside the fade hears what export writes.
+        let from = 7 * S / 5;
+        let mut voices_off = project.clone();
+        voices_off.tracks[3].muted = true;
+        let all = render(&voices_off, &audio, 0);
+        assert_eq!(
+            render(&voices_off, &audio, from)[..],
+            all[to_frames(from) as usize..]
+        );
     }
 }

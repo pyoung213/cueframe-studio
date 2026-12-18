@@ -150,6 +150,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<Uuid>,
     },
+    /// How a scene is entered; `None` is a plain cut.
+    SceneTransition {
+        scene: Uuid,
+        #[serde(default)]
+        transition: Option<crate::transition::Transition>,
+    },
     RenameScene {
         scene: Uuid,
         name: String,
@@ -437,6 +443,29 @@ impl Project {
         Ok(())
     }
 
+    /// Settings that change how the cut sounds and plays, not what is in it: track gain, mute,
+    /// tone, effects, ducking and scene transitions.
+    fn set_presentation(&mut self, command: Command) -> Result<(), EditError> {
+        match command {
+            Command::TrackGain { track, gain_db } => {
+                check_gain(gain_db)?;
+                self.track_mut(track)?.gain_db = gain_db;
+                Ok(())
+            }
+            Command::Mute { track, muted } => {
+                self.track_mut(track)?.muted = muted;
+                Ok(())
+            }
+            Command::Tone { track, tone } => self.set_tone(track, tone),
+            Command::TrackEffects { track, effects } => self.set_effects(track, effects),
+            Command::Ducking { track, duck_db } => self.set_ducking(track, duck_db),
+            Command::SceneTransition { scene, transition } => {
+                self.set_transition(scene, transition)
+            }
+            _ => unreachable!("only presentation settings reach here"),
+        }
+    }
+
     fn set_ducking(&mut self, track: Uuid, duck_db: Option<f32>) -> Result<(), EditError> {
         let lane = self.track_mut(track)?;
         if lane.kind != TrackKind::Music {
@@ -480,14 +509,12 @@ impl Project {
                 target.fade_in_us = fade_in_us;
                 target.fade_out_us = fade_out_us;
             }
-            Command::TrackGain { track, gain_db } => {
-                check_gain(gain_db)?;
-                self.track_mut(track)?.gain_db = gain_db;
-            }
-            Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
-            Command::Tone { track, tone } => self.set_tone(track, tone)?,
-            Command::TrackEffects { track, effects } => self.set_effects(track, effects)?,
-            Command::Ducking { track, duck_db } => self.set_ducking(track, duck_db)?,
+            command @ (Command::TrackGain { .. }
+            | Command::Mute { .. }
+            | Command::Tone { .. }
+            | Command::TrackEffects { .. }
+            | Command::Ducking { .. }
+            | Command::SceneTransition { .. }) => self.set_presentation(command)?,
             command @ (Command::ClipSpeed { .. } | Command::ClipPicture { .. }) => {
                 self.apply_picture(command)?;
             }

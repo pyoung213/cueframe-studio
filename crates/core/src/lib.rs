@@ -19,6 +19,7 @@ mod ripple;
 mod scene;
 pub mod spoken;
 mod tone;
+pub mod transition;
 
 pub use cast::{Speaker, Turn};
 pub use command::{BatchError, Command, CommandResult};
@@ -29,7 +30,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 17;
+pub const SCHEMA_VERSION: u32 = 18;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 

@@ -6,7 +6,7 @@ use crate::store;
 use crate::video::{self, Frame, VideoInfo};
 use cueframe_core::camera::Framing;
 use cueframe_core::picture::Placement;
-use cueframe_core::{AssetKind, Micros, Project, TrackKind};
+use cueframe_core::{AssetKind, Clip, Micros, Project, TrackKind};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -20,6 +20,25 @@ pub const CANVAS: (u32, u32) = (1920, 1080);
 pub struct Look {
     pub framing: Framing,
     pub placement: Placement,
+    /// During a scene transition: the other picture and how much of each shows.
+    pub blend: Option<Blend>,
+}
+
+/// One side of a transition, drawn under the shot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Layer {
+    pub asset: Uuid,
+    /// A video frame's presentation time; `None` for a still.
+    pub pts: Option<Micros>,
+    pub framing: Framing,
+    pub placement: Placement,
+}
+
+/// How a shot mixes with black or another picture, in thousandths of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Blend {
+    pub weight: u16,
+    pub other: Option<(Layer, u16)>,
 }
 
 /// What the picture shows at one project time.
@@ -32,21 +51,25 @@ pub enum Shot {
     Video(Uuid, Micros, Look),
 }
 
-/// The shot at `t`. Video tracks are read in order and the first clip covering `t` wins; a clip
-/// covers its start but not its end, so a cut belongs to the clip after it. `None` while a
-/// video's frame times are still being read.
-pub fn shot_at(
-    project: &Project,
-    videos: &HashMap<Uuid, Arc<VideoInfo>>,
-    t: Micros,
-) -> Option<Shot> {
-    let Some(clip) = project
+/// The first video clip covering `t`, as [`shot_at`] reads the tracks.
+fn clip_at(project: &Project, t: Micros) -> Option<&Clip> {
+    project
         .tracks
         .iter()
         .filter(|track| track.kind == TrackKind::Video)
         .flat_map(|track| &track.clips)
         .find(|clip| clip.start_us <= t && t < clip.end_us())
-    else {
+}
+
+/// What `clip` shows at `t`, which may fall outside it during a transition: past its end the
+/// source plays on (holding its last frame), before its start it holds its first frame.
+fn clip_shot(
+    project: &Project,
+    videos: &HashMap<Uuid, Arc<VideoInfo>>,
+    clip: Option<&Clip>,
+    t: Micros,
+) -> Option<Shot> {
+    let Some(clip) = clip else {
         return Some(Shot::Empty);
     };
     let Some(asset) = project.asset(clip.asset_id) else {
@@ -56,12 +79,12 @@ pub fn shot_at(
     let look = Look {
         framing: clip.framing(source),
         placement: clip.picture.placement(),
+        blend: None,
     };
     match asset.kind {
         AssetKind::Image => Some(Shot::Still(asset.id, look)),
         AssetKind::Video => {
             let info = videos.get(&asset.id)?;
-
             Some(Shot::Video(
                 asset.id,
                 info.frames[info.frame_index(source).unwrap_or(0)],
@@ -70,6 +93,70 @@ pub fn shot_at(
         }
         AssetKind::Audio => Some(Shot::Empty),
     }
+}
+
+/// The shot at `t`. Video tracks are read in order and the first clip covering `t` wins; a clip
+/// covers its start but not its end, so a cut belongs to the clip after it. During a scene
+/// transition the shot carries the other side and the mix. `None` while a video's frame times
+/// are still being read.
+pub fn shot_at(
+    project: &Project,
+    videos: &HashMap<Uuid, Arc<VideoInfo>>,
+    t: Micros,
+) -> Option<Shot> {
+    let Some(window) = project.transition_at(t) else {
+        return clip_shot(project, videos, clip_at(project, t), t);
+    };
+    let (out_weight, in_weight) = window.weights(t);
+    let outgoing = clip_shot(project, videos, clip_at(project, window.at_us - 1), t)?;
+    let incoming = clip_shot(project, videos, clip_at(project, window.at_us), t)?;
+    let mut sides = [(outgoing, out_weight), (incoming, in_weight)];
+    // The stronger side is the shot; the other is drawn under it.
+    if in_weight > out_weight {
+        sides.swap(0, 1);
+    }
+    let [(shot, weight), (other, other_weight)] = sides;
+    let (shot, weight, other) = match (layer(shot), layer(other)) {
+        (Some(_), other) => (shot, weight, other.map(|l| (l, other_weight))),
+        (None, Some(_)) => (other, other_weight, None),
+        (None, None) => return Some(Shot::Empty),
+    };
+    let blend = Blend {
+        weight,
+        other: other.filter(|(_, w)| *w > 0),
+    };
+    Some(match shot {
+        Shot::Empty => Shot::Empty,
+        Shot::Still(asset, look) => Shot::Still(
+            asset,
+            Look {
+                blend: Some(blend),
+                ..look
+            },
+        ),
+        Shot::Video(asset, pts, look) => Shot::Video(
+            asset,
+            pts,
+            Look {
+                blend: Some(blend),
+                ..look
+            },
+        ),
+    })
+}
+
+fn layer(shot: Shot) -> Option<Layer> {
+    let (asset, pts, look) = match shot {
+        Shot::Empty => return None,
+        Shot::Still(asset, look) => (asset, None, look),
+        Shot::Video(asset, pts, look) => (asset, Some(pts), look),
+    };
+    Some(Layer {
+        asset,
+        pts,
+        framing: look.framing,
+        placement: look.placement,
+    })
 }
 
 /// Where a `source` picture goes inside an `out` frame: as large as fits without cropping,
@@ -105,33 +192,75 @@ pub fn render(
         height,
         rgba: [0, 0, 0, 255].repeat((width * height) as usize),
     };
-    let (asset, seek, look) = match shot {
-        Shot::Empty => return Ok(out),
-        Shot::Still(asset, look) => (asset, None, look),
-        Shot::Video(asset, pts, look) => (asset, Some(pts), look),
+    let (Some(main), blend) = (layer(shot), shot_look(shot).and_then(|l| l.blend)) else {
+        return Ok(out);
     };
-    let asset = project.asset(asset).ok_or("This media is missing.")?;
+    draw(&mut out, main, project, dir, videos)?;
+    let Some(blend) = blend else {
+        return Ok(out);
+    };
+    let mut under = None;
+    if let Some((layer, _)) = blend.other {
+        let mut frame = Frame {
+            width,
+            height,
+            rgba: [0, 0, 0, 255].repeat((width * height) as usize),
+        };
+        draw(&mut frame, layer, project, dir, videos)?;
+        under = Some(frame);
+    }
+    mix(&mut out, blend, under.as_ref());
+    Ok(out)
+}
+
+fn shot_look(shot: Shot) -> Option<Look> {
+    match shot {
+        Shot::Empty => None,
+        Shot::Still(_, look) | Shot::Video(_, _, look) => Some(look),
+    }
+}
+
+/// Weighs the shot and the picture under it (or black) channel by channel; alpha stays opaque.
+fn mix(out: &mut Frame, blend: Blend, under: Option<&Frame>) {
+    let (w, uw) = (
+        u32::from(blend.weight),
+        u32::from(blend.other.map_or(0, |(_, w)| w)),
+    );
+    let below = under.map(|u| u.rgba.as_slice());
+    for (i, byte) in out.rgba.iter_mut().enumerate() {
+        // Every fourth byte is alpha, which stays opaque.
+        if i % 4 != 3 {
+            let other = below.map_or(0, |b| u32::from(b[i]));
+            *byte = ((u32::from(*byte) * w + other * uw + 500) / 1000).min(255) as u8;
+        }
+    }
+}
+
+/// Draws one picture into `out` where its framing and placement put it.
+fn draw(
+    out: &mut Frame,
+    layer: Layer,
+    project: &Project,
+    dir: &Path,
+    videos: &HashMap<Uuid, Arc<VideoInfo>>,
+) -> Result<(), String> {
+    let (width, height) = (out.width, out.height);
+    let asset = project.asset(layer.asset).ok_or("This media is missing.")?;
     let path = store::media_path(dir, asset);
-    let size = match (seek, videos.get(&asset.id)) {
+    let size = match (layer.pts, videos.get(&asset.id)) {
         (Some(_), Some(info)) => (info.width, info.height),
         (Some(_), None) => return Err("This video is still being read.".into()),
         (None, _) => video::picture_size(&path)?,
     };
-    let (left, top, scaled_width, scaled_height) = look.framing.pixels(width, height);
+    let (left, top, scaled_width, scaled_height) = layer.framing.pixels(width, height);
     let fitted = fit(size, (scaled_width, scaled_height));
-    let (x, y, w, h, crop) = place(fitted, (scaled_width, scaled_height), look.placement);
-    let picture = video::decode_picture(&path, seek, w, h)?;
-    blit(
-        &mut out,
-        &picture,
-        x - i64::from(left),
-        y - i64::from(top),
-        crop,
-    );
-    if let Some((dim, focus)) = look.framing.dimmed(width, height) {
-        darken_outside(&mut out, focus, dim);
+    let (x, y, w, h, crop) = place(fitted, (scaled_width, scaled_height), layer.placement);
+    let picture = video::decode_picture(&path, layer.pts, w, h)?;
+    blit(out, &picture, x - i64::from(left), y - i64::from(top), crop);
+    if let Some((dim, focus)) = layer.framing.dimmed(width, height) {
+        darken_outside(out, focus, dim);
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Darkens every pixel outside `[x, y, width, height]` by `dim` (0–1), for highlights.
@@ -411,6 +540,97 @@ mod tests {
             assert!(first.abs_diff(18 * scale) <= 1, "{first}");
             assert!(last.abs_diff(39 * scale) <= 1, "{last}");
             assert!(near(pixel(&still, 80 * scale, 60 * scale), [0, 0, 0]));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn transitions_blend_the_same_way_at_any_size_and_leave_cuts_alone() {
+        use cueframe_core::Command;
+        use cueframe_core::transition::{Kind, Transition};
+        let dir = std::env::temp_dir().join(format!("cueframe-transition-{}", Uuid::new_v4()));
+        let media = dir.join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video");
+        // One second each of red, green and blue.
+        std::fs::copy(fixtures.join("rough-cut.mp4"), media.join("v.mp4")).unwrap();
+        let mut project = Project::new("Transitions");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "v".into(),
+                kind: AssetKind::Video,
+                file: "v.mp4".into(),
+                duration_us: Some(3 * S),
+                sound: None,
+            })
+            .unwrap();
+        let track = project.tracks[0].id;
+        // Red, then blue, then red again.
+        for (start, source) in [(0, 0), (S, 2 * S), (2 * S, 0)] {
+            project
+                .insert_clip(track, Media::Video, Clip::new(asset, start, source, S))
+                .unwrap();
+        }
+        let mut scene = |name: &str, start, transition| {
+            let id = project
+                .apply(Command::AddScene {
+                    name: name.into(),
+                    start_us: start,
+                    end_us: start + S,
+                    id: None,
+                })
+                .unwrap()
+                .created[0];
+            project
+                .apply(Command::SceneTransition {
+                    scene: id,
+                    transition,
+                })
+                .unwrap();
+        };
+        let with = |kind| {
+            Some(Transition {
+                kind,
+                duration_us: 4 * S / 10,
+                audio: false,
+            })
+        };
+        scene("Red", 0, None);
+        scene("Blue", S, with(Kind::Dissolve));
+        scene("Red again", 2 * S, with(Kind::FadeBlack));
+        let videos =
+            HashMap::from([(asset, Arc::new(video::probe(&media.join("v.mp4")).unwrap()))]);
+        let centre = |t: Micros, size: (u32, u32)| {
+            let shot = shot_at(&project, &videos, t).unwrap();
+            let frame = render(shot, &project, &dir, &videos, size).unwrap();
+            let at = ((size.1 / 2 * size.0 + size.0 / 2) * 4) as usize;
+            [frame.rgba[at], frame.rgba[at + 1], frame.rgba[at + 2]]
+        };
+        let near =
+            |rgb: [u8; 3], want: [u8; 3]| rgb.iter().zip(want).all(|(a, b)| a.abs_diff(b) < 40);
+        let expected = [
+            // Before the dissolve: a plain cut picture.
+            (S / 2, [255, 0, 0]),
+            // A quarter in: mostly red over the held first frame of blue.
+            (9 * S / 10, [191, 0, 64]),
+            // Three quarters in: mostly blue over the red clip playing on into green.
+            (11 * S / 10, [0, 64, 191]),
+            (3 * S / 2, [0, 0, 255]),
+            // Through black: half down, black on the boundary, half up.
+            (19 * S / 10, [0, 0, 128]),
+            (2 * S, [0, 0, 0]),
+            (21 * S / 10, [128, 0, 0]),
+            (5 * S / 2, [255, 0, 0]),
+        ];
+        for (t, want) in expected {
+            let (small, large) = (centre(t, (160, 120)), centre(t, (320, 240)));
+            assert!(near(small, want), "{t}: {small:?} not {want:?}");
+            assert!(
+                small.iter().zip(large).all(|(a, b)| a.abs_diff(b) <= 2),
+                "{t}: sizes differ"
+            );
         }
         std::fs::remove_dir_all(dir).unwrap();
     }

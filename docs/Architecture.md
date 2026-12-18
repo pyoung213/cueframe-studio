@@ -149,6 +149,16 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Transitions.** A scene may carry a `transition` (schema 18): `dissolve` or `fade_black`,
+0.1–2 s, and whether sound fades too. It enters that scene, centred on its start, and takes at
+most half of the scene and half of the scene before it (`Project::transitions`), so short scenes
+shorten it and nothing on the timeline moves. `compose::shot_at` returns the stronger side as the
+shot with a `Blend` (the other side and both weights in thousandths); `compose::render` draws
+both and weighs them, so preview, export and MCP frames agree. The outgoing clip plays on past its
+end (holding its last frame), the incoming one holds its first frame before it starts. With
+sound on, sound clips that end or start on the boundary fade over that half (`mixer::Mix::new`);
+sound running through the boundary is untouched.
+
 **Ducking.** A music track with `duck_db` (schema 16, −3 to −30 dB; inspector "Duck under
 dialogue", MCP `ducking`) dips while dialogue is audible. Core decides what counts as dialogue
 (`Track::keys_ducking`: unmuted Narration and Recording tracks in the mix). `Mix::new` builds the

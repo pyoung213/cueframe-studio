@@ -360,6 +360,7 @@ impl Project {
             name: format!("{} copy", scene.name).chars().take(100).collect(),
             start_us: scene.end_us,
             end_us: scene.end_us + (scene.end_us - scene.start_us),
+            transition: scene.transition,
         };
         let created = copy.id;
         draft.place_scene(copy)?;
