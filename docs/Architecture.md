@@ -445,6 +445,17 @@ transform. Still jumps to the target for the whole interval. The shot cache incl
 the transform even when the decoded frame stays the same. Preview, inspection and
 export crop the scaled picture before caption burn-in.
 
+**Drawing focus.** Schema 17 adds `dim` (0–0.8) to a move: everything outside the focus darkens
+by that much, eased with the move, in output pixels from `Framing::dimmed`, so preview, export and
+agents' frames all darken the same region at any size. In the clip inspector **Zoom to…** or
+**Highlight…** arms the preview: drag a box (kept in canvas fractions) and a smooth move starts at
+the playhead, eases in over 0.6 s, holds and returns to full frame after 3 s or at the clip's end
+(zoom 2× with light dimming, or no zoom with stronger dimming). Each move is listed with Go and
+Remove, and Reset clears them all. On the timeline each move is a ramp along the bottom of its
+clip; dragging its left or right grip changes when it starts zooming in or is back to full frame
+(`Move::spanning` keeps the ease times where they fit). Every change is one `set_camera` command,
+so overlaps are refused and Undo restores the framing.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

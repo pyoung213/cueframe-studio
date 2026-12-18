@@ -128,7 +128,25 @@ pub fn render(
         y - i64::from(top),
         crop,
     );
+    if let Some((dim, focus)) = look.framing.dimmed(width, height) {
+        darken_outside(&mut out, focus, dim);
+    }
     Ok(out)
+}
+
+/// Darkens every pixel outside `[x, y, width, height]` by `dim` (0–1), for highlights.
+fn darken_outside(out: &mut Frame, [x, y, w, h]: [i64; 4], dim: f32) {
+    let keep = 1.0 - dim.clamp(0.0, 1.0);
+    let width = i64::from(out.width);
+    for (index, pixel) in out.rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (px, py) = (index as i64 % width, index as i64 / width);
+        if px >= x && px < x + w && py >= y && py < y + h {
+            continue;
+        }
+        for channel in &mut pixel[..3] {
+            *channel = (f32::from(*channel) * keep).round() as u8;
+        }
+    }
 }
 
 /// Where a fitted picture goes once its clip moves, scales and crops it, in a `canvas`-sized
@@ -308,6 +326,7 @@ mod tests {
             arrive_us: S / 2,
             leave_us: S / 2,
             end_us: S,
+            dim: 0.,
         });
         for (time, edge) in [(0, 35), (S / 4, 13), (S / 2, 0), (3 * S / 4, 13)] {
             let shot = shot_at(&project, &videos, 3 * S / 2 + time).unwrap();
@@ -319,6 +338,28 @@ mod tests {
                     .unwrap();
                 assert!(first.abs_diff(edge * scale) <= 1);
             }
+        }
+        // A highlight without zoom dims around the focus at any preview size.
+        project.tracks[0].clips[1].camera = vec![Move::around(
+            Focus {
+                x: 0.25,
+                y: 0.25,
+                width: 0.5,
+                height: 0.5,
+            },
+            1.,
+            0.5,
+            0,
+            S,
+        )];
+        for scale in [1, 2] {
+            let shot = shot_at(&project, &videos, 2 * S).unwrap();
+            let frame = render(shot, &project, &dir, &videos, (160 * scale, 120 * scale)).unwrap();
+            let inside = pixel(&frame, 80 * scale, 60 * scale);
+            assert!(near(inside, [255, 255, 0]), "{inside:?}");
+            // Above the focus but on the picture: half as bright.
+            let outside = pixel(&frame, 80 * scale, 20 * scale);
+            assert!(near(outside, [128, 128, 0]), "{outside:?}");
         }
         // Moved left, halved and cropped on its right: preview and export sizes agree.
         project.tracks[0].clips[1].camera.clear();

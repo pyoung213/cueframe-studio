@@ -29,7 +29,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 16;
+pub const SCHEMA_VERSION: u32 = 17;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -744,8 +744,8 @@ impl Project {
         }
         // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
-        // moves, 14 track effect presets and 15 clip speed and picture placement; older
-        // projects have none of them.
+        // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking
+        // and 17 dimming around a camera focus; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

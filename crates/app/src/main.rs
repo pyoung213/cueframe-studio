@@ -175,6 +175,8 @@ struct Studio {
     solo: Option<Uuid>,
     /// The track inspector shows its preset's stage order.
     chain_open: bool,
+    /// Dragging on the preview draws a focus: zoom in to it, or only highlight it.
+    focus_tool: Option<FocusTool>,
     playhead: Micros,
     px_per_s: f32,
     playing: Option<Playing>,
@@ -262,6 +264,8 @@ enum Message {
     TrackCommand(Command),
     /// One edit to the timeline from the inspector, applied as is.
     ClipCommand(Command),
+    FocusTool(Option<FocusTool>),
+    FocusDrawn(cueframe_core::camera::Focus),
     EditNarration,
     Export,
     ExportTo(Option<PathBuf>),
@@ -349,6 +353,7 @@ impl Studio {
             adding_track: false,
             solo: None,
             chain_open: false,
+            focus_tool: None,
             playhead: 0,
             px_per_s: 40.0,
             playing: None,
@@ -678,6 +683,8 @@ impl Studio {
             Message::ClipCommand(command) => {
                 self.command(command);
             }
+            Message::FocusTool(tool) => self.focus_tool = tool,
+            Message::FocusDrawn(focus) => self.add_focus(focus),
             Message::TrackCommand(command) => {
                 let reorder = matches!(command, Command::ReorderTrack { .. });
                 if let Some(result) = self.command(command)
@@ -1659,7 +1666,12 @@ impl Studio {
     }
 
     fn gesture(&mut self, gesture: Gesture) {
-        if self.review.is_some() && matches!(gesture, Gesture::Move { .. } | Gesture::Trim { .. }) {
+        if self.review.is_some()
+            && matches!(
+                gesture,
+                Gesture::Move { .. } | Gesture::Trim { .. } | Gesture::Camera { .. }
+            )
+        {
             self.notice = Some("Reviewing a draft is read-only. Choose Done to edit.".into());
             return;
         }
@@ -1698,6 +1710,26 @@ impl Studio {
                     clip: clip.clip,
                     start_us: start,
                     end_us: end,
+                });
+            }
+            Gesture::Camera {
+                clip: at,
+                index,
+                start,
+                end,
+            } => {
+                let Some((_, clip)) = self.clip(at) else {
+                    return;
+                };
+                let mut moves = clip.camera.clone();
+                let Some(item) = moves.get_mut(index) else {
+                    return;
+                };
+                *item = item.spanning(clip.source_at(start), clip.source_at(end));
+                self.command(Command::SetCamera {
+                    track: at.track,
+                    clip: at.clip,
+                    moves,
                 });
             }
         }
@@ -2885,12 +2917,8 @@ impl Studio {
                     .content_fit(iced::ContentFit::Contain)
                     .width(Length::Fill)
                     .height(Length::Fill);
-                match self.picture_handles() {
-                    Some(handles) => iced::widget::stack![
-                        picture,
-                        canvas(handles).width(Length::Fill).height(Length::Fill)
-                    ]
-                    .into(),
+                match self.preview_overlay() {
+                    Some(overlay) => iced::widget::stack![picture, overlay].into(),
                     None => picture.into(),
                 }
             }
@@ -2906,6 +2934,58 @@ impl Studio {
                 ..container::Style::default()
             })
             .into()
+    }
+
+    /// A camera move to `focus` starting at the playhead on the selected picture clip: three
+    /// seconds, or what is left of the clip, easing in, holding and returning to full frame.
+    fn add_focus(&mut self, focus: cueframe_core::camera::Focus) {
+        use cueframe_core::camera::{self, Move};
+        let Some(tool) = self.focus_tool.take() else {
+            return;
+        };
+        let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) else {
+            return;
+        };
+        let from = clip.source_at(self.playhead);
+        let to = (from + clip.scaled(3_000_000)).min(clip.source_in_us + clip.source_len());
+        if to < from + 500_000 {
+            self.notice =
+                Some("Leave at least half a second of the clip after the playhead.".into());
+            return;
+        }
+        let (zoom, dim) = match tool {
+            FocusTool::Zoom => (2.0, 0.3),
+            FocusTool::Highlight => (1.0, 0.55),
+        };
+        let command = Command::SetCamera {
+            track: track.id,
+            clip: clip.id,
+            moves: camera::with(&clip.camera, Move::around(focus, zoom, dim, from, to)),
+        };
+        self.command(command);
+    }
+
+    /// The canvas over the preview while a picture clip is selected and on screen: a focus to
+    /// draw, or move and scale handles.
+    fn preview_overlay(&self) -> Option<Element<'_, Message>> {
+        if self.focus_tool.is_some() {
+            self.picture_handles()?;
+            return Some(
+                canvas(handles::FocusDraw {
+                    drawn: Box::new(Message::FocusDrawn),
+                })
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+            );
+        }
+        let handles = self.picture_handles()?;
+        Some(
+            canvas(handles)
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .into(),
+        )
     }
 
     /// Move and scale handles for the selected picture clip while it is on screen.
@@ -3424,7 +3504,9 @@ impl Studio {
         }
         parts = parts.push(speed_row(track.id, clip));
         if track.kind == TrackKind::Video {
-            parts = parts.push(picture_panel(clip));
+            parts = parts
+                .push(camera_panel(track.id, clip, self.focus_tool))
+                .push(picture_panel(clip));
         }
         if let Some(linked) = self.link_row(track, clip) {
             parts = parts.push(linked);
@@ -3876,6 +3958,92 @@ fn speed_row(track: Uuid, clip: &Clip) -> Element<'_, Message> {
     ]
     .spacing(6)
     .into()
+}
+
+/// Whether a focus drawn on the preview zooms in or only dims around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusTool {
+    Zoom,
+    Highlight,
+}
+
+/// A picture clip's camera: draw a zoom or highlight on the preview, see each one, go to it,
+/// remove it or reset to the full frame. Their timing is dragged on the clip in the timeline.
+fn camera_panel(track: Uuid, clip: &Clip, tool: Option<FocusTool>) -> Element<'_, Message> {
+    let pick = |name: &'static str, which: FocusTool| {
+        let active = tool == Some(which);
+        button(text(name).size(11))
+            .padding([2, 8])
+            .style(style::chip(active))
+            .on_press(Message::FocusTool((!active).then_some(which)))
+    };
+    let set = move |moves: Vec<cueframe_core::camera::Move>| {
+        Message::ClipCommand(Command::SetCamera {
+            track,
+            clip: clip.id,
+            moves,
+        })
+    };
+    let mut panel = column![
+        row![
+            text("Camera")
+                .size(12)
+                .color(style::MUTED)
+                .width(Length::Fill),
+            button(text("Reset").size(11))
+                .padding([2, 8])
+                .style(style::ghost)
+                .on_press_maybe((!clip.camera.is_empty()).then(|| set(Vec::new()))),
+        ]
+        .align_y(Alignment::Center),
+        row![
+            pick("Zoom to…", FocusTool::Zoom),
+            pick("Highlight…", FocusTool::Highlight)
+        ]
+        .spacing(4),
+    ]
+    .spacing(8);
+    if tool.is_some() {
+        panel = panel.push(style::label(
+            "Drag a box on the preview. It starts at the playhead and returns after 3 s.",
+        ));
+    }
+    for (index, item) in clip.camera.iter().enumerate() {
+        let kind = if item.zoom > 1.0 { "Zoom" } else { "Highlight" };
+        let (from, to) = (
+            clip.timeline_at(item.start_us),
+            clip.timeline_at(item.end_us),
+        );
+        let mut rest = clip.camera.clone();
+        rest.remove(index);
+        panel = panel.push(
+            row![
+                text(format!(
+                    "{kind} {} – {}",
+                    style::time(from),
+                    style::time(to)
+                ))
+                .size(12)
+                .width(Length::Fill),
+                button(text("Go").size(11))
+                    .padding([2, 8])
+                    .style(style::ghost)
+                    .on_press(Message::Seek(from.max(clip.start_us))),
+                button(text("Remove").size(11))
+                    .padding([2, 8])
+                    .style(style::ghost)
+                    .on_press(set(rest)),
+            ]
+            .spacing(6)
+            .align_y(Alignment::Center),
+        );
+    }
+    if !clip.camera.is_empty() {
+        panel = panel.push(style::label(
+            "Drag a move's ends on the clip in the timeline to change when it zooms in and returns.",
+        ));
+    }
+    panel.into()
 }
 
 /// A crop slider's name, value and how it changes the picture.

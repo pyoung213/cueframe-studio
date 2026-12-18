@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 16);
+    assert_eq!(SCHEMA_VERSION, 17);
     assert!(
         migrated.tracks.iter().all(|t| t.duck_db.is_none()),
         "music does not duck"
@@ -692,7 +692,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
             .flat_map(|t| &t.clips)
             .all(|c| c.label.is_none() && c.color.is_none() && c.camera.is_empty())
     );
-    for version in [9, 10, 11, 12, 13, 14] {
+    for version in [9, 10, 11, 12, 13, 14, 15, 16] {
         old["schema_version"] = version.into();
         assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
     }
@@ -1249,6 +1249,7 @@ fn camera_survives_a_cut_and_scene_move() {
         arrive_us: 2 * S,
         leave_us: 4 * S,
         end_us: 6 * S,
+        dim: 0.,
     };
     let command = |item| Command::SetCamera {
         track,

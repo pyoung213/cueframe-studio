@@ -749,6 +749,56 @@ mod tests {
     }
 
     #[test]
+    fn a_drawn_focus_holds_resets_and_undoes_to_the_framing_before() {
+        use cueframe_core::camera::{self, Focus, Framing, Move};
+        let mut project = Project::new("Focus");
+        let track = project.tracks[0].id;
+        let clip = project
+            .insert_clip(track, Media::Video, Clip::new(Uuid::new_v4(), 0, 0, 10 * S))
+            .unwrap();
+        let mut session = Session::with_save(PathBuf::new(), project, counted);
+        let focus = Focus {
+            x: 0.6,
+            y: 0.1,
+            width: 0.3,
+            height: 0.2,
+        };
+        let framing = |session: &Session, t| session.project().tracks[0].clips[0].framing(t);
+        let set = |moves| Command::SetCamera { track, clip, moves };
+        // What the editor sends for a focus drawn at 2 s, then its return dragged to 8 s.
+        let drawn = Move::around(focus, 2., 0.3, 2 * S, 5 * S);
+        session.apply(None, set(camera::with(&[], drawn))).unwrap();
+        let held = framing(&session, 4 * S);
+        assert_ne!(held, Framing::default());
+        assert_eq!(
+            framing(&session, 6 * S),
+            Framing::default(),
+            "back to full frame"
+        );
+        session
+            .apply(None, set(vec![drawn.spanning(2 * S, 8 * S)]))
+            .unwrap();
+        assert_eq!(
+            framing(&session, 6 * S),
+            held,
+            "held longer at the same target"
+        );
+        session.apply(None, set(Vec::new())).unwrap();
+        assert_eq!(framing(&session, 4 * S), Framing::default(), "reset");
+        session.undo(Actor::Person).unwrap();
+        assert_eq!(framing(&session, 6 * S), held);
+        session.undo(Actor::Person).unwrap();
+        assert_eq!(framing(&session, 6 * S), Framing::default());
+        assert_eq!(framing(&session, 4 * S), held);
+        // A second focus overlapping the first is refused and changes nothing.
+        let before = session.project().clone();
+        let overlapping = Move::around(focus, 2., 0., 4 * S, 6 * S);
+        let moves = camera::with(&before.tracks[0].clips[0].camera, overlapping);
+        assert!(session.apply(None, set(moves)).is_err());
+        assert_eq!(session.project(), &before);
+    }
+
+    #[test]
     fn an_edit_from_before_an_undo_is_refused() {
         let (mut session, track, _) = session(counted);
         let seen = session.revision();

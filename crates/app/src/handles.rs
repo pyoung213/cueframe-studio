@@ -177,3 +177,109 @@ impl<M: Clone> canvas::Program<M> for Handles<M> {
         }
     }
 }
+
+/// Drag a box on the preview to choose a focus; reports it, in canvas fractions, on release.
+/// The box is kept in canvas fractions, so any preview size gives the same target.
+pub struct FocusDraw<M> {
+    pub drawn: Box<dyn Fn(cueframe_core::camera::Focus) -> M>,
+}
+
+#[derive(Default)]
+pub struct DrawState {
+    from: Option<Point>,
+    to: Option<Point>,
+}
+
+/// The canvas fraction under `at`, clamped to the canvas.
+fn fraction(bounds: Size, at: Point) -> (f64, f64) {
+    let area = shown(bounds);
+    (
+        f64::from(((at.x - area.x) / area.width).clamp(0.0, 1.0)),
+        f64::from(((at.y - area.y) / area.height).clamp(0.0, 1.0)),
+    )
+}
+
+impl<M> canvas::Program<M> for FocusDraw<M> {
+    type State = DrawState;
+
+    fn update(
+        &self,
+        state: &mut DrawState,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<M>> {
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let at = cursor.position_in(bounds)?;
+                *state = DrawState {
+                    from: Some(at),
+                    to: Some(at),
+                };
+                Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                state.from?;
+                state.to = cursor.position_in(bounds).or(state.to);
+                Some(canvas::Action::request_redraw().and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+                let (from, to) = (state.from.take()?, state.to.take()?);
+                let (a, b) = (fraction(bounds.size(), from), fraction(bounds.size(), to));
+                let focus = cueframe_core::camera::Focus {
+                    x: a.0.min(b.0),
+                    y: a.1.min(b.1),
+                    width: (a.0 - b.0).abs(),
+                    height: (a.1 - b.1).abs(),
+                };
+                // A click or a sliver is not a box.
+                (focus.width >= 0.02 && focus.height >= 0.02)
+                    .then(|| canvas::Action::publish((self.drawn)(focus)))
+                    .or(Some(canvas::Action::request_redraw()))
+            }
+            _ => None,
+        }
+    }
+
+    fn draw(
+        &self,
+        state: &DrawState,
+        renderer: &Renderer,
+        theme: &Theme,
+        bounds: Rectangle,
+        _cursor: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let accent = theme.extended_palette().primary.base.color;
+        let mut frame = Frame::new(renderer, bounds.size());
+        let area = shown(bounds.size());
+        frame.stroke(
+            &Path::rectangle(area.position(), area.size()),
+            Stroke::default()
+                .with_width(1.0)
+                .with_color(Color { a: 0.5, ..accent }),
+        );
+        if let (Some(from), Some(to)) = (state.from, state.to) {
+            let corner = Point::new(from.x.min(to.x), from.y.min(to.y));
+            let size = Size::new((from.x - to.x).abs(), (from.y - to.y).abs());
+            frame.fill_rectangle(corner, size, Color { a: 0.15, ..accent });
+            frame.stroke(
+                &Path::rectangle(corner, size),
+                Stroke::default().with_width(1.5).with_color(accent),
+            );
+        }
+        vec![frame.into_geometry()]
+    }
+
+    fn mouse_interaction(
+        &self,
+        _state: &DrawState,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> mouse::Interaction {
+        if cursor.is_over(bounds) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::default()
+        }
+    }
+}

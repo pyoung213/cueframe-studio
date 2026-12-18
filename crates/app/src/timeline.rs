@@ -28,6 +28,10 @@ pub const LANE_H: f32 = 60.0;
 const EDGE_PX: f32 = 7.0;
 const SNAP_PX: f32 = 8.0;
 const DRAG_PX: f32 = 3.0;
+/// The band along the bottom of a picture clip that shows its camera moves.
+const CAMERA_H: f32 = 10.0;
+/// The shortest camera move a drag can leave.
+const MIN_CAMERA_US: Micros = 300_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClipRef {
@@ -51,6 +55,13 @@ pub enum Gesture {
         start: Micros,
         end: Micros,
     },
+    /// A camera move's ends dragged to new timeline times.
+    Camera {
+        clip: ClipRef,
+        index: usize,
+        start: Micros,
+        end: Micros,
+    },
 }
 
 pub struct Timeline<'a> {
@@ -68,9 +79,16 @@ pub struct Timeline<'a> {
 
 #[derive(Clone, Copy)]
 enum Grab {
-    Move { offset: Micros },
+    Move {
+        offset: Micros,
+    },
     Start,
     End,
+    /// One end of a camera move: where it starts zooming in, or where it is back to full frame.
+    Camera {
+        index: usize,
+        end: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +141,25 @@ impl Timeline<'_> {
         })?;
         let (a, b) = (self.x(clip.start_us), self.x(clip.end_us()));
         let edges = b - a > EDGE_PX * 3.0;
-        let grab = if edges && at.x - a < EDGE_PX {
+        let lane_bottom = RULER_H + (lane + 1) as f32 * LANE_H - 6.0;
+        let in_band = at.y >= lane_bottom - CAMERA_H - 2.0;
+        let camera_end = in_band
+            .then(|| {
+                clip.camera.iter().enumerate().find_map(|(index, item)| {
+                    let near = |source| (at.x - self.x(clip.timeline_at(source))).abs() < EDGE_PX;
+                    if near(item.end_us) {
+                        Some(Grab::Camera { index, end: true })
+                    } else if near(item.start_us) {
+                        Some(Grab::Camera { index, end: false })
+                    } else {
+                        None
+                    }
+                })
+            })
+            .flatten();
+        let grab = if let Some(grab) = camera_end {
+            grab
+        } else if edges && at.x - a < EDGE_PX {
             Grab::Start
         } else if edges && b - at.x < EDGE_PX {
             Grab::End
@@ -195,6 +231,14 @@ impl Timeline<'_> {
                 let start = self.snap(pointer, &points).unwrap_or(pointer);
                 drag.start = start.clamp(earliest, clip.end_us() - MIN_CLIP_US);
             }
+            Grab::Camera { end, .. } => {
+                let pointer = self.snap(pointer, &[self.playhead]).unwrap_or(pointer);
+                if end {
+                    drag.end = pointer.clamp(drag.start + MIN_CAMERA_US, clip.end_us());
+                } else {
+                    drag.start = pointer.clamp(clip.start_us, drag.end - MIN_CAMERA_US);
+                }
+            }
             Grab::End => {
                 let latest = source_len.map_or(Micros::MAX, |len| {
                     clip.start_us + clip.unscaled(len.saturating_sub(clip.source_in_us))
@@ -237,13 +281,23 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     .clips
                     .iter()
                     .find(|c| c.id == clip.clip)?;
+                let (start, end) = match grab {
+                    Grab::Camera { index, .. } => {
+                        let item = found.camera.get(index)?;
+                        (
+                            found.timeline_at(item.start_us),
+                            found.timeline_at(item.end_us),
+                        )
+                    }
+                    _ => (found.start_us, found.end_us()),
+                };
                 state.drag = Some(Drag {
                     clip,
                     grab,
                     press_x: at.x,
                     moved: false,
-                    start: found.start_us,
-                    end: found.end_us(),
+                    start,
+                    end,
                     lane,
                 });
                 Some(canvas::Action::publish(Gesture::Select(clip)).and_capture())
@@ -281,6 +335,12 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                         start: drag.start,
                         end: drag.end,
                     },
+                    Grab::Camera { index, .. } => Gesture::Camera {
+                        clip: drag.clip,
+                        index,
+                        start: drag.start,
+                        end: drag.end,
+                    },
                 };
                 Some(canvas::Action::publish(event))
             }
@@ -313,12 +373,21 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         for (lane, track) in self.project.tracks.iter().enumerate() {
             for clip in &track.clips {
                 let dragged = state.drag.filter(|d| d.moved && d.clip.clip == clip.id);
+                let camera = dragged.and_then(|d| match d.grab {
+                    Grab::Camera { index, .. } => Some((index, d.start, d.end)),
+                    _ => None,
+                });
                 let (start, end, lane) = dragged
+                    .filter(|_| camera.is_none())
                     .map_or((clip.start_us, clip.end_us(), lane), |d| {
                         (d.start, d.end, d.lane)
                     });
                 let selected = self.selected.is_some_and(|s| s.clip == clip.id);
                 self.draw_clip(&mut frame, track.kind, clip, (start, end), lane, selected);
+                if !clip.camera.is_empty() {
+                    let shift = i128::from(start) - i128::from(clip.start_us);
+                    self.draw_camera(&mut frame, clip, lane, shift, camera);
+                }
             }
         }
 
@@ -400,6 +469,57 @@ impl Timeline<'_> {
                     size: 11.0.into(),
                     ..Text::default()
                 });
+            }
+        }
+    }
+
+    /// Each camera move as a ramp along the bottom of its clip: up while zooming in, flat while
+    /// holding, down on the way back, with grips at both ends. `dragged` is a move being
+    /// retimed, with its new timeline ends.
+    fn draw_camera(
+        &self,
+        frame: &mut Frame,
+        clip: &cueframe_core::Clip,
+        lane: usize,
+        shift: i128,
+        dragged: Option<(usize, Micros, Micros)>,
+    ) {
+        let bottom = RULER_H + (lane + 1) as f32 * LANE_H - 8.0;
+        let x = |t: Micros| self.x((i128::from(t) + shift).max(0) as Micros);
+        for (index, item) in clip.camera.iter().enumerate() {
+            let item = match dragged {
+                Some((which, start, end)) if which == index => {
+                    item.spanning(clip.source_at(start), clip.source_at(end))
+                }
+                _ => *item,
+            };
+            let at = |source| x(clip.timeline_at(source));
+            let (zoom_in, held, leaving, back) = (
+                at(item.start_us),
+                at(item.arrive_us),
+                at(item.leave_us),
+                at(item.end_us),
+            );
+            let top = bottom - CAMERA_H + 2.0;
+            let ramp = Path::new(|p| {
+                p.move_to(Point::new(zoom_in, bottom));
+                p.line_to(Point::new(held, top));
+                p.line_to(Point::new(leaving, top));
+                p.line_to(Point::new(back, bottom));
+                p.close();
+            });
+            let tint = if item.zoom > 1.0 {
+                style::ACCENT
+            } else {
+                color!(0xf2_c3_4e)
+            };
+            frame.fill(&ramp, Color { a: 0.45, ..tint });
+            for grip in [zoom_in, back] {
+                frame.fill_rectangle(
+                    Point::new(grip - 1.5, bottom - CAMERA_H),
+                    Size::new(3.0, CAMERA_H),
+                    tint,
+                );
             }
         }
     }
