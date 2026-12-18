@@ -73,7 +73,6 @@ pub fn fit(source: (u32, u32), out: (u32, u32)) -> (u32, u32, u32, u32) {
 
 /// The project time of output frame `n` at `numerator / denominator` frames per second, exact
 /// for fractional rates such as 30000/1001.
-#[cfg_attr(not(test), allow(dead_code))] // Offline render steps through frames with it.
 pub fn frame_time(n: u64, numerator: u32, denominator: u32) -> Micros {
     (u128::from(n) * 1_000_000 * u128::from(denominator) / u128::from(numerator.max(1))) as Micros
 }

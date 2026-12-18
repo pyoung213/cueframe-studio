@@ -30,7 +30,8 @@ Studio reads video by running `ffprobe` and `ffmpeg` as separate processes (`cra
 nothing links against FFmpeg's libraries. For development `.mise.toml` installs conda-forge's
 FFmpeg 8.1.2, whose current macOS build is configured with `--enable-gpl` (x264, x265). That is
 acceptable on a developer machine but **must not ship**: release builds must bundle an FFmpeg built
-without `--enable-gpl` and `--enable-nonfree` (decoders only; no x264/x265), place `ffmpeg` and
+without `--enable-gpl` and `--enable-nonfree` (no x264/x265) but with `--enable-libvpx` and
+`--enable-libopus` (BSD-licensed), which video export uses to write WebM with VP9 and Opus, place `ffmpeg` and
 `ffprobe` beside the Studio executable (Studio looks there before the PATH; `CUEFRAME_FFMPEG_DIR`
 overrides both), and include FFmpeg's LGPL notice and source offer. H.264/HEVC decoding may still
 need patent review per market. MPL-2.0 crates

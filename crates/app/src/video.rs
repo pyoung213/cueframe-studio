@@ -74,7 +74,7 @@ impl std::fmt::Debug for Frame {
 }
 
 /// `CUEFRAME_FFMPEG_DIR`, then the folder beside Studio's own executable, then the PATH.
-fn tool(name: &str) -> PathBuf {
+pub fn tool(name: &str) -> PathBuf {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     if let Some(dir) = std::env::var_os("CUEFRAME_FFMPEG_DIR") {
         return PathBuf::from(dir).join(file);

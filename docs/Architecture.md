@@ -124,6 +124,16 @@ fitting the picture inside without cropping (centered, even sizes) on black. The
 at half the 1920 × 1080 canvas and an offline render composes at full size with the same code;
 `frame_time` gives exact output frame times for fractional rates such as 30000/1001.
 
+**Video export.** `render.rs` writes WebM with VP9 video and Opus audio: royalty-free codecs with
+BSD-licensed encoders, chosen so a commercial build can ship the encoder. Each output frame (30 fps
+by default, exact for fractional rates) is composed by `compose::render` at the canvas size, reusing
+the last picture while the shot is unchanged, and piped as RGBA to one `ffmpeg` process; the sound is
+`mixer::mix_wav`, the same mix as live playback and WAV export. FFmpeg writes `<name>.webm.part`,
+renamed over the destination only on success; a cancel, a composition error or an encoder failure
+kills FFmpeg, removes the temporary files and leaves any earlier export as it was. Export picks the
+format from the chosen extension (`.webm` video, `.wav` sound only). Each video frame is decoded
+by its own FFmpeg call, so long exports of fast-changing footage are slow for now.
+
 **Waveform cache.** `peaks.rs` keeps each audio asset's 10 ms peaks in the project's disposable
 `cache/peaks/<asset>.peaks`: a versioned header naming the source's size and modification time,
 then the peaks. Opening a project reads these first and draws waveforms at once while the sound

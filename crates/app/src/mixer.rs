@@ -235,6 +235,28 @@ pub fn export(
     solo: Option<Uuid>,
     progress: &crate::jobs::Progress,
 ) -> Result<(), String> {
+    let file = mix_wav(project, audio, solo, progress)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let mut part = path.as_os_str().to_owned();
+    part.push(".part");
+    let part = std::path::PathBuf::from(part);
+    std::fs::write(&part, file)
+        .and_then(|()| std::fs::rename(&part, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&part);
+            format!("Could not write the export: {e}")
+        })
+}
+
+/// The whole mix as a float WAV, as exported. Reports progress and stops when canceled.
+pub fn mix_wav(
+    project: &Project,
+    audio: &Audio,
+    solo: Option<Uuid>,
+    progress: &crate::jobs::Progress,
+) -> Result<Vec<u8>, String> {
     let mut mix = Mix::new(project, audio, 0, solo);
     let mut block = vec![[0.0; 2]; BLOCK];
     let mut data = Vec::new();
@@ -260,18 +282,7 @@ pub fn export(
     }
     let mut file = wav_header(data.len() as u32);
     file.extend_from_slice(&data);
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let part = std::path::PathBuf::from(part);
-    std::fs::write(&part, file)
-        .and_then(|()| std::fs::rename(&part, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            format!("Could not write the export: {e}")
-        })
+    Ok(file)
 }
 
 fn wav_header(data_len: u32) -> Vec<u8> {

@@ -14,6 +14,7 @@ mod narration;
 mod new_voice;
 mod peaks;
 mod record;
+mod render;
 mod sample_trim;
 mod script;
 mod session;
@@ -547,11 +548,20 @@ impl Studio {
             Message::Export => {
                 let dir = store::exports_dir(self.session.dir());
                 let _ = std::fs::create_dir_all(&dir);
-                let name = format!("{}.wav", self.session.project().title);
+                let has_picture = self
+                    .session
+                    .project()
+                    .tracks
+                    .iter()
+                    .any(|t| t.kind == TrackKind::Video && !t.clips.is_empty());
+                let extension = if has_picture { "webm" } else { "wav" };
+                let name = format!("{}.{extension}", self.session.project().title);
                 return Task::perform(
                     async move {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Export the mix")
+                            .set_title("Export")
+                            .add_filter("Video (WebM: VP9 and Opus)", &["webm"])
+                            .add_filter("Sound only (WAV)", &["wav"])
                             .set_directory(dir)
                             .set_file_name(name)
                             .save_file()
@@ -567,11 +577,27 @@ impl Studio {
                 let solo = self.solo;
                 let project = self.session.project().clone();
                 let audio = self.audio.clone();
+                let videos = self.videos.clone();
+                let dir = self.session.dir().to_path_buf();
+                let as_video = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("webm"));
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            mixer::export(&project, &audio, &path, solo, &jobs::Progress::default())
-                                .map(|()| path)
+                            let progress = jobs::Progress::default();
+                            if as_video {
+                                let settings = render::Settings {
+                                    solo,
+                                    ..render::Settings::default()
+                                };
+                                render::export_video(
+                                    &project, &dir, &videos, &audio, &path, &settings, &progress,
+                                )
+                            } else {
+                                mixer::export(&project, &audio, &path, solo, &progress)
+                            }
+                            .map(|()| path)
                         })
                         .await
                         .map_err(|e| e.to_string())?
