@@ -7,15 +7,17 @@ use uuid::Uuid;
 mod cast;
 mod command;
 pub mod performance;
+mod scene;
 mod tone;
 
 pub use cast::{Speaker, Turn};
 pub use command::{BatchError, Command, CommandResult};
 pub use performance::Performance;
+pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 4;
+pub const SCHEMA_VERSION: u32 = 5;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -30,6 +32,7 @@ const MAX_ASSETS: usize = 10_000;
 pub enum EditError {
     TrackNotFound(Uuid),
     ClipNotFound(Uuid),
+    SceneNotFound(Uuid),
     Overlap { track: Uuid },
     WrongTrackKind { expected: Media, found: TrackKind },
     Invalid(String),
@@ -42,6 +45,7 @@ impl fmt::Display for EditError {
         match self {
             Self::TrackNotFound(id) => write!(f, "No track {id}."),
             Self::ClipNotFound(id) => write!(f, "No clip {id}."),
+            Self::SceneNotFound(id) => write!(f, "No scene {id}."),
             Self::Overlap { .. } => write!(f, "Clips on one track cannot overlap."),
             Self::WrongTrackKind { expected, found } => {
                 write!(f, "A {expected:?} clip cannot go on a {found:?} track.")
@@ -329,6 +333,9 @@ pub struct Project {
     /// The media library. Older files have none.
     #[serde(default)]
     pub assets: Vec<Asset>,
+    /// Named story ranges in start order. Files before schema 5 have none.
+    #[serde(default)]
+    pub scenes: Vec<Scene>,
 }
 
 impl Project {
@@ -347,6 +354,7 @@ impl Project {
                 Track::new(TrackKind::Recording, "My Voice"),
             ],
             assets: Vec::new(),
+            scenes: Vec::new(),
         }
     }
 
@@ -531,6 +539,7 @@ impl Project {
             return invalid("A project holds up to 64 tracks.");
         }
         self.validate_cast()?;
+        self.validate_scenes()?;
         let mut ids = std::collections::HashSet::new();
         if self.assets.len() > MAX_ASSETS {
             return invalid("A project holds up to 10,000 media files.");
@@ -547,6 +556,9 @@ impl Project {
             if !unique {
                 return invalid("Track and clip ids must be unique.");
             }
+        }
+        if !self.scenes.iter().all(|scene| ids.insert(scene.id)) {
+            return invalid("Scene ids must be unique.");
         }
         Ok(())
     }
@@ -586,8 +598,9 @@ impl Project {
         }
         if header.schema_version < 4 {
             project.migrate_lanes();
-            project.schema_version = 4;
         }
+        // Schema 5 added scenes; older projects open with none.
+        project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)
     }

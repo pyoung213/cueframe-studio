@@ -582,3 +582,70 @@ fn a_taken_chosen_id_is_refused_before_anything_changes() {
     assert!(project.apply(split).is_err());
     assert_eq!(project, before);
 }
+
+fn scene(project: &mut Project, name: &str, start_us: Micros, end_us: Micros) -> Uuid {
+    project
+        .apply(Command::AddScene {
+            name: name.into(),
+            start_us,
+            end_us,
+            id: None,
+        })
+        .unwrap()
+        .created[0]
+}
+
+#[test]
+fn adjacent_scenes_have_one_owner_at_their_boundary() {
+    let (mut project, _, _) = project_with_narration_clip();
+    let intro = scene(&mut project, "Intro", 0, 4 * S);
+    let demo = scene(&mut project, "Demo", 4 * S, 9 * S);
+    assert_eq!(project.scene_at(4 * S - 1).unwrap().id, intro);
+    assert_eq!(project.scene_at(4 * S).unwrap().id, demo);
+    assert!(project.scene_at(9 * S).is_none());
+    let before = project.clone();
+    let overlap = project.apply(Command::ResizeScene {
+        scene: intro,
+        start_us: 0,
+        end_us: 5 * S,
+    });
+    assert!(overlap.is_err());
+    assert_eq!(project, before);
+}
+
+#[test]
+fn splitting_and_removing_scenes_leaves_media_alone() {
+    let (mut project, _, _) = project_with_narration_clip();
+    let whole = scene(&mut project, "Walkthrough", 0, 12 * S);
+    let tracks = project.tracks.clone();
+    let later = project
+        .apply(Command::SplitScene {
+            scene: whole,
+            at_us: 6 * S,
+            right: None,
+        })
+        .unwrap()
+        .created[0];
+    assert_eq!(project.scene(whole).unwrap().end_us, 6 * S);
+    assert_eq!(project.scene(later).unwrap().start_us, 6 * S);
+    project
+        .apply(Command::RemoveScene { scene: whole })
+        .unwrap();
+    assert_eq!(project.tracks, tracks);
+    assert!(project.scene_at(S).is_none());
+    assert_eq!(
+        project.apply(Command::RemoveScene { scene: whole }),
+        Err(EditError::SceneNotFound(whole))
+    );
+}
+
+#[test]
+fn projects_before_scenes_open_with_none() {
+    let (project, _, _) = project_with_narration_clip();
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 4.into();
+    old.as_object_mut().unwrap().remove("scenes");
+    let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated.scenes, vec![]);
+    assert_eq!(migrated.schema_version, SCHEMA_VERSION);
+}

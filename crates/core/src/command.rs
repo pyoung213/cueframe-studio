@@ -93,6 +93,33 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    AddScene {
+        name: String,
+        start_us: Micros,
+        end_us: Micros,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Uuid>,
+    },
+    RenameScene {
+        scene: Uuid,
+        name: String,
+    },
+    ResizeScene {
+        scene: Uuid,
+        start_us: Micros,
+        end_us: Micros,
+    },
+    SplitScene {
+        scene: Uuid,
+        at_us: Micros,
+        /// The later half's ID, so later steps of a batch can address it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right: Option<Uuid>,
+    },
+    /// Removes the scene marker only; clips and media stay where they are.
+    RemoveScene {
+        scene: Uuid,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -207,6 +234,7 @@ impl Project {
             || self.assets.iter().any(|a| a.id == id)
             || self.cast.iter().any(|r| r.id == id)
             || self.turns.iter().any(|t| t.id == id)
+            || self.scenes.iter().any(|s| s.id == id)
             || self
                 .tracks
                 .iter()
@@ -222,7 +250,8 @@ impl Project {
             .tracks
             .iter_mut()
             .flat_map(|t| std::iter::once(&mut t.id).chain(t.clips.iter_mut().map(|c| &mut c.id)))
-            .chain(self.turns.iter_mut().map(|t| &mut t.id));
+            .chain(self.turns.iter_mut().map(|t| &mut t.id))
+            .chain(self.scenes.iter_mut().map(|s| &mut s.id));
         for slot in ids {
             if *slot == created {
                 *slot = id;
@@ -236,7 +265,11 @@ impl Project {
             right: Some(id), ..
         }
         | Command::AddTrack { id: Some(id), .. }
-        | Command::AddTurn { id: Some(id), .. } = *command
+        | Command::AddTurn { id: Some(id), .. }
+        | Command::AddScene { id: Some(id), .. }
+        | Command::SplitScene {
+            right: Some(id), ..
+        } = *command
             && (id.is_nil() || self.uses_id(id))
         {
             return invalid("That ID is already used in this project.");
@@ -337,6 +370,39 @@ impl Project {
             Command::Delete { track, clip } => {
                 self.remove_clip(track, clip)?;
             }
+            scene => return self.apply_scene(scene),
+        }
+        Ok(result)
+    }
+
+    fn apply_scene(&mut self, command: Command) -> Result<CommandResult, EditError> {
+        let mut result = CommandResult::default();
+        match command {
+            Command::AddScene {
+                name,
+                start_us,
+                end_us,
+                id,
+            } => {
+                let created = self.add_scene(name, start_us, end_us)?;
+                result.created.push(self.rename_created(created, id));
+            }
+            Command::RenameScene { scene, name } => self.rename_scene(scene, name)?,
+            Command::ResizeScene {
+                scene,
+                start_us,
+                end_us,
+            } => self.resize_scene(scene, start_us, end_us)?,
+            Command::SplitScene {
+                scene,
+                at_us,
+                right,
+            } => {
+                let created = self.split_scene(scene, at_us)?;
+                result.created.push(self.rename_created(created, right));
+            }
+            Command::RemoveScene { scene } => self.remove_scene(scene)?,
+            _ => unreachable!("clip and track commands are handled by apply"),
         }
         Ok(result)
     }
