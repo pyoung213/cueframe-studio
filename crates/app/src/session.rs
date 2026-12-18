@@ -630,4 +630,64 @@ mod tests {
         assert_eq!(session.project().tracks[1].gain_db, 0.0);
         assert!(!session.can_undo());
     }
+
+    #[test]
+    fn undoing_a_split_gives_back_one_clip_saying_the_whole_take() {
+        use cueframe_core::align::{Alignment, Heard, align};
+        use cueframe_core::{Asset, AssetKind, Command};
+        let mut project = Project::new("Words");
+        let asset = Uuid::new_v4();
+        project
+            .add_asset(Asset {
+                id: asset,
+                name: "Take".into(),
+                kind: AssetKind::Audio,
+                file: "take.wav".into(),
+                duration_us: Some(2 * S),
+                sound: None,
+            })
+            .unwrap();
+        let heard = |word: &str, from: Micros| Heard {
+            word: word.into(),
+            start_us: from,
+            end_us: from + S / 4,
+        };
+        let text = "left right".to_owned();
+        let words = align(&text, &[heard("left", 0), heard("right", S)]);
+        let alignment = Alignment {
+            text,
+            fingerprint: "f".into(),
+            words,
+        };
+        project.set_alignment(asset, alignment).unwrap();
+        let track = project.tracks[2].id;
+        let clip = project
+            .insert_clip(track, Media::Audio, Clip::new(asset, 0, 0, 2 * S))
+            .unwrap();
+        let mut session = Session::in_memory(project);
+        let said = |session: &Session| -> Vec<String> {
+            session
+                .project()
+                .spoken_by_asset(asset)
+                .into_iter()
+                .map(|(_, s)| s.transcript())
+                .collect()
+        };
+        session
+            .apply(
+                None,
+                Command::Split {
+                    track,
+                    clip,
+                    at_us: S / 2,
+                    right: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(said(&session), ["left", "right"]);
+        session.undo(Actor::Person).unwrap();
+        assert_eq!(said(&session), ["left right"]);
+        session.redo(Actor::Person).unwrap();
+        assert_eq!(said(&session), ["left", "right"]);
+    }
 }

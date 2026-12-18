@@ -2183,12 +2183,22 @@ impl Studio {
         if track.kind.media() == Media::Audio {
             parts = parts.push(self.words_row(clip.asset_id));
         }
+        let spoken = self.session.project().spoken(clip);
         if let Some(performance) = &clip.performance {
-            let words: String = performance.plain_text().chars().take(220).collect();
+            // With word timings the clip shows the words it plays; without, the whole take.
+            let (words, note) = match &spoken {
+                Some(spoken) => (spoken.transcript(), "The words this clip plays"),
+                None => (
+                    performance.plain_text(),
+                    "The whole take; time its words to see this clip's",
+                ),
+            };
+            let words: String = words.chars().take(220).collect();
             parts = parts.push(
                 container(
                     column![
                         style::heading("Script"),
+                        style::label(note),
                         text(words).size(13),
                         button(text("Edit narration").size(13))
                             .style(style::ghost)

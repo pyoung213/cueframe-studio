@@ -200,6 +200,15 @@ OpenAI-style transcription with word timestamps (`words.rs`), aligns generated n
 script and recordings to what was heard, and stores the result as one undoable change. Pauses are
 gaps of at least 250 ms between timed words.
 
+**What a clip says.** Clips never copy or rewrite words. `Project::spoken(clip)` (`spoken.rs`)
+derives them from the take's source-relative alignment: a word belongs to the clip whose source
+window holds its middle, and a performance cue to the clip that plays the moment the text before
+it ends. Times map to the timeline through the clip's start and source offset and are clamped to
+the clip, so a mid-word cut shows the word once, on the side with its middle. Trims, splits,
+ripples, moves and undo need no extra bookkeeping, and older projects whose split halves still
+carry the whole script say their own words as soon as the take is timed. Untimed takes return
+nothing derived; the inspector then shows the whole script and says so.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and

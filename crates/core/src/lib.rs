@@ -11,6 +11,7 @@ mod link;
 pub mod performance;
 mod ripple;
 mod scene;
+pub mod spoken;
 mod tone;
 
 pub use cast::{Speaker, Turn};
