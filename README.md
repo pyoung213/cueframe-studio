@@ -80,6 +80,10 @@ jobs to finish. Call `make_highlight` with the latest draft revision, `target_us
 (60000000 for a minute), ranked scene IDs in `scenes` and optional `priority_turns`.
 Check `actual_us` before review. Whole scenes may leave time unused.
 
+The [mobile prototype](crates/mobile/README.md) edits a copy of project.json.
+It supports scene selection, 100 ms trims and draft review. It is source-only
+and has not yet been tested on a device.
+
 ## Run it
 
 ```bash

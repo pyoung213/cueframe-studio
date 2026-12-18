@@ -6,8 +6,9 @@ use clap::Args;
 use crate::{command, licenses, phase, run, voicebox};
 
 /// Our crates. `dsp` is vendored from audio-platform with a slow parity suite; `--all` runs it.
-const CUEFRAME_CRATES: [&str; 6] = [
+const CUEFRAME_CRATES: [&str; 7] = [
     "cueframe-core",
+    "cueframe-mobile",
     "cueframe-stt",
     "cueframe-audio",
     "cueframe-cli",

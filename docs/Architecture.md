@@ -829,3 +829,13 @@ key, prompted to keep fillers); otherwise, and for timed transcripts, it uses Wh
 An LLM named in the environment (`CUEFRAME_LLM_*`, or `AZURE_OPENAI_*` with
 `CUEFRAME_LLM_MODEL`) wins over the endpoint saved in the app's settings, so keys stay out of
 the database. Endpoints must be HTTPS (or localhost).
+
+## Mobile touch prototype
+
+The SwiftUI and Android views in `crates/mobile` hold original and draft text
+in memory. The hosts only open a document and export a copy through system
+pickers. The Rust static library loads both versions with `Project::from_json`,
+filters clips by scene, applies linked trims through `Command::Trim` and reports
+`changes::summarize`. Only the C ABI borrows the host's UTF-8 buffer. Each host
+copies and frees the reply. Errors carry no document and leave the previous
+draft in place. Media stays on desktop. See the mobile README for verification.

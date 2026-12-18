@@ -1077,6 +1077,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cueframe-mobile"
+version = "0.1.0"
+dependencies = [
+ "cueframe-core",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
 name = "cueframe-stt"
 version = "0.1.0"
 dependencies = [
