@@ -649,3 +649,117 @@ fn projects_before_scenes_open_with_none() {
     assert_eq!(migrated.scenes, vec![]);
     assert_eq!(migrated.schema_version, SCHEMA_VERSION);
 }
+
+/// A picture clip at 2 s with its sound linked, whose source starts 1 s later.
+fn linked_pair() -> (Project, ClipAt, ClipAt) {
+    let (mut project, narration, sound) = project_with_narration_clip();
+    project.tracks[1].clips[0].source_in_us = S;
+    let video = project.tracks[0].id;
+    let picture = project
+        .insert_clip(
+            video,
+            Media::Video,
+            Clip::new(Uuid::new_v4(), 2 * S, 0, 10 * S),
+        )
+        .unwrap();
+    let picture = ClipAt {
+        track: video,
+        clip: picture,
+    };
+    let sound = ClipAt {
+        track: narration,
+        clip: sound,
+    };
+    project
+        .apply(Command::Link {
+            clips: vec![picture, sound],
+        })
+        .unwrap();
+    (project, picture, sound)
+}
+
+fn offset(project: &Project, at: ClipAt) -> i128 {
+    let clip = &project.track(at.track).unwrap().clips[0];
+    i128::from(clip.start_us) - i128::from(clip.source_in_us)
+}
+
+#[test]
+fn linked_clips_keep_their_sync_through_move_trim_and_split() {
+    let (mut project, picture, sound) = linked_pair();
+    let sync = (offset(&project, picture), offset(&project, sound));
+    project
+        .apply(Command::Move {
+            track: picture.track,
+            clip: picture.clip,
+            to: picture.track,
+            start_us: 5 * S,
+        })
+        .unwrap();
+    project
+        .apply(Command::Trim {
+            track: sound.track,
+            clip: sound.clip,
+            start_us: 6 * S,
+            end_us: 14 * S,
+        })
+        .unwrap();
+    assert_eq!(
+        project.track(picture.track).unwrap().clips[0].start_us,
+        6 * S
+    );
+    // Picture and sound stay in sync: their source offsets differ exactly as before.
+    assert_eq!(
+        offset(&project, picture) - offset(&project, sound),
+        sync.0 - sync.1
+    );
+    let rights = project
+        .apply(Command::Split {
+            track: picture.track,
+            clip: picture.clip,
+            at_us: 10 * S,
+            right: None,
+        })
+        .unwrap()
+        .created;
+    assert_eq!(rights.len(), 2);
+    let halves = project.linked(picture.track, rights[0]).unwrap();
+    assert_eq!(halves.len(), 2);
+    project
+        .apply(Command::Delete {
+            track: picture.track,
+            clip: rights[0],
+        })
+        .unwrap();
+    assert_eq!(project.track(sound.track).unwrap().clips.len(), 1);
+}
+
+#[test]
+fn a_collision_on_one_linked_lane_refuses_the_whole_move() {
+    let (mut project, picture, sound) = linked_pair();
+    project
+        .insert_clip(
+            sound.track,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 13 * S, 0, S),
+        )
+        .unwrap();
+    let before = project.clone();
+    let moved = project.apply(Command::Move {
+        track: picture.track,
+        clip: picture.clip,
+        to: picture.track,
+        start_us: 4 * S,
+    });
+    assert_eq!(moved, Err(EditError::Overlap { track: sound.track }));
+    assert_eq!(project, before);
+    project
+        .apply(Command::Unlink {
+            track: sound.track,
+            clip: sound.clip,
+        })
+        .unwrap();
+    assert_eq!(
+        project.linked(picture.track, picture.clip).unwrap().len(),
+        1
+    );
+}

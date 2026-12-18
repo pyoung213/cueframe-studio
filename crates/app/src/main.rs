@@ -1363,6 +1363,36 @@ impl Studio {
             .into()
     }
 
+    fn link_row<'a>(
+        &'a self,
+        track: &'a cueframe_core::Track,
+        clip: &'a Clip,
+    ) -> Option<Element<'a, Message>> {
+        clip.link?;
+        let others = self
+            .session
+            .project()
+            .linked(track.id, clip.id)
+            .map_or(0, |members| members.len() - 1);
+        Some(
+            row![
+                style::label(format!(
+                    "Linked with {others} clip{}; edits move them together",
+                    if others == 1 { "" } else { "s" }
+                )),
+                Space::new().width(Length::Fill),
+                button(text("Unlink").size(12))
+                    .style(style::ghost)
+                    .on_press(Message::TrackCommand(Command::Unlink {
+                        track: track.id,
+                        clip: clip.id,
+                    })),
+            ]
+            .align_y(Alignment::Center)
+            .into(),
+        )
+    }
+
     fn clip_panel<'a>(
         &'a self,
         track: &'a cueframe_core::Track,
@@ -1419,6 +1449,9 @@ impl Studio {
                     .on_release(Message::AdjustDone)
                     .into(),
                 ));
+        }
+        if let Some(linked) = self.link_row(track, clip) {
+            parts = parts.push(linked);
         }
         if let Some(performance) = &clip.performance {
             let words: String = performance.plain_text().chars().take(220).collect();

@@ -6,18 +6,20 @@ use uuid::Uuid;
 
 mod cast;
 mod command;
+mod link;
 pub mod performance;
 mod scene;
 mod tone;
 
 pub use cast::{Speaker, Turn};
 pub use command::{BatchError, Command, CommandResult};
+pub use link::ClipAt;
 pub use performance::Performance;
 pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -166,6 +168,9 @@ pub struct Clip {
     pub voice_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_id: Option<Uuid>,
+    /// Clips sharing a link move, split, trim and delete together. Schema 6 added it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<Uuid>,
 }
 
 impl Clip {
@@ -187,6 +192,7 @@ impl Clip {
             performance: None,
             voice_id: None,
             speaker_id: None,
+            link: None,
         }
     }
 
@@ -599,7 +605,7 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes; older projects open with none.
+        // Schema 5 added scenes and 6 clip links; older projects open with neither.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

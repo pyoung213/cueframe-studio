@@ -1,6 +1,6 @@
 use crate::{
-    Clip, EditError, GAIN_DB_RANGE, Media, Micros, Performance, Project, Speaker, Tone, TrackKind,
-    invalid,
+    Clip, ClipAt, EditError, GAIN_DB_RANGE, Media, Micros, Performance, Project, Speaker, Tone,
+    TrackKind, invalid,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -119,6 +119,15 @@ pub enum Command {
     /// Removes the scene marker only; clips and media stay where they are.
     RemoveScene {
         scene: Uuid,
+    },
+    /// Links clips so they move, split, trim and delete together. Returns the link ID.
+    Link {
+        clips: Vec<ClipAt>,
+    },
+    /// Unlinks a clip and everything linked to it.
+    Unlink {
+        track: Uuid,
+        clip: Uuid,
     },
 }
 
@@ -352,24 +361,23 @@ impl Project {
                 at_us,
                 right,
             } => {
-                let created = self.split_clip(track, clip, at_us)?;
-                result.created.push(self.rename_created(created, right));
+                let mut rights = self.split_linked(track, clip, at_us)?;
+                rights[0] = self.rename_created(rights[0], right);
+                result.created = rights;
             }
             Command::Trim {
                 track,
                 clip,
                 start_us,
                 end_us,
-            } => self.trim_clip(track, clip, start_us, end_us)?,
+            } => self.trim_linked(track, clip, start_us, end_us)?,
             Command::Move {
                 track,
                 clip,
                 to,
                 start_us,
-            } => self.move_clip(track, clip, to, start_us)?,
-            Command::Delete { track, clip } => {
-                self.remove_clip(track, clip)?;
-            }
+            } => self.move_linked(track, clip, to, start_us)?,
+            Command::Delete { track, clip } => self.delete_linked(track, clip)?,
             scene => return self.apply_scene(scene),
         }
         Ok(result)
@@ -402,6 +410,8 @@ impl Project {
                 result.created.push(self.rename_created(created, right));
             }
             Command::RemoveScene { scene } => self.remove_scene(scene)?,
+            Command::Link { clips } => result.created.push(self.link_clips(&clips)?),
+            Command::Unlink { track, clip } => self.unlink(track, clip)?,
             _ => unreachable!("clip and track commands are handled by apply"),
         }
         Ok(result)

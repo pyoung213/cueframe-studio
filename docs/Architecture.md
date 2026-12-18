@@ -145,6 +145,14 @@ there. AddScene, RenameScene, ResizeScene, SplitScene and RemoveScene are core c
 removing a scene drops only the marker and never touches clips or media. Older projects open
 with no scenes.
 
+Schema 6 adds clip links. Link gives two or more clips one link ID; Unlink clears it from the
+whole group. Move shifts every linked clip by the same amount on its own lane (only the addressed
+clip may change lanes), Trim moves the matching edges of each by the same amounts, Split cuts
+every linked clip that spans the position and links the right halves, and Delete removes the
+group. Each runs on a copy of the project, so a collision on any lane refuses it whole and
+relative source offsets between picture and sound never drift. The clip inspector shows a link
+and offers Unlink.
+
 **Script editing.** Narration’s Script panel lists the ordered turns and their performance marks.
 Choose a speaker or type a new role, then use Add turn or Cmd/Ctrl+Enter to save without synthesis.
 Select a name to edit and reassign that turn. Switching speakers preserves the working words

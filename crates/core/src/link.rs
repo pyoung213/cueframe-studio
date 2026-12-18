@@ -1,0 +1,160 @@
+//! Linked clips, such as a video clip and its own sound, move, split, trim and delete together.
+//! Each linked edit runs on a copy of the project, so a collision on any lane refuses it whole.
+use crate::{EditError, MIN_CLIP_US, Micros, Project, invalid};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+/// A clip addressed by its track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipAt {
+    pub track: Uuid,
+    pub clip: Uuid,
+}
+
+fn shift(at: Micros, by: i128) -> Result<Micros, EditError> {
+    Micros::try_from(i128::from(at) + by)
+        .map_err(|_| EditError::Invalid("A linked clip would start before zero.".into()))
+}
+
+impl Project {
+    /// The clip and every clip linked to it, the given clip first.
+    pub fn linked(&self, track: Uuid, clip: Uuid) -> Result<Vec<ClipAt>, EditError> {
+        let lane = self.track(track)?;
+        let link = lane.clips[lane.clip_index(clip)?].link;
+        let mut members = vec![ClipAt { track, clip }];
+        if let Some(link) = link {
+            for lane in &self.tracks {
+                for other in &lane.clips {
+                    if other.link == Some(link) && other.id != clip {
+                        members.push(ClipAt {
+                            track: lane.id,
+                            clip: other.id,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(members)
+    }
+
+    fn clip_at(&self, at: ClipAt) -> Result<&crate::Clip, EditError> {
+        let lane = self.track(at.track)?;
+        Ok(&lane.clips[lane.clip_index(at.clip)?])
+    }
+
+    fn clip_at_mut(&mut self, at: ClipAt) -> Result<&mut crate::Clip, EditError> {
+        let lane = self.track_mut(at.track)?;
+        let index = lane.clip_index(at.clip)?;
+        Ok(&mut lane.clips[index])
+    }
+
+    pub(crate) fn link_clips(&mut self, clips: &[ClipAt]) -> Result<Uuid, EditError> {
+        let mut unique: Vec<Uuid> = clips.iter().map(|at| at.clip).collect();
+        unique.sort_unstable();
+        unique.dedup();
+        if unique.len() < 2 || unique.len() != clips.len() {
+            return invalid("Choose at least two different clips to link.");
+        }
+        for at in clips {
+            self.clip_at(*at)?;
+        }
+        let link = Uuid::new_v4();
+        for at in clips {
+            self.clip_at_mut(*at)?.link = Some(link);
+        }
+        Ok(link)
+    }
+
+    pub(crate) fn unlink(&mut self, track: Uuid, clip: Uuid) -> Result<(), EditError> {
+        for at in self.linked(track, clip)? {
+            self.clip_at_mut(at)?.link = None;
+        }
+        Ok(())
+    }
+
+    /// Moves a clip and shifts every linked clip by the same amount on its own lane.
+    pub(crate) fn move_linked(
+        &mut self,
+        from: Uuid,
+        clip: Uuid,
+        to: Uuid,
+        start_us: Micros,
+    ) -> Result<(), EditError> {
+        let members = self.linked(from, clip)?;
+        let by = i128::from(start_us) - i128::from(self.clip_at(members[0])?.start_us);
+        let mut draft = self.clone();
+        let mut others = Vec::new();
+        for at in &members[1..] {
+            others.push((at.track, draft.remove_clip(at.track, at.clip)?));
+        }
+        draft.move_clip(from, clip, to, start_us)?;
+        for (track, mut other) in others {
+            other.start_us = shift(other.start_us, by)?;
+            draft.track_mut(track)?.place(other)?;
+        }
+        *self = draft;
+        Ok(())
+    }
+
+    /// Trims a clip and moves the matching edges of every linked clip by the same amounts.
+    pub(crate) fn trim_linked(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        start_us: Micros,
+        end_us: Micros,
+    ) -> Result<(), EditError> {
+        let members = self.linked(track, clip)?;
+        let target = self.clip_at(members[0])?;
+        let by_start = i128::from(start_us) - i128::from(target.start_us);
+        let by_end = i128::from(end_us) - i128::from(target.end_us());
+        let mut draft = self.clone();
+        for at in members {
+            let member = draft.clip_at(at)?;
+            let (start, end) = (
+                shift(member.start_us, by_start)?,
+                shift(member.end_us(), by_end)?,
+            );
+            draft.trim_clip(at.track, at.clip, start, end)?;
+        }
+        *self = draft;
+        Ok(())
+    }
+
+    /// Splits a clip and every linked clip that spans the same position. The right halves are
+    /// linked to each other. Returns the right halves' IDs, the given clip's first.
+    pub(crate) fn split_linked(
+        &mut self,
+        track: Uuid,
+        clip: Uuid,
+        at_us: Micros,
+    ) -> Result<Vec<Uuid>, EditError> {
+        let members = self.linked(track, clip)?;
+        let mut draft = self.clone();
+        let mut rights = vec![draft.split_clip(track, clip, at_us)?];
+        for at in &members[1..] {
+            let member = draft.clip_at(*at)?;
+            if at_us >= member.start_us + MIN_CLIP_US && at_us + MIN_CLIP_US <= member.end_us() {
+                rights.push(draft.split_clip(at.track, at.clip, at_us)?);
+            }
+        }
+        let link = (rights.len() > 1).then(Uuid::new_v4);
+        for lane in &mut draft.tracks {
+            for c in &mut lane.clips {
+                if rights.contains(&c.id) {
+                    c.link = link;
+                }
+            }
+        }
+        *self = draft;
+        Ok(rights)
+    }
+
+    pub(crate) fn delete_linked(&mut self, track: Uuid, clip: Uuid) -> Result<(), EditError> {
+        for at in self.linked(track, clip)? {
+            self.remove_clip(at.track, at.clip)?;
+        }
+        Ok(())
+    }
+}
