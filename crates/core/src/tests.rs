@@ -322,6 +322,7 @@ fn reordering_preserves_the_entire_lane_and_rejected_edits_change_nothing() {
         .apply(Command::AddTrack {
             kind: TrackKind::Video,
             name: "Overlay".into(),
+            id: None,
         })
         .unwrap()
         .created[0];
@@ -496,4 +497,88 @@ fn mix_commands_and_incompatible_replacements_are_atomic() {
         (updated.id, updated.start_us, updated.asset_id),
         (clip, 2 * S, audio)
     );
+}
+
+#[test]
+fn a_batch_can_trim_the_half_it_just_split() {
+    let (mut project, narration, clip) = project_with_narration_clip();
+    let right = Uuid::new_v4();
+    let results = project
+        .apply_batch([
+            Command::Split {
+                track: narration,
+                clip,
+                at_us: 5 * S,
+                right: Some(right),
+            },
+            Command::Trim {
+                track: narration,
+                clip: right,
+                start_us: 6 * S,
+                end_us: 9 * S,
+            },
+        ])
+        .unwrap();
+    assert_eq!(results[0].created, vec![right]);
+    let clips = &project.track(narration).unwrap().clips;
+    assert_eq!(clips.len(), 2);
+    assert_eq!(
+        (clips[1].id, clips[1].start_us, clips[1].source_in_us),
+        (right, 6 * S, 4 * S)
+    );
+}
+
+#[test]
+fn a_failing_last_step_reports_its_index_and_changes_nothing() {
+    let (mut project, narration, clip) = project_with_narration_clip();
+    let before = project.clone();
+    let taken = Uuid::new_v4();
+    let error = project
+        .apply_batch([
+            Command::Split {
+                track: narration,
+                clip,
+                at_us: 5 * S,
+                right: Some(taken),
+            },
+            Command::Mute {
+                track: narration,
+                muted: true,
+            },
+            Command::Split {
+                track: narration,
+                clip,
+                at_us: 3 * S,
+                right: Some(taken),
+            },
+        ])
+        .unwrap_err();
+    assert_eq!(error.index, 2);
+    assert_eq!(project, before);
+}
+
+#[test]
+fn batch_steps_read_from_json_with_chosen_ids() {
+    let right = Uuid::new_v4();
+    let json = format!(
+        r#"[{{"command":"split","track":"{n}","clip":"{n}","at_us":5,"right":"{right}"}},
+            {{"command":"delete","track":"{n}","clip":"{right}"}}]"#,
+        n = Uuid::nil()
+    );
+    let steps: Vec<Command> = serde_json::from_str(&json).unwrap();
+    assert!(matches!(steps[0], Command::Split { right: Some(id), .. } if id == right));
+}
+
+#[test]
+fn a_taken_chosen_id_is_refused_before_anything_changes() {
+    let (mut project, narration, clip) = project_with_narration_clip();
+    let before = project.clone();
+    let split = Command::Split {
+        track: narration,
+        clip,
+        at_us: 5 * S,
+        right: Some(narration),
+    };
+    assert!(project.apply(split).is_err());
+    assert_eq!(project, before);
 }

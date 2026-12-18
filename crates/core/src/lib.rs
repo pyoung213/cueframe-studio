@@ -10,7 +10,7 @@ pub mod performance;
 mod tone;
 
 pub use cast::{Speaker, Turn};
-pub use command::{Command, CommandResult};
+pub use command::{BatchError, Command, CommandResult};
 pub use performance::Performance;
 pub use tone::Tone;
 

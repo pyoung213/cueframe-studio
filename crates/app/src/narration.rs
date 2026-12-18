@@ -637,6 +637,7 @@ impl Narration {
             None => Command::AddTurn {
                 speaker_id,
                 performance,
+                id: None,
             },
         };
         project.apply(command)?;

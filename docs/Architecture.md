@@ -87,6 +87,13 @@ with a zero-based destination index for reorder. Choose **+ Track** to add a lan
 name to open the track inspector without changing the playhead or selected clip. Lane labels
 and clips scroll vertically together. The core rejects invalid edits before history or autosave.
 
+`Project::apply_batch` runs an ordered list of commands as one change: it edits a copy and
+keeps it only if every step succeeds, otherwise it returns the failing step's zero-based index
+and leaves the project as it was. Split (`right`), AddTrack and AddTurn (`id`) accept an ID chosen
+by the caller, so a later step in the same batch can address what an earlier step creates. A
+chosen ID already in the project is refused. Applied through the app's edit path, a batch is one
+undo step.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

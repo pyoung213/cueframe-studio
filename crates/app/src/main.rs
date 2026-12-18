@@ -346,6 +346,7 @@ impl Studio {
                         track,
                         clip,
                         at_us: self.playhead,
+                        right: None,
                     })
                     && let Some(&right) = result.created.first()
                 {
@@ -1235,11 +1236,13 @@ impl Studio {
                 column![style::heading("Add track")].spacing(10),
                 |panel, kind| {
                     let name = format!("{kind:?}");
-                    panel.push(
-                        button(text(name.clone()))
-                            .style(style::ghost)
-                            .on_press(Message::TrackCommand(Command::AddTrack { kind, name })),
-                    )
+                    panel.push(button(text(name.clone())).style(style::ghost).on_press(
+                        Message::TrackCommand(Command::AddTrack {
+                            kind,
+                            name,
+                            id: None,
+                        }),
+                    ))
                 },
             )
             .push(

@@ -48,6 +48,9 @@ pub enum Command {
     AddTrack {
         kind: TrackKind,
         name: String,
+        /// The new track's ID, so later steps of a batch can address it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Uuid>,
     },
     RenameTrack {
         track: Uuid,
@@ -63,11 +66,16 @@ pub enum Command {
     AddTurn {
         speaker_id: Uuid,
         performance: Performance,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<Uuid>,
     },
     Split {
         track: Uuid,
         clip: Uuid,
         at_us: Micros,
+        /// The right half's ID, so later steps of a batch can address it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right: Option<Uuid>,
     },
     Trim {
         track: Uuid,
@@ -91,6 +99,21 @@ pub enum Command {
 pub struct CommandResult {
     pub created: Vec<Uuid>,
 }
+
+/// A batch that stopped: the zero-based step that failed and why. Nothing was applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BatchError {
+    pub index: usize,
+    pub error: EditError,
+}
+
+impl std::fmt::Display for BatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Step {} failed: {}", self.index + 1, self.error)
+    }
+}
+
+impl std::error::Error for BatchError {}
 
 impl Project {
     fn audio_clip_mut(&mut self, track: Uuid, clip: Uuid) -> Result<&mut Clip, EditError> {
@@ -161,7 +184,68 @@ impl Project {
         Ok(())
     }
 
+    /// Applies commands in order as one change. Later steps may address IDs that earlier steps
+    /// created, including IDs the caller chose. Any failure leaves the project untouched.
+    pub fn apply_batch(
+        &mut self,
+        commands: impl IntoIterator<Item = Command>,
+    ) -> Result<Vec<CommandResult>, BatchError> {
+        let mut draft = self.clone();
+        let mut results = Vec::new();
+        for (index, command) in commands.into_iter().enumerate() {
+            let result = draft
+                .apply(command)
+                .map_err(|error| BatchError { index, error })?;
+            results.push(result);
+        }
+        *self = draft;
+        Ok(results)
+    }
+
+    fn uses_id(&self, id: Uuid) -> bool {
+        self.id == id
+            || self.assets.iter().any(|a| a.id == id)
+            || self.cast.iter().any(|r| r.id == id)
+            || self.turns.iter().any(|t| t.id == id)
+            || self
+                .tracks
+                .iter()
+                .any(|t| t.id == id || t.clips.iter().any(|c| c.id == id))
+    }
+
+    /// Gives a just-created track, turn or clip the ID its caller chose, checked by `apply`.
+    fn rename_created(&mut self, created: Uuid, chosen: Option<Uuid>) -> Uuid {
+        let Some(id) = chosen else {
+            return created;
+        };
+        let ids = self
+            .tracks
+            .iter_mut()
+            .flat_map(|t| std::iter::once(&mut t.id).chain(t.clips.iter_mut().map(|c| &mut c.id)))
+            .chain(self.turns.iter_mut().map(|t| &mut t.id));
+        for slot in ids {
+            if *slot == created {
+                *slot = id;
+            }
+        }
+        id
+    }
+
+    fn check_chosen_id(&self, command: &Command) -> Result<(), EditError> {
+        if let Command::Split {
+            right: Some(id), ..
+        }
+        | Command::AddTrack { id: Some(id), .. }
+        | Command::AddTurn { id: Some(id), .. } = *command
+            && (id.is_nil() || self.uses_id(id))
+        {
+            return invalid("That ID is already used in this project.");
+        }
+        Ok(())
+    }
+
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
+        self.check_chosen_id(&command)?;
         let mut result = CommandResult::default();
         match command {
             Command::ClipGain {
@@ -201,8 +285,9 @@ impl Project {
                 clip,
                 replacement,
             } => self.replace_clip(track, clip, *replacement)?,
-            Command::AddTrack { kind, name } => {
-                result.created.push(self.add_track(kind, &name)?);
+            Command::AddTrack { kind, name, id } => {
+                let created = self.add_track(kind, &name)?;
+                result.created.push(self.rename_created(created, id));
             }
             Command::RenameTrack { track, name } => self.rename_track(track, name)?,
             Command::ReorderTrack { track, index } => self.reorder_track(track, index)?,
@@ -223,11 +308,19 @@ impl Project {
             Command::AddTurn {
                 speaker_id,
                 performance,
+                id,
             } => {
-                result.created.push(self.add_turn(speaker_id, performance)?);
+                let created = self.add_turn(speaker_id, performance)?;
+                result.created.push(self.rename_created(created, id));
             }
-            Command::Split { track, clip, at_us } => {
-                result.created.push(self.split_clip(track, clip, at_us)?);
+            Command::Split {
+                track,
+                clip,
+                at_us,
+                right,
+            } => {
+                let created = self.split_clip(track, clip, at_us)?;
+                result.created.push(self.rename_created(created, right));
             }
             Command::Trim {
                 track,
