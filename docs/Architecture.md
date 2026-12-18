@@ -196,6 +196,15 @@ whole timeline off the UI thread and lists the results with times that seek; age
 `analyze_audio` (Review) as a job over a scene, range or everything, live or in a draft, for the
 mix or one sound track, and get timeline times back. Neither touches playback.
 
+**Picture observations.** `visual.rs` samples a range (every 250 ms by default, at most 600
+samples), composes each sample at 64 × 36 through `compose.rs`, reuses the picture while the shot is
+unchanged, and compares grey pixels. A stretch whose mean change stays under `still_below` (0.01)
+for at least `min_static_us` (1 s) is a static observation, marked `still` when it is a still
+picture, which may be an intentional hold. A step over `cut_above` (0.2) that is also at least twice
+the change on either side is a cut, so busy footage is not mistaken for cuts. Confidence is how far
+past its threshold the evidence is. Gaps break runs and never count as cuts. It only reports:
+agents run it as the `analyze_video` job (Review) with those settings, off the playback loop.
+
 **Looking at frames.** `mcp/look.rs` gives agents `get_frames` (up to 16 times, 16:9 up to
 640 px wide) and `get_contact_sheet` (up to 24 cells of at most 320 px, six columns, each sampled
 at the middle of its slice of a scene, a range or the whole timeline). Both compose through

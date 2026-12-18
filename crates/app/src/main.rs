@@ -24,6 +24,7 @@ mod take;
 mod thumbs;
 mod timeline;
 mod video;
+mod visual;
 mod voices;
 
 use cueframe_core::{

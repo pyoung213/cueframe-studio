@@ -38,6 +38,19 @@ impl Start {
                 let report = cueframe_audio::analysis::analyze(&frames, crate::media::RATE);
                 return Ok(Output::Report(report_json(&report, range.0)));
             }
+            Work::Look(project, range, settings) => {
+                let found = crate::visual::analyze(
+                    &project,
+                    dir,
+                    videos,
+                    range,
+                    &settings,
+                    &self.progress,
+                )?;
+                return Ok(Output::Report(json!({
+                    "start_us": range.0, "end_us": range.1, "observations": found,
+                })));
+            }
             Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
             Work::Video => crate::render::export_video(
                 live,
@@ -95,6 +108,8 @@ pub enum Work {
     Preview(Box<Project>, crate::render::Preview),
     /// Sound measurements of a range of the live timeline or a draft, one track or the mix.
     Analyze(Box<Project>, (Micros, Micros), Option<Uuid>),
+    /// Picture observations over a range of the live timeline or a draft.
+    Look(Box<Project>, (Micros, Micros), crate::visual::Settings),
 }
 
 /// The most a client can fetch in one answer.
@@ -140,6 +155,18 @@ pub fn tools(handle: &Value) -> Vec<Value> {
                 "end_us": { "type": "integer", "minimum": 0 },
                 "draft": { "type": "string" },
                 "track": { "type": "string" }
+            }), &[]) }),
+        json!({ "name": "analyze_video",
+            "description": "Find stretches where the picture does not change (loading screens, holds) and abrupt changes (cuts) over a scene, a range or the whole timeline, live or in a draft, as a job. Each observation has times, a 0–1 confidence and whether it is a still picture, which may be an intentional hold. Gaps are skipped. Nothing is changed. Review is enough. Sensitivity: interval_us between samples (at least 50 ms), still_below and cut_above as mean change from 0 to 1, min_static_us.",
+            "inputSchema": with(json!({
+                "scene": { "type": "string" },
+                "start_us": { "type": "integer", "minimum": 0 },
+                "end_us": { "type": "integer", "minimum": 0 },
+                "draft": { "type": "string" },
+                "interval_us": { "type": "integer", "minimum": 50000 },
+                "still_below": { "type": "number", "minimum": 0, "maximum": 1 },
+                "cut_above": { "type": "number", "minimum": 0, "maximum": 1 },
+                "min_static_us": { "type": "integer", "minimum": 0 }
             }), &[]) }),
         json!({ "name": "fetch_render",
             "description": "The file a finished export or preview job made, base64-encoded with its type and size. Up to 8 MiB; render a smaller preview for longer ranges.",
@@ -200,6 +227,7 @@ impl Agents {
             })(),
             "render_preview" => self.render_preview(arguments, session),
             "analyze_audio" => self.analyze_audio(arguments, session),
+            "analyze_video" => self.analyze_video(arguments, session),
             "fetch_render" => uuid(arguments, "job").and_then(|id| fetch(&self.jobs, id, session)),
             "get_job" => uuid(arguments, "job").and_then(|id| {
                 self.jobs
@@ -233,24 +261,7 @@ impl Agents {
             .allow(Actor::Agent, Access::Review)
             .map_err(|e| ToolError(e.to_string()))?;
         let snapshot = snapshot(arguments, session)?;
-        let (start, end) = if arguments["scene"].is_string() {
-            let id = uuid(arguments, "scene")?;
-            let scene = snapshot
-                .scene(id)
-                .map_err(|_| ToolError(format!("No scene {id}.")))?;
-            (scene.start_us, scene.end_us)
-        } else {
-            let end = snapshot.duration_us();
-            (
-                arguments["start_us"].as_u64().unwrap_or(0).min(end),
-                arguments["end_us"].as_u64().unwrap_or(end).min(end),
-            )
-        };
-        if end <= start {
-            return Err(ToolError(
-                "There is nothing to measure in that range.".into(),
-            ));
-        }
+        let (start, end) = range_of(arguments, &snapshot)?;
         let solo = sound_track(arguments, &snapshot)?;
         let (job, _) = self.jobs.start("analyze_audio", None, session.project().id);
         let answer = job.json();
@@ -259,6 +270,33 @@ impl Agents {
             progress: job.progress.clone(),
             staging: PathBuf::new(),
             work: Work::Analyze(Box::new(snapshot), (start, end), solo),
+        });
+        Ok(answer)
+    }
+
+    fn analyze_video(&mut self, arguments: &Value, session: &Session) -> Result<Value, ToolError> {
+        session
+            .allow(Actor::Agent, Access::Review)
+            .map_err(|e| ToolError(e.to_string()))?;
+        let snapshot = snapshot(arguments, session)?;
+        let range = range_of(arguments, &snapshot)?;
+        let mut settings = crate::visual::Settings::default();
+        if let Some(interval) = arguments["interval_us"].as_u64() {
+            settings.interval_us = interval.max(50_000);
+        }
+        let fraction = |key: &str| arguments[key].as_f64().map(|v| v.clamp(0.0, 1.0) as f32);
+        settings.still_below = fraction("still_below").unwrap_or(settings.still_below);
+        settings.cut_above = fraction("cut_above").unwrap_or(settings.cut_above);
+        settings.min_static_us = arguments["min_static_us"]
+            .as_u64()
+            .unwrap_or(settings.min_static_us);
+        let (job, _) = self.jobs.start("analyze_video", None, session.project().id);
+        let answer = job.json();
+        self.starts.push(Start {
+            job: job.id,
+            progress: job.progress.clone(),
+            staging: PathBuf::new(),
+            work: Work::Look(Box::new(snapshot), range, settings),
         });
         Ok(answer)
     }
@@ -392,6 +430,29 @@ fn snapshot(arguments: &Value, session: &Session) -> Result<Project, ToolError> 
         }
         None => Ok(session.project().clone()),
     }
+}
+
+/// The scene, range or whole timeline the arguments name, clamped to the project.
+fn range_of(arguments: &Value, project: &Project) -> Result<(Micros, Micros), ToolError> {
+    let (start, end) = if arguments["scene"].is_string() {
+        let id = uuid(arguments, "scene")?;
+        let scene = project
+            .scene(id)
+            .map_err(|_| ToolError(format!("No scene {id}.")))?;
+        (scene.start_us, scene.end_us)
+    } else {
+        let end = project.duration_us();
+        (
+            arguments["start_us"].as_u64().unwrap_or(0).min(end),
+            arguments["end_us"].as_u64().unwrap_or(end).min(end),
+        )
+    };
+    if end <= start {
+        return Err(ToolError(
+            "There is nothing to look at in that range.".into(),
+        ));
+    }
+    Ok((start, end))
 }
 
 /// The sound track the arguments isolate, if any.
