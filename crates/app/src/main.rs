@@ -17,6 +17,7 @@ mod script;
 mod session;
 mod store;
 mod style;
+mod take;
 mod timeline;
 mod video;
 mod voices;
@@ -127,6 +128,7 @@ struct Studio {
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
     checkpoint_name: String,
+    take: Option<take::Take>,
 }
 
 #[derive(Clone, Debug)]
@@ -173,6 +175,7 @@ enum Message {
     AgentAccess(session::Access),
     AcceptDraft(Uuid),
     DiscardDraft(Uuid),
+    Take(take::Message),
     Dismiss,
     Close,
 }
@@ -216,6 +219,7 @@ impl Studio {
             new_title: String::new(),
             checkpoints: Vec::new(),
             checkpoint_name: String::new(),
+            take: None,
         };
         let load = studio.load_audio();
         (
@@ -233,6 +237,12 @@ impl Studio {
         ];
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
+        }
+        if self.take.as_ref().is_some_and(take::Take::recording) {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(50))
+                    .map(|_| Message::Take(take::Message::Tick)),
+            );
         }
         if self.narration.waiting() {
             subscriptions.push(
@@ -567,6 +577,7 @@ impl Studio {
             },
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
+            Message::Take(message) => self.take_message(message),
             Message::Agent(event) => return self.agent(event),
             Message::JobRendered(job, rendered) => self.publish(job, rendered),
             Message::AgentAccess(access) => self.session.set_access(access),
@@ -1065,6 +1076,113 @@ impl Studio {
             .map(Message::Narration)
     }
 
+    fn take_message(&mut self, message: take::Message) {
+        match message {
+            take::Message::Start => {
+                let selected = self.selected.map(|s| s.track);
+                let Some(track) = take::target(self.session.project(), selected) else {
+                    self.notice = Some("Add a My Voice track to record a take.".into());
+                    return;
+                };
+                self.stop();
+                match take::Take::start(track, self.playhead) {
+                    Ok(started) => self.take = Some(started),
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            take::Message::Tick => {
+                if let Some(take::Take::Recording { recorder, .. }) = &self.take
+                    && recorder.stopped()
+                {
+                    self.take_message(take::Message::Stop);
+                }
+            }
+            take::Message::Stop => {
+                if let Some(recording) = self.take.take() {
+                    match recording.stop() {
+                        Ok(review) => self.take = Some(review),
+                        Err(error) => self.notice = Some(error),
+                    }
+                }
+            }
+            take::Message::Cleanup(on) => {
+                if let Some(take::Take::Review { cleanup, .. }) = &mut self.take {
+                    *cleanup = on;
+                }
+            }
+            take::Message::Play => {
+                match self
+                    .take
+                    .as_ref()
+                    .and_then(take::Take::chosen)
+                    .map(record::Recording::wav_bytes)
+                {
+                    Some(Ok(bytes)) => self.preview(bytes),
+                    Some(Err(error)) => self.notice = Some(error),
+                    None => {}
+                }
+            }
+            take::Message::Place => self.place_recording(),
+            take::Message::Discard => {
+                if let Some(speaker) = &mut self.speaker {
+                    speaker.preview = None;
+                }
+                self.take = None;
+            }
+        }
+    }
+
+    /// Stores the reviewed take and puts it on its lane. A collision or a missing lane changes
+    /// nothing and keeps the take for another try.
+    fn place_recording(&mut self) {
+        let Some(take::Take::Review {
+            track, start_us, ..
+        }) = &self.take
+        else {
+            return;
+        };
+        let (track, start_us) = (*track, *start_us);
+        let Some(chosen) = self.take.as_ref().and_then(take::Take::chosen) else {
+            return;
+        };
+        let bytes = match chosen.wav_bytes() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        };
+        let name = self
+            .session
+            .project()
+            .tracks
+            .iter()
+            .find(|t| t.id == track)
+            .map_or_else(|| "Take".to_owned(), |t| format!("{} take", t.name));
+        let (asset, pcm) = match store::add_wav(self.session.dir(), &name, &bytes) {
+            Ok(stored) => stored,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        };
+        let id = asset.id;
+        let path = store::media_path(self.session.dir(), &asset);
+        let mut clip = Clip::new(id, start_us, 0, asset.duration_us.unwrap_or_default());
+        let placed = self.edit(|project| {
+            clip.speaker_id = project.track(track)?.speaker_id;
+            project.add_asset(asset)?;
+            project.insert_clip(track, Media::Audio, clip)
+        });
+        if let Some(clip) = placed {
+            self.audio.insert(id, Arc::new(pcm));
+            self.take = None;
+            self.selected = Some(ClipRef { track, clip });
+        } else {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
     fn place_take(
         &mut self,
         audio: &[u8],
@@ -1492,6 +1610,13 @@ impl Studio {
             ))
             .size(13),
             Space::new().width(Length::Fill),
+            button(text("● Record").size(13))
+                .style(style::ghost)
+                .on_press_maybe(
+                    self.take
+                        .is_none()
+                        .then_some(Message::Take(take::Message::Start))
+                ),
             button(text("Split").size(13))
                 .style(style::ghost)
                 .on_press_maybe(self.selected.map(|_| Message::Split)),
@@ -1571,7 +1696,9 @@ impl Studio {
     }
 
     fn inspector(&self) -> Element<'_, Message> {
-        let parts = if self.adding_track {
+        let parts = if let Some(take) = &self.take {
+            column![take.view(self.session.project(), Message::Take)]
+        } else if self.adding_track {
             [
                 TrackKind::Video,
                 TrackKind::Narration,

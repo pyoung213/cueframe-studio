@@ -1,5 +1,5 @@
-//! Recording a voice sample from the default microphone: mixed to mono at the device's rate,
-//! on its own thread, and stopped at [`LIMIT`].
+//! Recording from the default microphone: mixed to mono at the device's rate, on its own thread,
+//! and stopped at a limit: [`LIMIT`] for a cloning sample, [`TAKE_LIMIT`] for a timeline take.
 
 use rodio::Source;
 use rodio::microphone::MicrophoneBuilder;
@@ -12,6 +12,8 @@ use std::time::Duration;
 /// Cloning wants 5 to 30 seconds of speech.
 pub const SHORTEST: Duration = Duration::from_secs(5);
 pub const LIMIT: Duration = Duration::from_secs(30);
+/// A take recorded onto the timeline may run this long.
+pub const TAKE_LIMIT: Duration = Duration::from_mins(30);
 /// Below this peak (about −54 dBFS) the take is silence: usually no microphone permission.
 const SILENT: f32 = 0.002;
 
@@ -39,13 +41,18 @@ pub struct Recording {
 }
 
 impl Recorder {
+    /// Records a cloning sample, stopping at [`LIMIT`].
     pub fn start() -> Result<Self, String> {
+        Self::start_for(LIMIT)
+    }
+
+    pub fn start_for(limit: Duration) -> Result<Self, String> {
         let stop = Arc::new(AtomicBool::new(false));
         let shared = Arc::new(Mutex::new(Shared::default()));
         let (opened, open_result) = mpsc::channel();
         let thread = {
             let (stop, shared) = (stop.clone(), shared.clone());
-            std::thread::spawn(move || capture(&stop, &shared, &opened))
+            std::thread::spawn(move || capture(&stop, &shared, &opened, limit))
         };
         match open_result.recv() {
             Ok(Ok(())) => Ok(Self {
@@ -109,7 +116,12 @@ fn duration(samples: usize, rate: u32) -> Duration {
 }
 
 /// Runs on the recording thread until stopped, full, or the device fails.
-fn capture(stop: &AtomicBool, shared: &Mutex<Shared>, opened: &mpsc::Sender<Result<(), String>>) {
+fn capture(
+    stop: &AtomicBool,
+    shared: &Mutex<Shared>,
+    opened: &mpsc::Sender<Result<(), String>>,
+    limit: Duration,
+) {
     let microphone = MicrophoneBuilder::new()
         .default_device()
         .map_err(|e| format!("No microphone found: {e}"))
@@ -130,7 +142,7 @@ fn capture(stop: &AtomicBool, shared: &Mutex<Shared>, opened: &mpsc::Sender<Resu
     };
     let channels = usize::from(microphone.channels().get());
     let rate = microphone.sample_rate().get();
-    let limit = (rate as usize) * LIMIT.as_secs() as usize;
+    let limit = (rate as usize) * limit.as_secs() as usize;
     lock(shared).rate = rate;
     let _ = opened.send(Ok(()));
 
@@ -202,6 +214,12 @@ impl Recording {
 
     /// Writes 16-bit mono WAV, which every engine and transcription service reads.
     pub fn write_wav(&self, path: &Path) -> Result<(), String> {
+        std::fs::write(path, self.wav_bytes()?)
+            .map_err(|e| format!("Could not save the recording: {e}"))
+    }
+
+    /// The take as 16-bit mono WAV bytes.
+    pub fn wav_bytes(&self) -> Result<Vec<u8>, String> {
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: self.rate,
@@ -209,13 +227,76 @@ impl Recording {
             sample_format: hound::SampleFormat::Int,
         };
         let failed = |e: hound::Error| format!("Could not save the recording: {e}");
-        let mut writer = hound::WavWriter::create(path, spec).map_err(failed)?;
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut bytes, spec).map_err(failed)?;
         for sample in &self.samples {
             writer
                 .write_sample((sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
                 .map_err(failed)?;
         }
-        writer.finalize().map_err(failed)
+        writer.finalize().map_err(failed)?;
+        Ok(bytes.into_inner())
+    }
+
+    pub fn duration(&self) -> Duration {
+        duration(self.samples.len(), self.rate)
+    }
+
+    /// Why this timeline take can't be placed, if it can't. A take with no sound is almost
+    /// always a microphone that the system has not let Cueframe use.
+    pub fn take_problem(&self) -> Option<String> {
+        if self.duration() < Duration::from_micros(cueframe_core::MIN_CLIP_US) {
+            Some("Nothing was recorded.".into())
+        } else if peak(&self.samples) < SILENT {
+            Some(
+                "Only silence was recorded. Check the input and that Cueframe may use the microphone."
+                    .into(),
+            )
+        } else {
+            None
+        }
+    }
+
+    /// A gentle cleanup for spoken takes: removes DC offset and rumble below about 80 Hz, trims
+    /// silence at the ends (keeping a short breath of room), and raises the level so the peak sits
+    /// at −1 dBFS, by at most +12 dB and never lower than it was. The original is untouched.
+    pub fn cleaned(&self) -> Self {
+        if self.samples.is_empty() || self.rate == 0 {
+            return self.selected(0..self.samples.len());
+        }
+        // One-pole high-pass at 80 Hz; it also removes any DC offset.
+        let rc = 1.0 / (2.0 * std::f32::consts::PI * 80.0);
+        let dt = 1.0 / self.rate as f32;
+        let alpha = rc / (rc + dt);
+        let mut filtered = Vec::with_capacity(self.samples.len());
+        let (mut previous_in, mut previous_out) = (self.samples[0], 0.0);
+        for &sample in &self.samples {
+            let out = alpha * (previous_out + sample - previous_in);
+            filtered.push(out);
+            (previous_in, previous_out) = (sample, out);
+        }
+        let loud = peak(&filtered);
+        let gate = (loud * 0.05).max(SILENT);
+        let pad = self.rate as usize * 150 / 1000;
+        let first = filtered.iter().position(|s| s.abs() >= gate);
+        let last = filtered.iter().rposition(|s| s.abs() >= gate);
+        let (Some(first), Some(last)) = (first, last) else {
+            return Self {
+                samples: filtered,
+                rate: self.rate,
+            };
+        };
+        let range = first.saturating_sub(pad)..(last + pad + 1).min(filtered.len());
+        let target = 10f32.powf(-1.0 / 20.0);
+        let gain = if loud > 0.0 {
+            (target / loud).clamp(1.0, 4.0)
+        } else {
+            1.0
+        };
+        Self {
+            samples: filtered[range].iter().map(|s| s * gain).collect(),
+            rate: self.rate,
+        }
     }
 }
 
@@ -236,6 +317,47 @@ mod tests {
         assert!(tone(6.0, 0.3).problem().is_none());
         assert!(tone(3.0, 0.3).problem().unwrap().contains("at least 5"));
         assert!(tone(10.0, 0.0001).problem().unwrap().contains("silence"));
+    }
+
+    #[test]
+    fn a_silent_or_empty_take_cannot_be_placed() {
+        assert!(tone(1.0, 0.3).take_problem().is_none());
+        assert!(
+            tone(1.0, 0.0)
+                .take_problem()
+                .unwrap()
+                .contains("microphone")
+        );
+        assert!(tone(0.0, 0.3).take_problem().unwrap().contains("Nothing"));
+    }
+
+    #[test]
+    fn cleanup_trims_quiet_ends_removes_offset_and_raises_the_level() {
+        let rate = 16_000;
+        let speech = tone(1.0, 0.2);
+        let mut samples = vec![0.1; rate];
+        samples.extend(speech.samples.iter().map(|s| s + 0.1));
+        samples.extend(vec![0.1; rate]);
+        let take = Recording {
+            samples,
+            rate: 16_000,
+        };
+        let cleaned = take.cleaned();
+        // About one second of speech plus 150 ms of room either side.
+        let seconds = cleaned.duration().as_secs_f32();
+        assert!((1.2..1.4).contains(&seconds), "{seconds}");
+        let mean = cleaned.samples.iter().sum::<f32>() / cleaned.samples.len() as f32;
+        assert!(mean.abs() < 0.01, "offset removed: {mean}");
+        let loudest = peak(&cleaned.samples);
+        assert!(
+            (0.5..=0.9).contains(&loudest),
+            "raised, not clipped: {loudest}"
+        );
+        assert_eq!(
+            take.samples.len(),
+            2 * rate + speech.samples.len(),
+            "original kept"
+        );
     }
 
     #[test]

@@ -38,6 +38,13 @@ cueframe-studio (iced) ──▶ cueframe-core   (projects, media, tracks, clips
   on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
   word offsets). Generate asks the engine for a clean take; Place routes it to the chosen speaker’s lane
   with its performance, or replaces the clip it was opened from.
+- **Timeline takes.** **● Record** in the transport (`take.rs`) records from the same microphone
+  code, up to 30 minutes, into the selected clip's voice lane or the first My Voice lane, starting
+  at the playhead. The take is reviewed before anything changes: play it with or without cleanup
+  (high-pass at 80 Hz, quiet ends trimmed with 150 ms of room, peak raised toward −1 dBFS by at
+  most +12 dB), then Place or Discard. Silence (usually a refused microphone permission) cannot be
+  placed; a capture that stops early keeps what was heard and says so. Only Place stores a WAV and
+  edits the project; a collision there changes nothing, removes the stored file and keeps the take.
 - **Voices.** The engine's profiles: ready-made Qwen CustomVoice speakers, or a new voice
   (`new_voice.rs`), one screen per step: **Record** from the default microphone (`record.rs`:
   mono, up to 30 s) or choose a file. **Select** keeps the original mono frames at their source
