@@ -254,6 +254,7 @@ enum Message {
     AdjustDone,
     Mute(Uuid),
     TrackEffects(Uuid, Option<cueframe_core::Effects>),
+    TrackDucking(Uuid, Option<f32>),
     ToggleChain,
     Solo(Uuid),
     TrackEditor(Option<(Uuid, String)>),
@@ -693,6 +694,9 @@ impl Studio {
             Message::Solo(track) => {
                 self.solo = (self.solo != Some(track)).then_some(track);
                 self.restart();
+            }
+            Message::TrackDucking(track, duck_db) => {
+                self.command(Command::Ducking { track, duck_db });
             }
             Message::TrackEffects(track, effects) => {
                 self.command(Command::TrackEffects { track, effects });
@@ -3748,6 +3752,9 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
     let voice_track = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
     if track.kind.media() == Media::Audio {
         panel = panel.push(sound_choice(track, chain_open));
+        if matches!(track.kind, TrackKind::Music) {
+            panel = panel.push(ducking(track));
+        }
     }
     if voice_track && track.effects.is_none() {
         let tone = track.tone;
@@ -3973,6 +3980,32 @@ fn picture_panel(clip: &Clip) -> Element<'_, Message> {
         panel = panel.push(line(name, value, 0.0..=0.9, percent(value), set));
     }
     panel.into()
+}
+
+/// A music track's dip under audible dialogue.
+fn ducking(track: &cueframe_core::Track) -> Element<'_, Message> {
+    let depths = [
+        ("Off", None),
+        ("−6 dB", Some(-6.0)),
+        ("−12 dB", Some(-12.0)),
+        ("−18 dB", Some(-18.0)),
+    ];
+    let chips = depths
+        .into_iter()
+        .fold(row![].spacing(4), |r, (name, depth)| {
+            r.push(
+                button(text(name).size(11))
+                    .padding([2, 8])
+                    .style(style::chip(track.duck_db == depth))
+                    .on_press(Message::TrackDucking(track.id, depth)),
+            )
+        });
+    column![
+        text("Duck under dialogue").size(12).color(style::MUTED),
+        chips
+    ]
+    .spacing(6)
+    .into()
 }
 
 /// The track's sound: the tone knobs (or nothing on music) by default, or a preset whose stage

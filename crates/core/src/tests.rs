@@ -667,7 +667,11 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 15);
+    assert_eq!(SCHEMA_VERSION, 16);
+    assert!(
+        migrated.tracks.iter().all(|t| t.duck_db.is_none()),
+        "music does not duck"
+    );
     assert!(
         migrated
             .tracks

@@ -72,6 +72,12 @@ pub enum Command {
         #[serde(default)]
         effects: Option<crate::Effects>,
     },
+    /// Dips a music track under audible dialogue by `duck_db`; `None` turns it off.
+    Ducking {
+        track: Uuid,
+        #[serde(default)]
+        duck_db: Option<f32>,
+    },
     ReplaceClip {
         track: Uuid,
         clip: Uuid,
@@ -419,6 +425,18 @@ impl Project {
         Ok(())
     }
 
+    fn set_ducking(&mut self, track: Uuid, duck_db: Option<f32>) -> Result<(), EditError> {
+        let lane = self.track_mut(track)?;
+        if lane.kind != TrackKind::Music {
+            return invalid("Only music tracks duck under dialogue.");
+        }
+        if duck_db.is_some_and(|db| !crate::DUCK_RANGE_DB.contains(&db)) {
+            return invalid("Duck music by 3 to 30 dB.");
+        }
+        lane.duck_db = duck_db;
+        Ok(())
+    }
+
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
         self.check_chosen_id(&command)?;
         let mut result = CommandResult::default();
@@ -456,6 +474,7 @@ impl Project {
             Command::Mute { track, muted } => self.track_mut(track)?.muted = muted,
             Command::Tone { track, tone } => self.set_tone(track, tone)?,
             Command::TrackEffects { track, effects } => self.set_effects(track, effects)?,
+            Command::Ducking { track, duck_db } => self.set_ducking(track, duck_db)?,
             command @ (Command::ClipSpeed { .. } | Command::ClipPicture { .. }) => {
                 self.apply_picture(command)?;
             }

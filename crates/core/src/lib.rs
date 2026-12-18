@@ -29,7 +29,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 15;
+pub const SCHEMA_VERSION: u32 = 16;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -318,12 +318,23 @@ pub struct Track {
     /// An advanced preset and stage order used instead of the tone knobs (schema 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
+    /// Music only: how far the track dips while dialogue is audible, in dB (schema 16).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duck_db: Option<f32>,
     /// Sorted by start, never overlapping.
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
 
+/// Ducking depths music may take, in dB.
+pub const DUCK_RANGE_DB: std::ops::RangeInclusive<f32> = -30.0..=-3.0;
+
 impl Track {
+    /// Audible dialogue: narration and recordings that are not muted. Only these duck music.
+    pub fn keys_ducking(&self) -> bool {
+        matches!(self.kind, TrackKind::Narration | TrackKind::Recording) && !self.muted
+    }
+
     pub fn new(kind: TrackKind, name: &str) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -337,6 +348,7 @@ impl Track {
                 TrackKind::Video | TrackKind::Music => Tone::default(),
             },
             effects: None,
+            duck_db: None,
             clips: Vec::new(),
         }
     }

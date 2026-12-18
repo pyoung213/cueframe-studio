@@ -86,6 +86,56 @@ struct TrackMix {
     gain: f32,
     chain: Option<Chain>,
     clips: Vec<ClipMix>,
+    /// Audible dialogue in this mix: it decides when music ducks.
+    keys: bool,
+    duck_db: Option<f32>,
+    /// One gain per `DUCK_HOP` frames from the project's start, when this track ducks.
+    duck: Vec<f32>,
+}
+
+/// Ducking reads dialogue levels and sets music gain every 10 ms.
+const DUCK_HOP: u64 = RATE as u64 / 100;
+
+/// Mean square level of the dialogue tracks in each hop, from the project's start; a hop is
+/// audible when any one track is, so overlapping speakers count once.
+fn speaking(tracks: &[TrackMix], end: u64) -> Vec<bool> {
+    let hops = end.div_ceil(DUCK_HOP) as usize;
+    let mut speaking = vec![false; hops];
+    let mut energy = vec![0.0f32; hops];
+    for track in tracks.iter().filter(|t| t.keys) {
+        energy.fill(0.0);
+        for clip in &track.clips {
+            for t in 0..clip.len {
+                let Some([l, r]) = clip.sample(t) else {
+                    break;
+                };
+                let level = clip.envelope(t) * track.gain;
+                let hop = ((clip.start + t) / DUCK_HOP) as usize;
+                if let Some(e) = energy.get_mut(hop) {
+                    *e += f32::midpoint(l * l, r * r) * level * level;
+                }
+            }
+        }
+        for (now, e) in speaking.iter_mut().zip(&energy) {
+            *now |= cueframe_audio::duck::audible(e / DUCK_HOP as f32);
+        }
+    }
+    speaking
+}
+
+impl TrackMix {
+    /// This track's duck gain at an absolute frame, between the hop values.
+    fn duck_at(&self, at: u64) -> f32 {
+        let (hop, into) = (
+            (at / DUCK_HOP) as usize,
+            (at % DUCK_HOP) as f32 / DUCK_HOP as f32,
+        );
+        match (self.duck.get(hop), self.duck.get(hop + 1)) {
+            (Some(a), Some(b)) => a + (b - a) * into,
+            (Some(a), None) => *a,
+            _ => 1.0,
+        }
+    }
 }
 
 /// The chain a track's sound runs through: its preset when it has one, otherwise the hidden
@@ -109,7 +159,7 @@ pub struct Mix {
 impl Mix {
     /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
     pub fn new(project: &Project, audio: &Audio, from_us: Micros, solo: Option<Uuid>) -> Self {
-        let tracks = project
+        let mut tracks: Vec<TrackMix> = project
             .tracks
             .iter()
             .filter(|t| {
@@ -137,13 +187,27 @@ impl Mix {
                     gain: gain(track.gain_db),
                     chain,
                     clips,
+                    keys: track.keys_ducking(),
+                    duck_db: track.duck_db,
+                    duck: Vec::new(),
                 }
             })
             .collect();
+        let end = to_frames(project.duration_us());
+        // Built over the whole project, whatever the start, so playback matches export.
+        if tracks.iter().any(|t| t.duck_db.is_some()) {
+            let speaking = speaking(&tracks, end);
+            let hop_s = DUCK_HOP as f32 / RATE as f32;
+            for track in &mut tracks {
+                if let Some(depth) = track.duck_db {
+                    track.duck = cueframe_audio::duck::gains(&speaking, depth, hop_s);
+                }
+            }
+        }
         Self {
             tracks,
             pos: to_frames(from_us),
-            end: to_frames(project.duration_us()),
+            end,
             scratch: vec![[0.0; 2]; BLOCK],
         }
     }
@@ -178,6 +242,13 @@ impl Mix {
             // The chain runs on silence too, so effects ring out and stay in step.
             if let Some(chain) = &mut track.chain {
                 chain.process(scratch);
+            }
+            if !track.duck.is_empty() {
+                for (i, frame) in scratch.iter_mut().enumerate() {
+                    let g = track.duck_at(from + i as u64);
+                    frame[0] *= g;
+                    frame[1] *= g;
+                }
             }
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
                 o[0] += s[0] * track.gain;
@@ -570,5 +641,102 @@ mod tests {
         assert_eq!(&header[..4], b"RIFF");
         assert_eq!(header.len(), 44);
         assert_eq!(u32::from_le_bytes(header[24..28].try_into().unwrap()), RATE);
+    }
+
+    #[test]
+    fn music_ducks_once_under_overlapping_voices_recovers_and_matches_export() {
+        let mut project = Project::new("Ducking");
+        let (voice, music, recording) = (
+            project.tracks[1].id,
+            project.tracks[2].id,
+            project.tracks[3].id,
+        );
+        assert_eq!(project.tracks[3].kind, TrackKind::Recording);
+        let (bed, speech) = (Uuid::new_v4(), Uuid::new_v4());
+        let audio = HashMap::from([
+            (bed, Arc::new(Pcm::new(vec![[0.1, 0.1]; RATE as usize * 6]))),
+            (
+                speech,
+                Arc::new(Pcm::new(vec![[0.3, -0.3]; RATE as usize * 2])),
+            ),
+        ]);
+        project
+            .insert_clip(music, Media::Audio, Clip::new(bed, 0, 0, 6 * S))
+            .unwrap();
+        // Narration 0.5–2 s, the recording overlapping 1–2.5 s, a pause, narration 4–5 s.
+        for (track, start, len) in [
+            (voice, S / 2, 3 * S / 2),
+            (recording, S, 3 * S / 2),
+            (voice, 4 * S, S),
+        ] {
+            project
+                .insert_clip(track, Media::Audio, Clip::new(speech, start, 0, len))
+                .unwrap();
+        }
+        project
+            .apply(cueframe_core::Command::Ducking {
+                track: music,
+                duck_db: Some(-12.0),
+            })
+            .unwrap();
+        let music_gain = |project: &Project, at: Micros| {
+            let mix = Mix::new(project, &audio, 0, None);
+            let track = mix.tracks.iter().find(|t| t.duck_db.is_some()).unwrap();
+            track.duck_at(to_frames(at))
+        };
+        let low = gain(-12.0);
+        for at in [3 * S / 2, 9 * S / 5, 22 * S / 10] {
+            let g = music_gain(&project, at);
+            assert!(
+                (g - low).abs() < 1e-3,
+                "one voice or two, the same dip at {at}: {g}"
+            );
+        }
+        assert!(
+            music_gain(&project, 39 * S / 10) > 0.95,
+            "recovers in the pause"
+        );
+        assert!(
+            (music_gain(&project, S / 4) - 1.0).abs() < 1e-6,
+            "full before anyone speaks"
+        );
+
+        // A muted voice never ducks: mute the recording and music is back up soon after 2 s.
+        let mut muted = project.clone();
+        muted.tracks[3].muted = true;
+        let (after, without) = (
+            music_gain(&project, 32 * S / 10),
+            music_gain(&muted, 32 * S / 10),
+        );
+        assert!(
+            without > 0.95 && after < without - 0.05,
+            "{after} vs {without}"
+        );
+
+        // The music as heard is the mix less the voices alone (their tone chains start fresh at
+        // each playback start, so compare the music, which is what ducking changes).
+        let music_from = |from: Micros| -> Vec<f32> {
+            let mut voices = project.clone();
+            voices.tracks[2].muted = true;
+            let (all, voices) = (
+                render(&project, &audio, from),
+                render(&voices, &audio, from),
+            );
+            all.iter().zip(&voices).map(|(a, v)| a[0] - v[0]).collect()
+        };
+        let all = music_from(0);
+        // Playback from any point hears the same ducked music export writes there.
+        let from = 1_700_000;
+        let tail = music_from(from);
+        let offset = to_frames(from) as usize;
+        let worst = tail
+            .iter()
+            .zip(&all[offset..])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1e-6, "{worst}");
+        let sample = |at: Micros| all[to_frames(at) as usize];
+        let (under, pause) = (sample(3 * S / 2), sample(39 * S / 10));
+        assert!(under < pause * 0.4, "{under} vs {pause}");
     }
 }

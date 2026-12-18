@@ -149,6 +149,15 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Ducking.** A music track with `duck_db` (schema 16, −3 to −30 dB; inspector "Duck under
+dialogue", MCP `ducking`) dips while dialogue is audible. Core decides what counts as dialogue
+(`Track::keys_ducking`: unmuted Narration and Recording tracks in the mix). `Mix::new` builds the
+curve offline over the whole project, whatever the start: the mean square of each dialogue
+track's clips (gain and fades, before tone) per 10 ms hop, audible above −45 dBFS on any one
+track, so overlapping speakers count once; `cueframe_audio::duck::gains` holds 0.3 s, then
+smooths with a 50 ms attack and 250 ms release. The block loop only interpolates that curve, so
+playback allocates nothing and hears the same music the export writes.
+
 **Video.** `video.rs` runs `ffprobe` to read a file's size, length, whether it has sound and
 the presentation time of every frame of its first video stream, and `ffmpeg` to decode the one
 frame shown at a source time (the last frame presented at or before it) as RGBA, scaled to fit.
