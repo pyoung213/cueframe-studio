@@ -153,6 +153,10 @@ pub enum Command {
         #[serde(default)]
         text: Option<String>,
     },
+    /// Sets how captions look and whether they are burned into the picture.
+    CaptionStyle {
+        style: crate::captions::Style,
+    },
     /// Removes a time range from every lane and leaves the gap; nothing else moves.
     LiftRange {
         start_us: Micros,
@@ -461,6 +465,7 @@ impl Project {
             } => self.ripple_delete(start_us, end_us, tracks)?,
             Command::LiftRange { start_us, end_us } => self.lift(start_us, end_us)?,
             Command::CaptionText { key, text } => self.correct_caption(key, text)?,
+            Command::CaptionStyle { style } => self.caption_style = style,
             Command::MoveRange {
                 start_us,
                 end_us,

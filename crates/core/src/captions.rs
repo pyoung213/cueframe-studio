@@ -16,6 +16,48 @@ pub const MAX_LINES: usize = 2;
 const MAX_CUE_US: Micros = 6_000_000;
 const PAUSE_US: Micros = 700_000;
 
+/// How burned-in captions look. Off unless turned on; presets stay restrained.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Style {
+    pub burn_in: bool,
+    pub preset: Preset,
+    pub position: Position,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Preset {
+    /// White text with a soft dark edge.
+    #[default]
+    Clean,
+    /// White text on a translucent dark box.
+    Boxed,
+    /// Boxed and a size larger, for small screens.
+    Large,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Position {
+    #[default]
+    Bottom,
+    Top,
+}
+
+impl Style {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// The cue on screen at `t`: the latest one to start among those running at `t`.
+pub fn cue_at(cues: &[Cue], t: Micros) -> Option<&Cue> {
+    cues.iter()
+        .filter(|c| c.start_us <= t && t < c.end_us)
+        .max_by_key(|c| c.start_us)
+}
+
 /// Which words a cue covers: a take, a byte range of its text and how many words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CueKey {

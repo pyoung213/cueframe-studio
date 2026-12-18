@@ -141,7 +141,13 @@ fn compose_at(
 ) -> Result<(Shot, Frame), ToolError> {
     let shot = compose::shot_at(project, &view.videos, t)
         .ok_or_else(|| ToolError("A video is still being read; try again shortly.".into()))?;
-    let frame = compose::render(shot, project, session.dir(), &view.videos, size)?;
+    let mut frame = compose::render(shot, project, session.dir(), &view.videos, size)?;
+    let style = project.caption_style;
+    if style.burn_in
+        && let Some(text) = crate::burn::text_at(&project.captions().0, style, t)
+    {
+        crate::burn::caption(&mut frame, &text, style);
+    }
     Ok((shot, frame))
 }
 

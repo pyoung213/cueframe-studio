@@ -23,7 +23,7 @@ pub use scene::Scene;
 pub use tone::Tone;
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 10;
+pub const SCHEMA_VERSION: u32 = 11;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -360,6 +360,9 @@ pub struct Project {
     /// Caption wording people corrected, by the words each covers. Schema 10 added them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub caption_corrections: Vec<captions::Correction>,
+    /// Burned-in caption look. Schema 11 added it.
+    #[serde(default, skip_serializing_if = "captions::Style::is_default")]
+    pub caption_style: captions::Style,
 }
 
 impl Project {
@@ -381,6 +384,7 @@ impl Project {
             scenes: Vec::new(),
             alignments: std::collections::BTreeMap::new(),
             caption_corrections: Vec::new(),
+            caption_style: captions::Style::default(),
         }
     }
 
@@ -638,8 +642,8 @@ impl Project {
         if header.schema_version < 4 {
             project.migrate_lanes();
         }
-        // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings and
-        // 10 caption corrections; older projects have none of them.
+        // Schema 5 added scenes, 6 clip links, 7 video assets, 8 their sound, 9 word timings,
+        // 10 caption corrections and 11 the caption style; older projects have none of them.
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)

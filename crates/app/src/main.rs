@@ -3,6 +3,7 @@
 //! narration written, directed and voiced in the app by a voice engine that runs out of sight.
 
 mod audition;
+mod burn;
 mod compose;
 mod engine;
 mod jobs;
@@ -108,6 +109,9 @@ struct Playing {
     from: Micros,
 }
 
+/// What the preview shows: the composed shot and the caption burned over it.
+type Look = (compose::Shot, Option<String>);
+
 type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
 #[allow(clippy::struct_excessive_bools, reason = "independent editor toggles")]
@@ -116,9 +120,11 @@ struct Studio {
     agents: mcp::Agents,
     videos: HashMap<Uuid, Arc<video::VideoInfo>>,
     /// The composed preview picture and the shot it shows.
-    frame: Option<(compose::Shot, iced::widget::image::Handle)>,
+    frame: Option<(Look, iced::widget::image::Handle)>,
     /// The shot being composed now, so at most one runs and stale ones are skipped.
-    decoding: Option<compose::Shot>,
+    decoding: Option<Look>,
+    /// Caption cues as of a revision, for burning into the preview.
+    preview_cues: (u64, Vec<cueframe_core::captions::Cue>),
     audio: mixer::Audio,
     loading: HashSet<Uuid>,
     page: Page,
@@ -171,7 +177,7 @@ enum Message {
     Decoded(Uuid, Result<Arc<Pcm>, String>),
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
     Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
-    FrameDecoded(compose::Shot, Result<Arc<video::Frame>, String>),
+    FrameDecoded(Look, Result<Arc<video::Frame>, String>),
     Import,
     Imported(Vec<Imported>),
     Add(Uuid, TrackKind),
@@ -242,6 +248,7 @@ impl Studio {
             videos: HashMap::new(),
             frame: None,
             decoding: None,
+            preview_cues: (u64::MAX, Vec::new()),
             audio: mixer::Audio::new(),
             loading: HashSet::new(),
             page: Page::Editor,
@@ -441,7 +448,7 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::FrameDecoded(shot, result) => {
+            Message::FrameDecoded(look, result) => {
                 self.decoding = None;
                 match result {
                     Ok(frame) => {
@@ -450,7 +457,7 @@ impl Studio {
                             frame.height,
                             frame.rgba.clone(),
                         );
-                        self.frame = Some((shot, handle));
+                        self.frame = Some((look, handle));
                     }
                     Err(error) => self.notice = Some(error),
                 }
@@ -1066,27 +1073,39 @@ impl Studio {
     /// showing or a composition is running.
     fn refresh_frame(&mut self) -> Task<Message> {
         let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
-        let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty) else {
+        let style = self.session.project().caption_style;
+        if style.burn_in && self.preview_cues.0 != self.session.revision() {
+            self.preview_cues = (self.session.revision(), self.session.project().captions().0);
+        }
+        let caption = crate::burn::text_at(&self.preview_cues.1, style, self.playhead);
+        let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty || caption.is_some())
+        else {
             // Nothing to show here: drop the old picture rather than leave it standing in a gap.
             self.frame = None;
             return Task::none();
         };
-        if self.frame.as_ref().is_some_and(|(s, _)| *s == shot) || self.decoding.is_some() {
+        let look = (shot, caption);
+        if self.frame.as_ref().is_some_and(|(l, _)| *l == look) || self.decoding.is_some() {
             return Task::none();
         }
-        self.decoding = Some(shot);
+        self.decoding = Some(look.clone());
         let project = self.session.project().clone();
         let dir = self.session.dir().to_path_buf();
         let videos = self.videos.clone();
+        let task_look = look.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    compose::render(shot, &project, &dir, &videos, PREVIEW).map(Arc::new)
+                    let mut frame = compose::render(shot, &project, &dir, &videos, PREVIEW)?;
+                    if let Some(text) = &task_look.1 {
+                        crate::burn::caption(&mut frame, text, project.caption_style);
+                    }
+                    Ok::<_, String>(Arc::new(frame))
                 })
                 .await
                 .map_err(|e| e.to_string())?
             },
-            move |result| Message::FrameDecoded(shot, result),
+            move |result| Message::FrameDecoded(look.clone(), result),
         )
     }
 
@@ -1963,7 +1982,7 @@ impl Studio {
     fn preview_view(&self) -> Element<'_, Message> {
         let shot = compose::shot_at(self.session.project(), &self.videos, self.playhead);
         let content: Element<'_, Message> = match (shot, &self.frame) {
-            (Some(compose::Shot::Empty), _) => center(
+            (Some(compose::Shot::Empty), None) => center(
                 column![
                     text("Nothing on the Video track here").size(15),
                     style::label(
@@ -2082,6 +2101,7 @@ impl Studio {
                         "Select a clip for volume and fades, or a lane name for track settings."
                     ),
                     self.sound_check_view(),
+                    self.captions_view(),
                 ]
                 .spacing(14)
             }
@@ -2091,6 +2111,72 @@ impl Studio {
             .height(Length::Fill)
             .padding(18)
             .style(style::panel)
+            .into()
+    }
+
+    /// Burned-in captions: on or off, a preset and a position, each one shared command.
+    fn captions_view(&self) -> Element<'_, Message> {
+        use cueframe_core::captions::{Position, Preset};
+        let style = self.session.project().caption_style;
+        let set = move |style| Message::TrackCommand(Command::CaptionStyle { style });
+        let chip = |label: &'static str, active: bool, message: Message| {
+            button(text(label).size(12))
+                .style(style::chip(active))
+                .on_press(message)
+        };
+        let mut panel = column![
+            row![
+                text("Captions").size(14).font(style::BOLD),
+                Space::new().width(Length::Fill),
+                chip(
+                    if style.burn_in {
+                        "Shown in video"
+                    } else {
+                        "Off"
+                    },
+                    style.burn_in,
+                    set(cueframe_core::captions::Style {
+                        burn_in: !style.burn_in,
+                        ..style
+                    }),
+                ),
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6);
+        if style.burn_in {
+            panel = panel
+                .push(
+                    [
+                        ("Clean", Preset::Clean),
+                        ("Boxed", Preset::Boxed),
+                        ("Large", Preset::Large),
+                    ]
+                    .into_iter()
+                    .fold(row![].spacing(4), |row, (label, preset)| {
+                        row.push(chip(
+                            label,
+                            style.preset == preset,
+                            set(cueframe_core::captions::Style { preset, ..style }),
+                        ))
+                    }),
+                )
+                .push(
+                    [("Bottom", Position::Bottom), ("Top", Position::Top)]
+                        .into_iter()
+                        .fold(row![].spacing(4), |row, (label, position)| {
+                            row.push(chip(
+                                label,
+                                style.position == position,
+                                set(cueframe_core::captions::Style { position, ..style }),
+                            ))
+                        }),
+                );
+        }
+        panel
+            .push(style::label(
+                "Made from timed words. Export as SRT or WebVTT from Export.",
+            ))
             .into()
     }
 

@@ -232,8 +232,14 @@ fn feed(
         .stdin
         .take()
         .ok_or("The video encoder did not start.")?;
-    let mut last: Option<(Shot, Frame)> = None;
+    let mut last: Option<((Shot, Option<String>), Frame)> = None;
     let (numerator, denominator) = settings.rate;
+    let style = project.caption_style;
+    let cues = if style.burn_in {
+        project.captions().0
+    } else {
+        Vec::new()
+    };
     for n in 0..frames {
         if progress.canceled() {
             return Err("Canceled.".into());
@@ -241,11 +247,13 @@ fn feed(
         let t = from + compose::frame_time(n, numerator, denominator);
         let shot = compose::shot_at(project, videos, t)
             .ok_or("A video in the project could not be read.")?;
-        if last.as_ref().is_none_or(|(s, _)| *s != shot) {
-            last = Some((
-                shot,
-                compose::render(shot, project, dir, videos, settings.size)?,
-            ));
+        let look = (shot, crate::burn::text_at(&cues, style, t));
+        if last.as_ref().is_none_or(|(l, _)| *l != look) {
+            let mut frame = compose::render(shot, project, dir, videos, settings.size)?;
+            if let Some(text) = &look.1 {
+                crate::burn::caption(&mut frame, text, style);
+            }
+            last = Some((look, frame));
         }
         if let Some((_, frame)) = &last {
             stdin

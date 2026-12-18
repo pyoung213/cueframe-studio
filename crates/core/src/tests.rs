@@ -667,9 +667,16 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 10);
-    old["schema_version"] = 9.into();
-    assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
+    assert_eq!(SCHEMA_VERSION, 11);
+    assert_eq!(
+        migrated.caption_style,
+        captions::Style::default(),
+        "burn-in stays off"
+    );
+    for version in [9, 10] {
+        old["schema_version"] = version.into();
+        assert!(Project::from_json(&serde_json::to_vec(&old).unwrap()).is_ok());
+    }
 }
 
 /// A picture clip at 2 s with its sound linked, whose source starts 1 s later.

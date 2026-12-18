@@ -238,6 +238,15 @@ names speakers with voice spans and escapes `&`, `<` and `>`. Export offers both
 read cues with `get_captions` (Review), correct them with the `caption_text` command and write files
 into `exports/` with `export_captions` (Edit). Reference output lives in `fixtures/captions/`.
 
+**Burned-in captions.** `Project.caption_style` (schema 11; off by default) chooses whether
+captions are drawn into the picture, a preset (Clean: white with a dark edge; Boxed: white on a
+translucent box; Large: boxed and bigger) and top or bottom. `burn.rs` draws a cue with the
+cosmic-text shaping and Fira Sans that iced already ships, sized from the frame's shorter side and
+wrapped inside safe margins (10% each side, 7% from the edge). Preview, export and agents' frames
+all call it with the cue `captions::cue_at` finds for that time (cues run from start to just before
+end), so placement and cue boundaries match at every size and orientation. The project inspector
+switches it on and picks the look with the shared `caption_style` command.
+
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
 loudness (BS.1770 K-weighting, 400 ms blocks every 100 ms, −70 LUFS absolute and −10 LU relative
 gates), sample peak, clipped stretches (samples at or above −0.01 dBFS, joined within 10 ms) and
