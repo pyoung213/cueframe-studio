@@ -204,6 +204,19 @@ and a reason when the window closed or the stream stopped) or `failed` (permissi
 gone). `capture.rs` treats only a `finished` with a file of at least 0.5 s as a recording, removes
 anything else, and Studio imports the file through `store::import` and deletes the temporary copy.
 A packaged app puts `cueframe-capture` beside the Studio executable, where it is looked for first.
+
+**Capture events.** While recording, the helper samples the pointer at 60 Hz and the primary
+button's state, and writes `OUT.mov.events.json`: the frame size, `unavailable: ["keys"]`, pointer
+positions (only when over the window and when moved) and presses over the window, in recording
+time and as fractions of the recorded frame. A resized window is mapped the way ScreenCaptureKit
+draws it (scaled to fit the first size from the top left). Keys, typed text and anything outside
+the window are never recorded. Studio checks the file and keeps it beside the media file
+(`media/<file>.events.json`; removing the media with its cut removes it), so the project format
+does not change. Core `capture::CaptureEvents::on_timeline` maps events through the clip's in-point,
+speed and picture placement onto timeline time and canvas fractions (null where a crop or the
+canvas edge hides them). MCP `get_capture_events {start_us, end_us, limit?}` answers up to 2000
+events with `more`, each clip's `unavailable` signals, and `without_events` for picture clips that
+have none, so an agent never invents targets.
 Windows and Linux capture are #60 and #61.
 
 **Fitting footage to narration.** `Project::plan_fit(scene)` (core `fit.rs`) says what fitting a

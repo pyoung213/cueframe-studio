@@ -462,3 +462,60 @@ fn an_agent_suggests_cutting_a_loading_screen_and_the_cut_undoes_in_one_step() {
     assert_eq!(client.session.project().duration_us(), 5 * S);
     std::fs::remove_dir_all(&client.dir).unwrap();
 }
+
+#[test]
+fn recorded_clicks_follow_trims_and_say_what_is_missing() {
+    let mut client = rough_cut();
+    let project = client.session.project().clone();
+    let video = project
+        .tracks
+        .iter()
+        .find(|t| t.kind == cueframe_core::TrackKind::Video)
+        .unwrap();
+    let (track, clip) = (video.id, video.clips[0].id);
+    let asset = project.asset(video.clips[0].asset_id).unwrap().clone();
+    let range = json!({ "start_us": 0, "end_us": 3 * S });
+
+    // A clip without events says so rather than inventing any.
+    let none = client.ok("get_capture_events", range.clone());
+    assert_eq!(none["clips"], json!([]));
+    assert_eq!(none["without_events"][0]["clip"], json!(clip));
+
+    let events = std::env::temp_dir().join(format!("events-{}.json", Uuid::new_v4()));
+    std::fs::write(
+        &events,
+        json!({
+            "version": 1, "frame": [320, 180], "unavailable": ["keys"],
+            "cursor": [{ "t_us": 500_000, "x": 0.5, "y": 0.5 }],
+            "clicks": [{ "t_us": 2_000_000, "x": 0.25, "y": 0.75 }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    crate::store::attach_events(&client.dir, &asset, &events).unwrap();
+    std::fs::remove_file(events).unwrap();
+
+    // The person trims the first second off: the click at source 2 s now plays at 1 s.
+    let trim = cueframe_core::Command::RippleDelete {
+        start_us: 0,
+        end_us: S,
+        tracks: None,
+    };
+    client
+        .session
+        .apply_batch(crate::session::Actor::Person, None, vec![trim])
+        .unwrap();
+    let found = client.ok("get_capture_events", range);
+    let listed = &found["clips"][0];
+    assert_eq!(listed["unavailable"], json!(["keys"]));
+    let only = listed["events"].as_array().unwrap();
+    assert_eq!(only.len(), 1, "the cursor sample was trimmed away");
+    assert_eq!(only[0]["kind"], "click");
+    assert_eq!(only[0]["at_us"], json!(S));
+    assert_eq!(only[0]["source"], json!([0.25, 0.75]));
+    assert_eq!(found["more"], false);
+    assert_eq!(listed["track"], json!(track));
+
+    let backwards = client.tool("get_capture_events", json!({ "start_us": S, "end_us": 0 }));
+    assert!(backwards.is_err());
+}

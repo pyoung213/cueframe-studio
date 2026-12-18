@@ -29,7 +29,8 @@ Camera moves on picture clips can zoom to a focus area, hold and return. The sha
 the chosen one until Stop, then imports the recording like any video. Moving or resizing the window
 keeps recording (a resized window scales into the first size); closing it stops the recording and
 imports what was captured; refused Screen Recording permission imports nothing and says how to
-turn it on.
+turn it on. The pointer's position and clicks over the window are recorded with it (never keys),
+follow trims, speed and placement, and agents read them with `get_capture_events`.
 
 A scene's **Fit footage to narration** retimes its footage (and linked sound) between 0.75× and
 1.5×, trimming the end if needed, so the scene ends just after its last narration word; the

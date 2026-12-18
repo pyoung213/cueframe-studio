@@ -51,7 +51,7 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "inputSchema": with(revision.clone(), &[]) }),
         json!({ "name": "get_timeline",
             "description": "Clips overlapping start_us..end_us, up to 500, on all or some tracks.",
-            "inputSchema": with(range, &["start_us", "end_us"]) }),
+            "inputSchema": with(range.clone(), &["start_us", "end_us"]) }),
         json!({ "name": "get_scene",
             "description": "One scene and the clips overlapping it on every track.",
             "inputSchema": with(json!({ "scene": { "type": "string" }, "revision": revision["revision"] }), &["scene"]) }),
@@ -61,6 +61,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
         json!({ "name": "get_camera",
             "description": "Camera moves on every picture clip, live or in a draft: for each move its timeline start_us (starts zooming in), arrive_us (holding), leave_us (starts returning) and end_us (back to full frame), the focus rectangle in canvas fractions from the upper left, zoom (1 = highlight only), dim (darkening outside the focus) and motion. Add one with apply_edits camera_focus, replace or clear a clip's moves with set_camera. Also lists hidden areas (fractions of the source picture, with timeline times) added with redact or set_masks.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
+        json!({ "name": "get_capture_events",
+            "description": "Pointer positions and clicks recorded with window captures, for picture clips overlapping start_us..end_us: each event's kind (cursor or click), timeline at_us, source (fractions of the recorded frame from the upper left) and canvas (fractions of the canvas, null where a crop or the canvas edge hides it). Trims, speed and picture placement are applied. At most limit events (default and cap 2000), with more: true when some were left out. unavailable names signals a recording lacks (keys are never recorded); without_events lists picture clips in range that have no recorded events.",
+            "inputSchema": with(json!({ "revision": revision["revision"], "start_us": range["start_us"], "end_us": range["end_us"], "limit": { "type": "integer", "minimum": 1, "maximum": 2000 } }), &["start_us", "end_us"]) }),
         json!({ "name": "check_edit",
             "description": "Check the live edit for problems: gaps of silence or black, missing media, narration running past its scene, music cut with no fade, shots that flash past and captions too fast to read. Each finding has check, severity (error: export would fail; warning: worth a look), scene, start_us, end_us, a message and the measurement with its limit. Nothing is changed or fixed. Pass draft to check a draft instead of live work.",
             "inputSchema": with(json!({ "revision": revision["revision"], "draft": { "type": "string" } }), &[]) }),
@@ -112,6 +115,7 @@ pub fn call(
                     "findings": findings,
                 })
             }
+            "get_capture_events" => capture_events(project, session.dir(), arguments)?,
             "get_camera" => {
                 let shown = match arguments["draft"].as_str() {
                     Some(_) => {
@@ -167,6 +171,7 @@ pub fn call(
             | "get_scene"
             | "get_captions"
             | "get_camera"
+            | "get_capture_events"
             | "check_edit"
     )
     .then(run)
@@ -307,6 +312,60 @@ fn selection(project: &Project, view: &View) -> Value {
         "clip": selected.map(|(track, clip)| clip_json(project, track, clip)),
         "scene": project.scene_at(anchor).map(scene_json),
     })
+}
+
+/// Recorded pointer and click events under picture clips in a range, mapped onto the timeline
+/// and canvas.
+fn capture_events(
+    project: &Project,
+    dir: &std::path::Path,
+    arguments: &Value,
+) -> Result<Value, ToolError> {
+    let (start, end) = (
+        arguments["start_us"].as_u64().unwrap_or(0),
+        arguments["end_us"].as_u64().unwrap_or(0),
+    );
+    if end <= start || end - start > MAX_RANGE_US {
+        return Err(ToolError(
+            "Ask for a range that ends after it starts and spans at most 30 minutes.".into(),
+        ));
+    }
+    let cap = cueframe_core::capture::MAX_EVENTS;
+    let mut left = arguments["limit"]
+        .as_u64()
+        .map_or(cap, |l| usize::try_from(l).unwrap_or(cap).clamp(1, cap));
+    let canvas = project.aspect.canvas();
+    let (mut clips, mut without, mut more) = (Vec::new(), Vec::new(), false);
+    let pictures = project
+        .tracks
+        .iter()
+        .filter(|t| t.kind == cueframe_core::TrackKind::Video)
+        .flat_map(|t| t.clips.iter().map(move |c| (t.id, c)))
+        .filter(|(_, c)| c.start_us < end && c.end_us() > start);
+    for (track, clip) in pictures {
+        let events = match project.asset(clip.asset_id) {
+            Some(asset) => crate::store::capture_events(dir, asset).map_err(ToolError)?,
+            None => None,
+        };
+        let Some(events) = events else {
+            without.push(json!({ "track": track, "clip": clip.id }));
+            continue;
+        };
+        if left == 0 {
+            more = true;
+            continue;
+        }
+        let (found, cut) = events.on_timeline(clip, canvas, start, end, left);
+        left -= found.len();
+        more |= cut;
+        clips.push(json!({
+            "track": track,
+            "clip": clip.id,
+            "unavailable": events.unavailable,
+            "events": found,
+        }));
+    }
+    Ok(json!({ "clips": clips, "without_events": without, "more": more }))
 }
 
 fn timeline(

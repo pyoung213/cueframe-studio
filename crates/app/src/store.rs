@@ -25,6 +25,34 @@ pub fn root() -> PathBuf {
     home.join("Movies").join("Cueframe Studio")
 }
 
+/// Where a window recording's cursor and click events live: beside its media file.
+fn events_file(dir: &Path, asset: &Asset) -> PathBuf {
+    media_dir(dir).join(format!("{}.events.json", asset.file))
+}
+
+/// Copies a recording's events file in beside `asset`'s media, after checking it reads.
+pub fn attach_events(dir: &Path, asset: &Asset, events: &Path) -> Result<(), String> {
+    let bytes =
+        std::fs::read(events).map_err(|e| format!("Could not read the capture events: {e}"))?;
+    cueframe_core::capture::CaptureEvents::from_json(&bytes).map_err(|e| e.to_string())?;
+    std::fs::write(events_file(dir, asset), bytes)
+        .map_err(|e| format!("Could not save the capture events: {e}"))
+}
+
+/// The cursor and click events recorded with `asset`, if it was captured with them.
+pub fn capture_events(
+    dir: &Path,
+    asset: &Asset,
+) -> Result<Option<cueframe_core::capture::CaptureEvents>, String> {
+    match std::fs::read(events_file(dir, asset)) {
+        Ok(bytes) => cueframe_core::capture::CaptureEvents::from_json(&bytes)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not read the capture events: {error}")),
+    }
+}
+
 pub fn media_dir(dir: &Path) -> PathBuf {
     dir.join("media")
 }
@@ -267,6 +295,7 @@ pub fn remove_cut(dir: &Path, id: Uuid, open: Uuid) -> Result<Vec<String>, Strin
         if !used.contains(&asset.file)
             && std::fs::remove_file(media_dir(dir).join(&asset.file)).is_ok()
         {
+            let _ = std::fs::remove_file(events_file(dir, &asset));
             removed.push(asset.file);
         }
     }

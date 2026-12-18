@@ -3,6 +3,10 @@
 //   cueframe-capture windows [--exclude-pid PID]   JSON list of windows that can be recorded
 //   cueframe-capture record WINDOW_ID OUT.mov       records until "stop" or end of stdin
 //
+// Beside OUT.mov it writes OUT.mov.events.json: the pointer's position while over the window and
+// primary-button presses there, in recording time and as fractions of the recorded frame. Keys
+// and typed text are never recorded.
+//
 // `record` writes one JSON object per line to stdout: {"event":"started"}, then either
 // {"event":"finished","seconds":S,"reason":R?} or {"event":"failed","reason":R}. Studio runs this
 // as a separate process, like ffmpeg; it never claims a recording it did not get.
@@ -63,6 +67,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
     var started: Date?
     var stopReason: String?
     var finished = false
+    var events: Events?
 
     func streamDidBecomeInactive(_ stream: SCStream) {
         stop(reason: "The window closed, so recording stopped.")
@@ -74,6 +79,7 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
 
     func recordingOutputDidStartRecording(_ recordingOutput: SCRecordingOutput) {
         started = Date()
+        DispatchQueue.main.async { self.events?.start() }
         emit(["event": "started"])
     }
 
@@ -100,10 +106,83 @@ final class Recorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegate, @un
         guard !finished else { return }
         finished = true
         guard let started else { fail(stopReason?.isEmpty == false ? stopReason! : "Recording never started.") }
+        events?.write()
         var event: [String: Any] = ["event": "finished", "seconds": Date().timeIntervalSince(started)]
         if let reason = stopReason, !reason.isEmpty { event["reason"] = reason }
         emit(event)
         exit(0)
+    }
+}
+
+/// Pointer samples and clicks over the recorded window, as fractions of the recorded frame.
+final class Events: @unchecked Sendable {
+    let windowID: CGWindowID
+    let path: String
+    let frame: (Int, Int)
+    /// The window's size in points when recording began; the frame shows that size.
+    let first: CGSize
+    var origin = Date()
+    var cursor: [[String: Any]] = []
+    var clicks: [[String: Any]] = []
+    var last: (Double, Double)?
+    var pressed = false
+    var timer: Timer?
+
+    init(windowID: CGWindowID, path: String, frame: (Int, Int), first: CGSize) {
+        self.windowID = windowID
+        self.path = path
+        self.frame = frame
+        self.first = first
+    }
+
+    func start() {
+        origin = Date()
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            self?.sample()
+        }
+    }
+
+    /// The window's bounds in global points from the top left, while it is on screen.
+    func bounds() -> CGRect? {
+        let info = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [[String: Any]]
+        guard let entry = info?.first, let dict = entry[kCGWindowBounds as String] else { return nil }
+        return CGRect(dictionaryRepresentation: dict as! CFDictionary)
+    }
+
+    func sample() {
+        guard let bounds = bounds(), bounds.width > 0, bounds.height > 0,
+              let screen = NSScreen.screens.first else { return }
+        let mouse = NSEvent.mouseLocation
+        // Global points, flipped to count from the top like window bounds.
+        let (mx, my) = (mouse.x, screen.frame.height - mouse.y)
+        let (wx, wy) = ((mx - bounds.minX) / bounds.width, (my - bounds.minY) / bounds.height)
+        let down = NSEvent.pressedMouseButtons & 1 == 1
+        defer { pressed = down }
+        guard (0...1).contains(wx), (0...1).contains(wy) else { return }
+        // A resized window is scaled to fit the first size, from the top left.
+        let fit = min(first.width / bounds.width, first.height / bounds.height)
+        let x = wx * bounds.width * fit / first.width
+        let y = wy * bounds.height * fit / first.height
+        let t = Int(Date().timeIntervalSince(origin) * 1_000_000)
+        let point: [String: Any] = ["t_us": t, "x": x, "y": y]
+        if down && !pressed { clicks.append(point) }
+        if let last, abs(last.0 - x) < 0.001, abs(last.1 - y) < 0.001 { return }
+        last = (x, y)
+        cursor.append(point)
+    }
+
+    func write() {
+        timer?.invalidate()
+        let file: [String: Any] = [
+            "version": 1,
+            "frame": [frame.0, frame.1],
+            "unavailable": ["keys"],
+            "cursor": cursor,
+            "clicks": clicks,
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: file, options: [.sortedKeys]) {
+            try? data.write(to: URL(fileURLWithPath: path + ".events.json"))
+        }
     }
 }
 
@@ -123,6 +202,8 @@ func record(windowID: CGWindowID, to path: String) async {
     config.showsCursor = true
     config.minimumFrameInterval = CMTime(value: 1, timescale: 30)
     let recorder = Recorder()
+    recorder.events = Events(
+        windowID: windowID, path: path, frame: (config.width, config.height), first: window.frame.size)
     let stream = SCStream(filter: filter, configuration: config, delegate: recorder)
     let settings = SCRecordingOutputConfiguration()
     settings.outputURL = URL(fileURLWithPath: path)

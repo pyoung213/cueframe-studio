@@ -2059,13 +2059,26 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let imported = store::import(&dir, &recorded.file).map(|assets| {
-                        assets
-                            .into_iter()
-                            .map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
-                            .collect()
-                    });
+                    let imported = store::import(&dir, &recorded.file)
+                        .and_then(|assets| {
+                            // The video comes last; its events go beside its media file.
+                            if let (Some(events), Some((video, _))) =
+                                (&recorded.events, assets.last())
+                            {
+                                store::attach_events(&dir, video, events)?;
+                            }
+                            Ok(assets)
+                        })
+                        .map(|assets| {
+                            assets
+                                .into_iter()
+                                .map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
+                                .collect()
+                        });
                     let _ = std::fs::remove_file(&recorded.file);
+                    if let Some(events) = &recorded.events {
+                        let _ = std::fs::remove_file(events);
+                    }
                     vec![imported]
                 })
                 .await

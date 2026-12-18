@@ -48,14 +48,14 @@ impl Aspect {
 
 /// Where a picture lands on a canvas, in canvas pixels: its centre and size before cropping.
 #[derive(Clone, Copy, Debug)]
-struct Placed {
+pub(crate) struct Placed {
     centre: (f64, f64),
     size: (f64, f64),
     canvas: (f64, f64),
 }
 
 impl Placed {
-    fn new(canvas: (u32, u32), source: (u32, u32), picture: &Picture) -> Self {
+    pub(crate) fn new(canvas: (u32, u32), source: (u32, u32), picture: &Picture) -> Self {
         let (cw, ch) = (f64::from(canvas.0), f64::from(canvas.1));
         let (sw, sh) = (f64::from(source.0.max(1)), f64::from(source.1.max(1)));
         let fit = if sw * ch >= sh * cw {
@@ -80,7 +80,7 @@ impl Placed {
     }
 
     /// A point of the source, in fractions of it, as fractions of the canvas.
-    fn to_canvas(self, (u, v): (f64, f64)) -> (f64, f64) {
+    pub(crate) fn to_canvas(self, (u, v): (f64, f64)) -> (f64, f64) {
         (
             (self.centre.0 + (u - 0.5) * self.size.0) / self.canvas.0,
             (self.centre.1 + (v - 0.5) * self.size.1) / self.canvas.1,

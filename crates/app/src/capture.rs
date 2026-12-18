@@ -53,6 +53,15 @@ pub struct Recorded {
     pub file: PathBuf,
     pub seconds: f64,
     pub early: Option<String>,
+    /// Cursor and click events the helper wrote beside the recording.
+    pub events: Option<PathBuf>,
+}
+
+/// The events file the helper writes beside `file`.
+fn events_beside(file: &Path) -> PathBuf {
+    let mut name = file.as_os_str().to_owned();
+    name.push(".events.json");
+    PathBuf::from(name)
 }
 
 /// Recordings shorter than this are not imported.
@@ -152,6 +161,7 @@ impl Recording {
         let result = outcome(&lines, &self.file);
         if result.is_err() {
             let _ = std::fs::remove_file(&self.file);
+            let _ = std::fs::remove_file(events_beside(&self.file));
         }
         result
     }
@@ -176,10 +186,12 @@ fn outcome(lines: &str, file: &Path) -> Result<Recorded, String> {
                         |why| format!("{why} Nothing was recorded."),
                     ));
                 }
+                let events = Some(events_beside(file)).filter(|e| e.is_file());
                 return Ok(Recorded {
                     file: file.to_path_buf(),
                     seconds,
                     early: reason,
+                    events,
                 });
             }
             Err(_) => {}
@@ -262,6 +274,10 @@ mod tests {
         stop(stopper);
         let recorded = recording.wait().unwrap();
         assert!(recorded.seconds > 1.0);
+        let events = std::fs::read(recorded.events.as_ref().expect("events beside it")).unwrap();
+        let events = cueframe_core::capture::CaptureEvents::from_json(&events).unwrap();
+        assert_eq!(events.unavailable, ["keys"]);
+        std::fs::remove_file(recorded.events.unwrap()).unwrap();
         let info = crate::video::probe(&recorded.file).unwrap();
         assert!(info.duration_us > 1_000_000);
         std::fs::remove_file(recorded.file).unwrap();
