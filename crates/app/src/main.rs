@@ -182,6 +182,9 @@ struct Studio {
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
     checkpoint_name: String,
+    /// The open project's cuts, read when the Projects page opens.
+    cuts: Vec<store::Cut>,
+    cut_name: String,
     take: Option<take::Take>,
     thumbs: thumbs::Thumbs,
     /// Waveforms read from the peak cache, drawn until the sound itself is decoded.
@@ -282,6 +285,10 @@ enum Message {
     Reconcile(Uuid),
     ReviseNote(String),
     CheckEdit,
+    CutName(String),
+    NewCut,
+    OpenCut(Uuid),
+    RemoveCut(Uuid),
     /// Show the draft (`true`) or the work it was forked from.
     ReviewVersion(bool),
     /// Play a change: in the draft or, for something removed, the earlier version.
@@ -346,6 +353,8 @@ impl Studio {
             new_title: String::new(),
             checkpoints: Vec::new(),
             checkpoint_name: String::new(),
+            cuts: Vec::new(),
+            cut_name: String::new(),
             take: None,
             thumbs: thumbs::Thumbs::default(),
             cached_peaks: HashMap::new(),
@@ -489,6 +498,7 @@ impl Studio {
                 self.voices.stop_loop();
                 if page == Page::Projects {
                     self.projects = store::list();
+                    self.cuts = store::cuts(self.session.dir());
                     self.checkpoints = store::checkpoints(self.session.dir());
                 }
                 self.page = page;
@@ -831,6 +841,9 @@ impl Studio {
                     }
                     Err(error) => self.notice = Some(error),
                 }
+            }
+            Message::CutName(_) | Message::NewCut | Message::OpenCut(_) | Message::RemoveCut(_) => {
+                return self.cut_message(message);
             }
             Message::OpenProject(dir) => match store::open(&dir) {
                 Ok(project) => return self.switch(dir, project),
@@ -1697,6 +1710,56 @@ impl Studio {
         } else {
             grid(frame.saturating_sub(1))
         }
+    }
+
+    /// Alternate cuts: fork the open one under a new name, switch between them, remove one.
+    fn cut_message(&mut self, message: Message) -> Task<Message> {
+        let dir = self.session.dir().to_path_buf();
+        match message {
+            Message::CutName(name) => self.cut_name = name,
+            Message::NewCut => {
+                self.session.finish_gesture();
+                match store::create_cut(&dir, self.session.project(), &self.cut_name) {
+                    Ok(cut) => {
+                        self.cut_name.clear();
+                        let task = self.switch(dir.clone(), cut);
+                        self.page = Page::Projects;
+                        self.cuts = store::cuts(&dir);
+                        return task;
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+            }
+            Message::OpenCut(id) => match store::open_cut(&dir, id) {
+                Ok(cut) => {
+                    let task = self.switch(dir.clone(), cut);
+                    self.page = Page::Projects;
+                    self.cuts = store::cuts(&dir);
+                    self.checkpoints = store::checkpoints(&dir);
+                    return task;
+                }
+                Err(error) => self.notice = Some(error),
+            },
+            Message::RemoveCut(id) => {
+                match store::remove_cut(&dir, id, self.session.project().id) {
+                    Ok(removed) => {
+                        self.notice = Some(if removed.is_empty() {
+                            "Removed the cut. Its media is still used elsewhere.".into()
+                        } else {
+                            format!(
+                                "Removed the cut and {} media file{} only it used.",
+                                removed.len(),
+                                if removed.len() == 1 { "" } else { "s" }
+                            )
+                        });
+                    }
+                    Err(error) => self.notice = Some(error),
+                }
+                self.cuts = store::cuts(&dir);
+            }
+            _ => {}
+        }
+        Task::none()
     }
 
     /// Accepting a whole draft, deciding one proposal, or reconciling a stale draft.
@@ -3477,6 +3540,64 @@ impl Studio {
         .into()
     }
 
+    /// The open project's cuts: open, remove or fork one under a new name.
+    fn cuts_view(&self) -> Element<'_, Message> {
+        let open = self.session.project().id;
+        let cut_list = self.cuts.iter().fold(column![].spacing(6), |c, cut| {
+            let action: Element<'_, Message> = if cut.id == open {
+                style::label("Open now")
+            } else {
+                row![
+                    button(text("Open").size(12))
+                        .style(style::ghost)
+                        .on_press(Message::OpenCut(cut.id)),
+                    button(text("Remove").size(12))
+                        .style(style::ghost)
+                        .on_press_maybe((!cut.main).then_some(Message::RemoveCut(cut.id))),
+                ]
+                .spacing(4)
+                .into()
+            };
+            c.push(
+                row![
+                    text(if cut.main {
+                        format!("{} (main)", cut.title)
+                    } else {
+                        cut.title.clone()
+                    })
+                    .size(13)
+                    .width(Length::Fill),
+                    action,
+                ]
+                .align_y(Alignment::Center),
+            )
+        });
+        container(
+            column![
+                style::heading("Cuts"),
+                style::label(
+                    "Alternate versions with their own edits and history, sharing this project's media."
+                ),
+                row![
+                    text_input("New cut name, e.g. 30-second teaser", &self.cut_name)
+                        .on_input(Message::CutName)
+                        .on_submit(Message::NewCut)
+                        .padding(8)
+                        .width(320),
+                    button(text("Save as new cut").size(13))
+                        .style(style::ghost)
+                        .on_press(Message::NewCut),
+                ]
+                .spacing(8),
+                cut_list,
+            ]
+            .spacing(10),
+        )
+        .padding([12, 14])
+        .style(style::card)
+        .into()
+    }
+
     fn projects(&self) -> Element<'_, Message> {
         let list = self
             .projects
@@ -3541,6 +3662,7 @@ impl Studio {
         )
         .padding([12, 14])
         .style(style::card);
+        let cuts = self.cuts_view();
         let page = column![
             column![
                 text("Projects").size(22).font(style::BOLD),
@@ -3558,6 +3680,7 @@ impl Studio {
                     .on_press(Message::CreateProject),
             ]
             .spacing(8),
+            cuts,
             checkpoints,
             list,
         ]

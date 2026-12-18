@@ -108,6 +108,14 @@ revision with the reason. Accept all saves a "Before agent draft" checkpoint, th
 `decide_proposal`, `reconcile_draft`, `apply_edits` returns the new `proposal`, `get_draft` lists
 proposals with status, note, dependencies and changes.
 
+**Alternate cuts.** A project folder holds its main cut in `project.json` and alternates in
+`cuts/<id>.json`, all sharing `media/`. Each cut is a full project with its own ID and title, so it
+has its own undo history (switching reopens the session), checkpoints, MCP handles and export
+names. `store::save` writes a project to its cut's file; `.last` remembers the folder and cut.
+The Projects page lists the cuts: Save as new cut forks the open one under a new name and opens
+it, Open switches, Remove deletes an alternate (never the main or open cut) along with media
+files that no other cut or checkpoint uses.
+
 **Agent access.** Agent access, in the project inspector, sets what agents may do for every connection at
 once: Review reads only, Suggest (the default at launch) also forks and edits drafts, and Edit
 also applies live batches, undoes and redoes, restores checkpoints, promotes drafts and exports.

@@ -70,37 +70,172 @@ pub fn create(title: &str) -> Result<(PathBuf, Project), String> {
     Ok((dir, project))
 }
 
-pub fn save(dir: &Path, project: &Project) -> Result<(), String> {
+/// Alternate cuts live beside the main cut in `cuts/<id>.json` and share its `media` folder.
+const CUTS: &str = "cuts";
+
+fn cut_file(dir: &Path, id: Uuid) -> PathBuf {
+    dir.join(CUTS).join(format!("{id}.json"))
+}
+
+/// The file a project is saved in: its alternate cut's file if it is one, else the main one.
+fn project_file(dir: &Path, id: Uuid) -> PathBuf {
+    let cut = cut_file(dir, id);
+    if cut.is_file() {
+        cut
+    } else {
+        dir.join(PROJECT_FILE)
+    }
+}
+
+fn write_project(path: &Path, project: &Project) -> Result<(), String> {
     let bytes = project.to_json().map_err(|e| e.to_string())?;
-    let temp = dir.join(format!("{PROJECT_FILE}.tmp"));
+    let temp = path.with_extension("json.tmp");
     let write = || -> std::io::Result<()> {
         use std::io::Write;
         let mut file = std::fs::File::create(&temp)?;
         file.write_all(&bytes)?;
         file.sync_all()?;
-        std::fs::rename(&temp, dir.join(PROJECT_FILE))
+        std::fs::rename(&temp, path)
     };
-    write().map_err(|e| format!("Could not save: {e}"))?;
-    remember(dir);
+    write().map_err(|e| format!("Could not save: {e}"))
+}
+
+pub fn save(dir: &Path, project: &Project) -> Result<(), String> {
+    write_project(&project_file(dir, project.id), project)?;
+    remember(dir, project.id);
     Ok(())
 }
 
+/// The project's main cut.
 pub fn open(dir: &Path) -> Result<Project, String> {
-    let bytes =
-        std::fs::read(dir.join(PROJECT_FILE)).map_err(|e| format!("Could not open: {e}"))?;
-    let project = Project::from_json(&bytes).map_err(|e| e.to_string())?;
-    remember(dir);
+    let project = read_project(&dir.join(PROJECT_FILE))?;
+    remember(dir, project.id);
     Ok(project)
 }
 
-fn remember(dir: &Path) {
-    let _ = std::fs::write(root().join(".last"), dir.to_string_lossy().as_bytes());
+fn read_project(path: &Path) -> Result<Project, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Could not open: {e}"))?;
+    Project::from_json(&bytes).map_err(|e| e.to_string())
 }
 
-/// The project opened last, if it still opens.
+/// One cut of a project: the main one or an alternate.
+pub fn open_cut(dir: &Path, id: Uuid) -> Result<Project, String> {
+    let project = read_project(&project_file(dir, id))?;
+    if project.id != id {
+        return Err("That cut is gone.".into());
+    }
+    remember(dir, id);
+    Ok(project)
+}
+
+fn remember(dir: &Path, cut: Uuid) {
+    let _ = std::fs::write(
+        root().join(".last"),
+        format!("{}\n{cut}", dir.to_string_lossy()),
+    );
+}
+
+/// The project and cut opened last, if it still opens.
 pub fn last() -> Option<(PathBuf, Project)> {
-    let dir = PathBuf::from(std::fs::read_to_string(root().join(".last")).ok()?);
-    open(&dir).ok().map(|project| (dir, project))
+    let text = std::fs::read_to_string(root().join(".last")).ok()?;
+    let mut lines = text.lines();
+    let dir = PathBuf::from(lines.next()?);
+    let cut = lines.next().and_then(|id| id.parse().ok());
+    let project = match cut {
+        Some(id) => open_cut(&dir, id).or_else(|_| open(&dir)),
+        None => open(&dir),
+    };
+    project.ok().map(|project| (dir, project))
+}
+
+#[derive(Clone, Debug)]
+pub struct Cut {
+    pub id: Uuid,
+    pub title: String,
+    pub main: bool,
+}
+
+/// The main cut first, then alternates by name.
+pub fn cuts(dir: &Path) -> Vec<Cut> {
+    let mut found: Vec<Cut> = read_project(&dir.join(PROJECT_FILE))
+        .map(|p| Cut {
+            id: p.id,
+            title: p.title,
+            main: true,
+        })
+        .into_iter()
+        .collect();
+    let mut others: Vec<Cut> = std::fs::read_dir(dir.join(CUTS))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| read_project(&entry.path()).ok())
+        .map(|p| Cut {
+            id: p.id,
+            title: p.title,
+            main: false,
+        })
+        .collect();
+    others.sort_by(|a, b| a.title.cmp(&b.title));
+    found.extend(others);
+    found
+}
+
+/// Copies a cut into a new, independent cut with its own name, sharing the project's media.
+pub fn create_cut(dir: &Path, from: &Project, name: &str) -> Result<Project, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 100 {
+        return Err("Name the cut in up to 100 characters.".into());
+    }
+    let mut cut = from.clone();
+    cut.id = Uuid::new_v4();
+    name.clone_into(&mut cut.title);
+    std::fs::create_dir_all(dir.join(CUTS)).map_err(|e| format!("Could not save: {e}"))?;
+    write_project(&cut_file(dir, cut.id), &cut)?;
+    Ok(cut)
+}
+
+/// Media files any cut, or any checkpoint of one, still uses.
+fn media_in_use(dir: &Path, except: Uuid) -> std::collections::BTreeSet<String> {
+    let mut used = std::collections::BTreeSet::new();
+    let projects = cuts(dir)
+        .into_iter()
+        .filter(|c| c.id != except)
+        .filter_map(|c| read_project(&project_file(dir, c.id)).ok());
+    let saved = std::fs::read_dir(checkpoints_dir(dir))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let file: CheckpointFile =
+                serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
+            serde_json::from_value::<Project>(file.project).ok()
+        });
+    for project in projects.chain(saved) {
+        used.extend(project.assets.into_iter().map(|a| a.file));
+    }
+    used
+}
+
+/// Removes an alternate cut. Media only it used is deleted; media another cut or a checkpoint
+/// still uses stays. The main cut and the open cut cannot be removed. Returns the files deleted.
+pub fn remove_cut(dir: &Path, id: Uuid, open: Uuid) -> Result<Vec<String>, String> {
+    if id == open {
+        return Err("Open another cut before removing this one.".into());
+    }
+    let file = cut_file(dir, id);
+    let cut = read_project(&file).map_err(|_| "Only alternate cuts can be removed.".to_owned())?;
+    let used = media_in_use(dir, id);
+    std::fs::remove_file(&file).map_err(|e| format!("Could not remove the cut: {e}"))?;
+    let mut removed = Vec::new();
+    for asset in cut.assets {
+        if !used.contains(&asset.file)
+            && std::fs::remove_file(media_dir(dir).join(&asset.file)).is_ok()
+        {
+            removed.push(asset.file);
+        }
+    }
+    Ok(removed)
 }
 
 pub struct Listed {
@@ -520,5 +655,61 @@ mod tests {
         let id = Uuid::nil();
         assert_eq!(folder_name("Launch: v2!", id), "Launch-v2-00000000");
         assert_eq!(folder_name("???", id), "project-00000000");
+    }
+
+    #[test]
+    fn cuts_keep_their_own_edits_and_removing_one_keeps_shared_media() {
+        let (dir, mut main) = temp_project();
+        write_project(&dir.join(PROJECT_FILE), &main).unwrap();
+        // The short cut gets media of its own besides the shared a.wav.
+        let mut short = create_cut(&dir, &main, "Short").unwrap();
+        std::fs::write(media_dir(&dir).join("b.wav"), b"only short").unwrap();
+        short
+            .add_asset(Asset {
+                id: Uuid::new_v4(),
+                name: "Outro".into(),
+                kind: AssetKind::Audio,
+                file: "b.wav".into(),
+                duration_us: Some(1_000_000),
+                sound: None,
+            })
+            .unwrap();
+        short.title = "Short".into();
+        write_project(&project_file(&dir, short.id), &short).unwrap();
+        main.title = "Main renamed".into();
+        write_project(&project_file(&dir, main.id), &main).unwrap();
+
+        // Each reopens as it was saved, without the other's edits.
+        let listed: Vec<(String, bool)> =
+            cuts(&dir).into_iter().map(|c| (c.title, c.main)).collect();
+        assert_eq!(
+            listed,
+            vec![("Main renamed".into(), true), ("Short".into(), false)]
+        );
+        let reopened = read_project(&project_file(&dir, short.id)).unwrap();
+        assert_eq!(reopened.assets.len(), 2);
+        assert_eq!(
+            read_project(&project_file(&dir, main.id))
+                .unwrap()
+                .assets
+                .len(),
+            1
+        );
+        assert!(create_cut(&dir, &main, "  ").is_err());
+
+        // The main cut and the open cut stay; removing Short deletes only what Short alone used.
+        assert!(remove_cut(&dir, main.id, short.id).is_err());
+        assert!(remove_cut(&dir, short.id, short.id).is_err());
+        assert_eq!(
+            remove_cut(&dir, short.id, main.id).unwrap(),
+            vec!["b.wav".to_owned()]
+        );
+        assert!(
+            media_dir(&dir).join("a.wav").is_file(),
+            "shared media stays"
+        );
+        assert!(!media_dir(&dir).join("b.wav").exists());
+        assert_eq!(cuts(&dir).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
