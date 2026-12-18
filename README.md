@@ -130,4 +130,4 @@ uses the same endpoint and key. Subtitles and other timed transcripts stay on Wh
 Any other server works with `CUEFRAME_LLM_ENDPOINT` (…/v1), `CUEFRAME_LLM_MODEL` and
 `CUEFRAME_LLM_API_KEY`. Reasoning models are detected and sent `max_completion_tokens`.
 
-See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md) and [roadmap](docs/Roadmap.md).
+See [architecture](docs/Architecture.md), [licensing](docs/Licensing.md), [native inference](docs/Native-inference.md) and [roadmap](docs/Roadmap.md).

@@ -113,4 +113,6 @@ Licences as the Hugging Face model cards state them on 2026-12-17 (repositories 
 A card's licence is the publisher's statement; conversions (mlx-community, onnx) inherit the
 original's terms whatever their own card says.
 
+Native inference options and their licences are evaluated in docs/Native-inference.md.
+
 This page tracks engineering facts, not legal advice; have the final list reviewed before release.
