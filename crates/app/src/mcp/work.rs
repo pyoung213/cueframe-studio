@@ -51,6 +51,15 @@ impl Start {
                     "start_us": range.0, "end_us": range.1, "observations": found,
                 })));
             }
+            Work::Suggest(project) => {
+                let found = crate::cuts::suggest(&project, dir, videos, audio, &self.progress)?;
+                let removed: Micros = found.iter().map(|s| s.end_us - s.start_us).sum();
+                return Ok(Output::Report(json!({
+                    "suggestions": found,
+                    "removed_us": removed,
+                    "commands": Project::cut_commands(&found),
+                })));
+            }
             Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
             Work::Video => crate::render::export_video(
                 live,
@@ -110,6 +119,8 @@ pub enum Work {
     Analyze(Box<Project>, (Micros, Micros), Option<Uuid>),
     /// Picture observations over a range of the live timeline or a draft.
     Look(Box<Project>, (Micros, Micros), crate::visual::Settings),
+    /// Cuts worth making in the live timeline or a draft.
+    Suggest(Box<Project>),
 }
 
 /// The most a client can fetch in one answer.
@@ -168,6 +179,9 @@ pub fn tools(handle: &Value) -> Vec<Value> {
                 "cut_above": { "type": "number", "minimum": 0, "maximum": 1 },
                 "min_static_us": { "type": "integer", "minimum": 0 }
             }), &[]) }),
+        json!({ "name": "suggest_cuts",
+            "description": "Find long silent pauses and loading screens worth cutting in the live timeline or a draft, as a job. Each suggestion has its range, reason (pause or loading), the silent stretch it sits in and a description; cuts keep 0.25 s padding, spare spoken words, deliberate stills and moments where the picture changes. The result's commands ripple-delete every suggestion as one batch, latest first: send the ones you want to apply_edits in a draft for the person to accept. Nothing is changed. Review is enough.",
+            "inputSchema": with(json!({ "draft": { "type": "string" } }), &[]) }),
         json!({ "name": "export_captions",
             "description": "Write the live timeline's captions as SubRip (srt) or WebVTT (vtt) into the project's exports folder. Needs Edit. Destinations can't be chosen.",
             "inputSchema": with(json!({ "format": { "type": "string", "enum": ["srt", "vtt"] } }), &["format"]) }),
@@ -232,6 +246,21 @@ impl Agents {
             "export_captions" => export_captions(arguments, session),
             "analyze_audio" => self.analyze_audio(arguments, session),
             "analyze_video" => self.analyze_video(arguments, session),
+            "suggest_cuts" => (|| {
+                session
+                    .allow(Actor::Agent, Access::Review)
+                    .map_err(|e| ToolError(e.to_string()))?;
+                let snapshot = snapshot(arguments, session)?;
+                let (job, _) = self.jobs.start("suggest_cuts", None, session.project().id);
+                let answer = job.json();
+                self.starts.push(Start {
+                    job: job.id,
+                    progress: job.progress.clone(),
+                    staging: PathBuf::new(),
+                    work: Work::Suggest(Box::new(snapshot)),
+                });
+                Ok(answer)
+            })(),
             "fetch_render" => uuid(arguments, "job").and_then(|id| fetch(&self.jobs, id, session)),
             "get_job" => uuid(arguments, "job").and_then(|id| {
                 self.jobs

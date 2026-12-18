@@ -88,11 +88,16 @@ impl Client {
 /// A project with `fixtures/video/rough-cut.mp4` placed as linked picture and sound, and a
 /// connected client.
 fn rough_cut() -> Client {
-    // A project with the recording placed as linked picture and sound.
-    let dir = std::env::temp_dir().join(format!("cueframe-rough-cut-{}", Uuid::new_v4()));
+    with_fixture("rough-cut.mp4")
+}
+
+/// A project with one fixture from `fixtures/video` placed at the start, and a connected client.
+fn with_fixture(name: &str) -> Client {
+    let dir = std::env::temp_dir().join(format!("cueframe-exercise-{}", Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/video/rough-cut.mp4");
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/video")
+        .join(name);
     let mut project = Project::new("Rough cut");
     let mut audio = crate::mixer::Audio::new();
     let mut videos = HashMap::new();
@@ -110,8 +115,7 @@ fn rough_cut() -> Client {
         }
         project.add_asset(asset).unwrap();
     }
-    let placed = project.place_footage(picture.unwrap(), 0).unwrap();
-    assert_eq!(placed.len(), 2, "picture and sound");
+    project.place_footage(picture.unwrap(), 0).unwrap();
     let mut client = Client {
         agents: Agents::default(),
         session: Session::new(dir.clone(), project),
@@ -412,4 +416,49 @@ fn demo_project() {
     project.place_footage(picture.unwrap(), 0).unwrap();
     crate::store::save(&dir, &project).unwrap();
     println!("{}", dir.display());
+}
+
+/// Suggested cuts over a silent screen recording: busy cells, a 2.5 s grey loading screen, then
+/// colour bars. Only the loading screen is suggested; accepting it is one undoable edit.
+#[test]
+fn an_agent_suggests_cutting_a_loading_screen_and_the_cut_undoes_in_one_step() {
+    let mut client = with_fixture("static-and-cut.mp4");
+    assert_eq!(client.session.project().duration_us(), 5 * S);
+    let job = client.ok("suggest_cuts", json!({}))["job"].clone();
+    let found = client.finish(&job)["result"].clone();
+    let suggestions = found["suggestions"].as_array().unwrap();
+    assert_eq!(suggestions.len(), 1, "{found}");
+    let cut = &suggestions[0];
+    assert_eq!(cut["reason"], "loading");
+    // Inside the grey 1.5–4 s, padded away from the busy cells and the bars.
+    let (start, end) = (
+        cut["start_us"].as_u64().unwrap(),
+        cut["end_us"].as_u64().unwrap(),
+    );
+    assert!((3 * S / 2 + 150_000..=2 * S).contains(&start), "{cut}");
+    assert!((7 * S / 2..=4 * S - 150_000).contains(&end), "{cut}");
+    assert_eq!(found["removed_us"], json!(end - start));
+    assert_eq!(
+        client.session.project().duration_us(),
+        5 * S,
+        "suggesting changes nothing"
+    );
+
+    // The person accepts the agent's draft of it: live loses exactly that much, undo restores.
+    let draft = client.ok("create_draft", json!({}));
+    client.ok(
+        "apply_edits",
+        json!({ "draft": draft["draft"], "expected_revision": draft["draft_revision"],
+                "commands": found["commands"] }),
+    );
+    let id: Uuid = draft["draft"].as_str().unwrap().parse().unwrap();
+    let person = crate::session::Actor::Person;
+    client.session.promote_draft(person, id).unwrap();
+    assert_eq!(
+        client.session.project().duration_us(),
+        5 * S - (end - start)
+    );
+    assert_eq!(client.session.undo(person), Ok(true));
+    assert_eq!(client.session.project().duration_us(), 5 * S);
+    std::fs::remove_dir_all(&client.dir).unwrap();
 }

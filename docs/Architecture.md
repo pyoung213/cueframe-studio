@@ -149,6 +149,16 @@ and fades, each Narration and My Voice track through `voice_chain(tone)`, track 
 clip at full scale. Playback streams that mix to the default output; Export renders the same mix
 to a 32-bit float WAV. Changing anything while playing restarts the mix from the playhead.
 
+**Cut suggestions.** `Project::suggest_cuts` (core, `suggest.rs`) takes measured evidence: the
+mix's silent stretches and the picture's unchanging ones (with whether each is a deliberate
+still). A silence of at least 1 s becomes a cut after removing spoken words (word timings on
+unmuted tracks), deliberate stills and any moment the picture changes (a silent click or scroll),
+then 0.25 s padding each side; pieces under 0.5 s are dropped. Silence over an unchanging picture
+is a loading screen, otherwise a pause. `cuts::suggest` gathers the evidence with the same mixer
+and visual analysis as `analyze_audio`/`analyze_video`. The inspector's Suggested cuts lists them
+with a Cut/Keep choice and the time removed, and applies the chosen ones as one batch (one undo).
+MCP `suggest_cuts` (a job, Review) returns them with `commands` to put in a draft.
+
 **Transitions.** A scene may carry a `transition` (schema 18): `dissolve` or `fade_black`,
 0.1–2 s, and whether sound fades too. It enters that scene, centred on its start, and takes at
 most half of the scene and half of the scene before it (`Project::transitions`), so short scenes

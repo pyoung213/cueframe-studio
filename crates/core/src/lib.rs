@@ -18,6 +18,7 @@ pub mod picture;
 mod ripple;
 mod scene;
 pub mod spoken;
+pub mod suggest;
 mod tone;
 pub mod transition;
 

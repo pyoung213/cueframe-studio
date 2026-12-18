@@ -5,6 +5,7 @@
 mod audition;
 mod burn;
 mod compose;
+mod cuts;
 mod engine;
 mod handles;
 mod jobs;
@@ -201,6 +202,9 @@ struct Studio {
     review: Option<Review>,
     /// The last editorial check's findings, until the next check.
     edit_check: Option<Vec<cueframe_core::issues::Finding>>,
+    /// Suggested cuts and whether each is chosen; `None` until asked, `Err` if measuring failed.
+    cut_suggestions: Option<Result<Vec<(cueframe_core::suggest::Suggestion, bool)>, String>>,
+    suggesting: bool,
     /// The note sent with "Ask to revise".
     revise_note: String,
     /// A clip label being typed, saved on Enter.
@@ -295,6 +299,10 @@ enum Message {
     Reconcile(Uuid),
     ReviseNote(String),
     CheckEdit,
+    SuggestCuts,
+    CutsSuggested(Result<Vec<cueframe_core::suggest::Suggestion>, String>),
+    ToggleCut(usize),
+    ApplyCuts,
     CutName(String),
     NewCut,
     OpenCut(Uuid),
@@ -379,6 +387,8 @@ impl Studio {
             review: None,
             revise_note: String::new(),
             edit_check: None,
+            cut_suggestions: None,
+            suggesting: false,
             preview_until: None,
             story_open: true,
             window_width: 1440.0,
@@ -937,6 +947,10 @@ impl Studio {
                 self.label_clip(message);
             }
             Message::PaletteQuery(query) => self.palette = Some((query, 0)),
+            Message::SuggestCuts
+            | Message::CutsSuggested(_)
+            | Message::ToggleCut(_)
+            | Message::ApplyCuts => return self.suggestion_message(message),
             Message::CheckEdit => {
                 self.edit_check = Some(store::check_edit(
                     self.session.dir(),
@@ -1771,6 +1785,141 @@ impl Studio {
         } else {
             grid(frame.saturating_sub(1))
         }
+    }
+
+    /// Cut suggestions: measure, choose, and apply the chosen ones as one undoable edit.
+    fn suggestion_message(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::SuggestCuts => {
+                self.suggesting = true;
+                let project = self.session.project().clone();
+                let dir = self.session.dir().to_path_buf();
+                let (videos, audio) = (self.videos.clone(), self.audio.clone());
+                return Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let progress = jobs::Progress::default();
+                            cuts::suggest(&project, &dir, &videos, &audio, &progress)
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                    },
+                    Message::CutsSuggested,
+                );
+            }
+            Message::CutsSuggested(found) => {
+                self.suggesting = false;
+                self.cut_suggestions =
+                    Some(found.map(|found| found.into_iter().map(|s| (s, true)).collect()));
+            }
+            Message::ToggleCut(index) => {
+                if let Some(Ok(found)) = &mut self.cut_suggestions
+                    && let Some((_, chosen)) = found.get_mut(index)
+                {
+                    *chosen = !*chosen;
+                }
+            }
+            Message::ApplyCuts => {
+                let Some(Ok(found)) = &self.cut_suggestions else {
+                    return Task::none();
+                };
+                let chosen: Vec<_> = found
+                    .iter()
+                    .filter(|(_, on)| *on)
+                    .map(|(s, _)| s.clone())
+                    .collect();
+                if chosen.is_empty() || self.reviewing() {
+                    return Task::none();
+                }
+                let commands = cueframe_core::Project::cut_commands(&chosen);
+                match self
+                    .session
+                    .apply_batch(session::Actor::Person, None, commands)
+                {
+                    Ok(_) => {
+                        self.cut_suggestions = None;
+                        self.restart();
+                    }
+                    Err(error) => self.notice = Some(error.to_string()),
+                }
+            }
+            _ => {}
+        }
+        Task::none()
+    }
+
+    /// The suggested cuts: each with its reason, a seek button and a choice; the total they
+    /// remove; one button that cuts the chosen ones as a single undoable edit.
+    fn suggestions_view(&self) -> Element<'_, Message> {
+        let mut panel = column![
+            row![
+                text("Suggested cuts").size(14).font(style::BOLD),
+                Space::new().width(Length::Fill),
+                button(
+                    text(if self.suggesting {
+                        "Measuring…"
+                    } else {
+                        "Find"
+                    })
+                    .size(12)
+                )
+                .style(style::ghost)
+                .on_press_maybe((!self.suggesting).then_some(Message::SuggestCuts)),
+            ]
+            .align_y(Alignment::Center)
+        ]
+        .spacing(6);
+        let found = match &self.cut_suggestions {
+            None => return panel.into(),
+            Some(Err(error)) => {
+                return panel.push(text(error).size(12).color(style::DANGER)).into();
+            }
+            Some(Ok(found)) if found.is_empty() => {
+                return panel
+                    .push(style::label("No long pauses or loading screens."))
+                    .into();
+            }
+            Some(Ok(found)) => found,
+        };
+        let removed: Micros = found
+            .iter()
+            .filter(|(_, on)| *on)
+            .map(|(s, _)| s.end_us - s.start_us)
+            .sum();
+        for (index, (suggestion, on)) in found.iter().enumerate() {
+            panel = panel.push(
+                row![
+                    button(text(if *on { "Cut" } else { "Keep" }).size(11))
+                        .padding([2, 8])
+                        .style(style::chip(*on))
+                        .on_press(Message::ToggleCut(index)),
+                    button(text(style::time(suggestion.start_us)).size(12))
+                        .padding([2, 6])
+                        .style(style::ghost)
+                        .on_press(Message::Seek(suggestion.start_us)),
+                    text(&suggestion.description).size(12),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
+        panel
+            .push(
+                row![
+                    container(style::label(format!(
+                        "Removes {} · {} → {}",
+                        style::time(removed),
+                        style::time(self.session.project().duration_us()),
+                        style::time(self.session.project().duration_us() - removed)
+                    )))
+                    .width(Length::Fill),
+                    button(text("Cut chosen").size(12))
+                        .style(style::primary)
+                        .on_press_maybe((removed > 0).then_some(Message::ApplyCuts)),
+                ]
+                .align_y(Alignment::Center),
+            )
+            .into()
     }
 
     /// Alternate cuts: fork the open one under a new name, switch between them, remove one.
@@ -3118,6 +3267,7 @@ impl Studio {
             style::label("Select a clip for volume and fades, or a lane name for track settings."),
             self.sound_check_view(),
             self.edit_check_view(),
+            self.suggestions_view(),
             self.captions_view(),
             self.status_view(),
         ]
