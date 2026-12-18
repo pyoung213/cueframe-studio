@@ -55,6 +55,7 @@ impl Client {
             // The voice engine is a separate process; stand in for it with tones whose length
             // follows the line, so a retry with other words gives a take of another length.
             if let work::Work::Speak {
+                revision,
                 draft,
                 timing,
                 lines,
@@ -65,6 +66,7 @@ impl Client {
                     .map(|line| (line.turn, Ok(tone_wav(line.performance.plain_text().len()))))
                     .collect();
                 let done = Ok(work::Output::Takes {
+                    revision,
                     draft,
                     timing,
                     takes,
@@ -664,6 +666,8 @@ fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
     assert_eq!(reply_take["start_us"], first_take["end_us"]);
     assert_ne!(first_take["track"], reply_take["track"]);
 
+    let pending =
+        client.ok("generate_turns", json!({"draft":draft,"turns":[hello]}))["job"].clone();
     // Retry the hello with other words: only its take changes, the reply keeps its place.
     let edit = Command::EditTurn {
         turn: hello,
@@ -673,6 +677,11 @@ fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
     client.ok(
         "apply_edits",
         json!({ "draft": draft, "expected_revision": done["revision"], "commands": [edit] }),
+    );
+    assert_eq!(client.settle(&pending)["state"], "failed");
+    assert_eq!(
+        take(&client.ok("get_cast", json!({"draft":draft})), 0),
+        first_take
     );
     let job = client.ok(
         "generate_turns",

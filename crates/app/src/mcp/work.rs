@@ -61,11 +61,13 @@ impl Start {
                 })));
             }
             Work::Speak {
+                revision,
                 draft,
                 timing,
                 lines,
             } => {
                 return Ok(Output::Takes {
+                    revision,
                     draft,
                     timing,
                     takes: speak(lines, &self.progress),
@@ -104,6 +106,7 @@ pub enum Output {
     Report(Value),
     /// Spoken lines as WAV, or why each failed, for the UI thread to place.
     Takes {
+        revision: u64,
         draft: Option<Uuid>,
         timing: TurnTiming,
         takes: Vec<(Uuid, Result<Vec<u8>, String>)>,
@@ -244,6 +247,7 @@ pub enum Work {
     Suggest(Box<Project>),
     /// Script lines to speak and place, live or in a draft.
     Speak {
+        revision: u64,
         draft: Option<Uuid>,
         timing: TurnTiming,
         lines: Vec<Line>,
@@ -551,6 +555,9 @@ impl Agents {
             progress: job.progress.clone(),
             staging: PathBuf::new(),
             work: Work::Speak {
+                revision: draft
+                    .and_then(|id| session.draft(id))
+                    .map_or_else(|| session.revision(), |d| d.revision),
                 draft,
                 timing,
                 lines,
@@ -627,6 +634,7 @@ impl Agents {
                 return Vec::new();
             }
             Ok(Output::Takes {
+                revision,
                 draft,
                 timing,
                 takes,
@@ -634,6 +642,14 @@ impl Agents {
                 if job.progress.canceled() || !current {
                     self.jobs
                         .finish(id, Err("Canceled; no takes were placed.".into()));
+                    return Vec::new();
+                }
+                let current_revision = match draft {
+                    Some(id) => session.draft(id).map(|d| d.revision),
+                    None => Some(session.revision()),
+                };
+                if current_revision != Some(revision) {
+                    self.jobs.finish(id,Err("The script or timeline changed during generation. Read it again and retry.".into()));
                     return Vec::new();
                 }
                 let (report, decoded) = place_takes(session, draft, timing, takes);
