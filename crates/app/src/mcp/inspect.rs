@@ -230,7 +230,6 @@ fn timeline(
 mod tests {
     use super::*;
     use cueframe_core::{Command, Media};
-    use std::path::PathBuf;
 
     const S: Micros = 1_000_000;
 
@@ -254,7 +253,7 @@ mod tests {
             })
             .unwrap()
             .created[0];
-        let mut session = Session::new(PathBuf::new(), project);
+        let mut session = Session::in_memory(project);
         let view = View {
             selected: Some(ClipAt {
                 track: narration,
@@ -301,7 +300,7 @@ mod tests {
                 duration_us: Some(S),
             })
             .unwrap();
-        let session = Session::new(PathBuf::new(), project);
+        let session = Session::in_memory(project);
         let view = View {
             selected: None,
             playhead_us: 0,

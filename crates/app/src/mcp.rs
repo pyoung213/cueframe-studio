@@ -392,7 +392,7 @@ mod tests {
 
     #[test]
     fn a_client_lists_tools_and_reads_the_revision_through_a_handle() {
-        let mut session = Session::new(PathBuf::new(), Project::new("Agents"));
+        let mut session = Session::in_memory(Project::new("Agents"));
         let mut agents = Agents::default();
         let init = json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize",
             "params": { "protocolVersion": PROTOCOL } });
@@ -435,7 +435,7 @@ mod tests {
 
     #[test]
     fn closing_or_switching_projects_invalidates_handles() {
-        let mut session = Session::new(PathBuf::new(), Project::new("First"));
+        let mut session = Session::in_memory(Project::new("First"));
         let mut agents = Agents::default();
         let handle = call(&mut agents, 1, &mut session, "connect", json!({}))["structuredContent"]
             ["handle"]

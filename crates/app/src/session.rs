@@ -120,6 +120,12 @@ impl Session {
         Self::with_save(dir, project, crate::store::save)
     }
 
+    /// A session that never touches the disk, for tests elsewhere in the app.
+    #[cfg(test)]
+    pub fn in_memory(project: Project) -> Self {
+        Self::with_save(PathBuf::new(), project, |_, _| Ok(()))
+    }
+
     fn with_save(dir: PathBuf, project: Project, save: Save) -> Self {
         Self {
             dir,

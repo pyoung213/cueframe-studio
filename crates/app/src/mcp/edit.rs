@@ -175,7 +175,6 @@ pub fn call(
 mod tests {
     use super::*;
     use cueframe_core::{Clip, Media, Project};
-    use std::path::PathBuf;
     use uuid::Uuid;
 
     const S: u64 = 1_000_000;
@@ -204,7 +203,7 @@ mod tests {
     #[test]
     fn a_split_trim_gain_and_scene_reorder_is_one_undo_step() {
         let (project, track, clip, [first, _]) = project();
-        let mut session = Session::new(PathBuf::new(), project.clone());
+        let mut session = Session::in_memory(project.clone());
         session.set_access(Access::Edit);
         let right = Uuid::new_v4();
         let edits = json!({
@@ -226,7 +225,7 @@ mod tests {
     #[test]
     fn a_stale_batch_conflicts_and_changes_neither_draft_nor_live_work() {
         let (project, track, _, _) = project();
-        let mut session = Session::new(PathBuf::new(), project.clone());
+        let mut session = Session::in_memory(project.clone());
         let draft = call("create_draft", &json!({}), &mut session)
             .unwrap()
             .unwrap()["draft"]
