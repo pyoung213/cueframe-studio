@@ -293,6 +293,9 @@ fn settings_changed(name: &str, was: &Clip, now: &Clip) -> Option<String> {
     if (was.gain_db - now.gain_db).abs() > f32::EPSILON {
         what.push(format!("volume {:+.1} dB", now.gain_db));
     }
+    if was.curves != now.curves {
+        what.push("parameter automation".to_owned());
+    }
     if was.automation != now.automation {
         what.push("volume automation".to_owned());
     }

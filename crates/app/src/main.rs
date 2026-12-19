@@ -10,7 +10,10 @@ mod cuts;
 mod dialogue;
 mod engine;
 mod handles;
+mod icon;
 mod jobs;
+use cueframe_core::Parameter;
+use icon::Icon;
 mod knob;
 mod layout;
 mod mcp;
@@ -224,6 +227,7 @@ struct Studio {
     voices: voices::Voices,
     selected: Option<ClipRef>,
     drawing: Option<Uuid>,
+    parameter: Parameter,
     clip_visible: Option<bool>,
     clip_details: bool,
     timing_open: bool,
@@ -309,6 +313,7 @@ enum Message {
     Voices(voices::Message),
     Page(Page),
     DrawGain(Option<Uuid>),
+    Automate(Parameter),
     ShowClip(bool),
     ClipDetails,
     ToggleTiming,
@@ -454,6 +459,7 @@ impl Studio {
             voices: voices::Voices::new(),
             selected: None,
             drawing: None,
+            parameter: Parameter::Volume,
             clip_visible: None,
             clip_details: false,
             timing_open: false,
@@ -1047,6 +1053,7 @@ impl Studio {
             Message::Story(action) => return self.story_action(action),
             Message::SceneName(_)
             | Message::Deselect
+            | Message::Automate(_)
             | Message::DrawGain(_)
             | Message::ShowClip(_)
             | Message::ClipDetails
@@ -2008,6 +2015,7 @@ impl Studio {
         match gesture {
             Gesture::Gain(target, points) => {
                 self.command(Command::Automation {
+                    parameter: self.parameter,
                     track: target.track,
                     clip: target.clip,
                     points,
@@ -3146,7 +3154,18 @@ impl Studio {
                 self.adding_track = false;
                 self.track_editor = editor;
             }
+            Message::Automate(parameter) => {
+                if let Some(at) = self.selected
+                    && self
+                        .clip(at)
+                        .is_some_and(|(track, _)| track.parameters().contains(&parameter))
+                {
+                    self.selection(Message::DrawGain(Some(at.clip)));
+                    self.parameter = parameter;
+                }
+            }
             Message::DrawGain(clip) => {
+                self.parameter = Parameter::Volume;
                 self.drawing = clip;
                 self.track_editor = None;
                 self.story_pick = None;
@@ -3764,10 +3783,10 @@ impl Studio {
             )
             .clip(true)
             .width(Length::Fill),
-            button("Editor")
+            button(text("Editor").size(13).font(style::BOLD))
                 .style(style::nav(editor))
                 .on_press(Message::Page(Page::Editor)),
-            button("Voices")
+            button(text("Voices").size(13).font(style::BOLD))
                 .style(style::nav(self.page == Page::Voices))
                 .on_press(Message::Page(Page::Voices)),
         ]
@@ -3967,102 +3986,207 @@ impl Studio {
         .into()
     }
 
-    fn lane_header<'a>(&self, track: &'a cueframe_core::Track) -> Element<'a, Message> {
-        let mut controls = row![].spacing(4);
-        if track.kind.media() == Media::Audio {
-            controls = controls
-                .push(
-                    button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
-                        .padding([2, 6])
-                        .style(style::nav(track.muted))
-                        .on_press(Message::Mute(track.id)),
-                )
-                .push(
-                    button(text("Solo").size(11))
-                        .padding([2, 6])
-                        .style(style::nav(self.solo == Some(track.id)))
-                        .on_press(Message::Solo(track.id)),
-                );
-        }
-        let color = timeline::speaker_color(self.session.project(), track.speaker_id)
-            .unwrap_or(style::TEXT);
-        let name = button(
-            text(&track.name)
-                .size(13)
-                .font(style::BOLD)
-                .color(color)
-                .wrapping(iced::widget::text::Wrapping::None),
+    fn lane_switches<'a>(&self, track: &cueframe_core::Track) -> Element<'a, Message> {
+        let switch = |label: &'static str, tip: &'static str, active, accent, action| {
+            iced::widget::tooltip(
+                button(text(label).size(11).font(style::BOLD).center())
+                    .padding(0)
+                    .width(26)
+                    .height(20)
+                    .style(style::switch(active, accent))
+                    .on_press(action),
+                text(tip).size(12),
+                iced::widget::tooltip::Position::Top,
+            )
+            .padding(5)
+            .style(style::card)
+        };
+        Element::from(
+            row![
+                Space::new().width(23),
+                switch(
+                    "M",
+                    "Mute track",
+                    track.muted,
+                    style::DANGER,
+                    Message::Mute(track.id)
+                ),
+                switch(
+                    "S",
+                    "Solo track",
+                    self.solo == Some(track.id),
+                    style::WARNING,
+                    Message::Solo(track.id)
+                ),
+                Space::new().width(Length::Fill),
+                text(format!("{:+.1} dB", track.gain_db))
+                    .size(11)
+                    .color(style::MUTED)
+            ]
+            .spacing(5)
+            .align_y(Alignment::Center),
         )
-        .padding(0)
+    }
+    fn lane_header<'a>(
+        &self,
+        track: &'a cueframe_core::Track,
+        height: f32,
+    ) -> Element<'a, Message> {
+        let color = timeline::speaker_color(self.session.project(), track.speaker_id)
+            .unwrap_or_else(|| timeline::lane_color(track.kind));
+        let selected = self.selected.is_some_and(|at| at.track == track.id)
+            || self
+                .track_editor
+                .as_ref()
+                .is_some_and(|(id, _)| *id == track.id);
+        let icon = match track.kind {
+            TrackKind::Video => Icon::Video,
+            TrackKind::Music => Icon::Music,
+            TrackKind::Narration => Icon::Voice,
+            TrackKind::Recording => Icon::Mic,
+        };
+        let title = button(
+            row![
+                icon.view(color),
+                text(&track.name)
+                    .size(13)
+                    .font(style::BOLD)
+                    .color(style::TEXT)
+                    .wrapping(iced::widget::text::Wrapping::None)
+            ]
+            .spacing(9)
+            .align_y(Alignment::Center),
+        )
+        .padding([2, 4])
+        .width(Length::Fill)
         .style(style::nav(false))
         .on_press(Message::TrackEditor(Some((track.id, track.name.clone()))));
-        container(column![name, controls].spacing(4))
-            .height(LANE_H)
-            .padding([8, 12])
-            .width(Length::Fill)
-            .into()
+        let mut body = column![title].spacing(6);
+        if track.kind.media() == Media::Audio {
+            body = body.push(self.lane_switches(track));
+        }
+        if height > LANE_H {
+            let level = self.selected.and_then(|at| self.clip(at)).map_or(
+                track.baseline(self.parameter),
+                |(_, clip)| {
+                    let curve = clip.visible_curve(self.parameter, track.baseline(self.parameter));
+                    cueframe_core::gain_at(
+                        &curve,
+                        clip.source_at(self.playhead.clamp(clip.start_us, clip.end_us())),
+                    )
+                },
+            );
+            body = body
+                .push(Space::new().height(5))
+                .push(
+                    row![
+                        Icon::Curve.view(timeline::CURVE),
+                        text(self.parameter.to_string())
+                            .size(12)
+                            .color(timeline::CURVE)
+                    ]
+                    .spacing(9),
+                )
+                .push(
+                    text(timeline::display_value(self.parameter, level))
+                        .size(14)
+                        .font(style::BOLD),
+                );
+        }
+        let stripe = container(Space::new())
+            .width(3)
+            .height(Length::Fill)
+            .style(move |_| container::Style {
+                background: Some(color.into()),
+                ..Default::default()
+            });
+        container(
+            row![stripe, container(body).padding([8, 10]).width(Length::Fill)].height(height - 1.0),
+        )
+        .height(height)
+        .width(Length::Fill)
+        .clip(true)
+        .style(move |_| container::Style {
+            background: Some(
+                if selected {
+                    style::RAISED
+                } else {
+                    style::PANEL
+                }
+                .into(),
+            ),
+            ..Default::default()
+        })
+        .into()
     }
 
-    /// Play, time, record, split, delete and zoom; wraps rather than hiding in narrow windows.
     fn transport(&self) -> Element<'_, Message> {
-        let play = if self.playing.is_some() {
-            "❚❚"
-        } else {
-            "▶"
-        };
+        let playing = self.playing.is_some();
         let mut bar = row![
-            button(text("Story").size(13))
-                .style(style::nav(self.story_open))
-                .on_press(Message::ToggleStory),
-            button(text("● Record").size(13))
-                .style(style::nav(false))
-                .on_press_maybe(
-                    self.take
-                        .is_none()
-                        .then_some(Message::Take(take::Message::Start))
-                ),
+            button(
+                row![
+                    Icon::Story.view(if self.story_open {
+                        style::ACCENT
+                    } else {
+                        style::TEXT
+                    }),
+                    text("Story").size(12)
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center)
+            )
+            .padding([7, 10])
+            .style(style::nav(self.story_open))
+            .on_press(Message::ToggleStory),
+            button(
+                row![Icon::Record.view(style::DANGER), text("Record").size(12)]
+                    .spacing(6)
+                    .align_y(Alignment::Center)
+            )
+            .padding([7, 9])
+            .style(style::ghost)
+            .on_press_maybe(
+                self.take
+                    .is_none()
+                    .then_some(Message::Take(take::Message::Start))
+            ),
             Space::new().width(Length::Fill),
-            button("Start")
-                .style(style::nav(false))
-                .on_press(Message::ToStart),
-            button(text(play).size(16))
-                .style(style::nav(false))
-                .on_press(Message::PlayPause),
-            text(format!(
-                "{} / {}",
-                style::time(self.playhead),
-                style::time(self.session.project().duration_us())
-            ))
-            .size(13),
+            Icon::Start.tool("Go to start", Message::ToStart),
+            if playing {
+                Icon::Pause.tool("Pause", Message::PlayPause)
+            } else {
+                Icon::Play.tool("Play", Message::PlayPause)
+            },
+            container(
+                row![
+                    text(style::time(self.playhead))
+                        .size(13)
+                        .font(iced::Font::MONOSPACE),
+                    text(format!(
+                        "/ {}",
+                        style::time(self.session.project().duration_us())
+                    ))
+                    .size(12)
+                    .color(style::MUTED)
+                ]
+                .spacing(7)
+                .align_y(Alignment::Center)
+            )
+            .padding([5, 10]),
             Space::new().width(Length::Fill),
         ]
         .align_y(Alignment::Center)
-        .spacing(5);
-        if self.selected.is_some() {
+        .spacing(6);
+        if self.selected.is_some() && self.review.is_none() {
             bar = bar
-                .push(
-                    button(text("Split").size(13))
-                        .style(style::nav(false))
-                        .on_press(Message::Split),
-                )
-                .push(
-                    button(text("Delete").size(13))
-                        .style(style::nav(false))
-                        .on_press(Message::Delete),
-                );
+                .push(Icon::Cut.tool("Split at playhead · S", Message::Split))
+                .push(Icon::Trash.tool("Delete clip", Message::Delete))
+                .push(Space::new().width(8));
         }
-        bar.push(
-            button("−")
-                .style(style::nav(false))
-                .on_press(Message::Zoom(self.px_per_s / 1.25)),
-        )
-        .push(slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(85))
-        .push(
-            button("+")
-                .style(style::nav(false))
-                .on_press(Message::Zoom(self.px_per_s * 1.25)),
-        )
-        .into()
+        bar.push(Icon::Minus.tool("Zoom out", Message::Zoom(self.px_per_s / 1.25)))
+            .push(slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(80))
+            .push(Icon::Plus.tool("Zoom in", Message::Zoom(self.px_per_s * 1.25)))
+            .into()
     }
 
     fn scene_image(&self, at: Micros) -> Option<image::Handle> {
@@ -4078,6 +4202,7 @@ impl Studio {
 
     fn timeline(&self) -> Element<'_, Message> {
         let program = Timeline {
+            parameter: self.parameter,
             drawing: self.drawing.filter(|id| {
                 self.review.is_none() && self.selected.is_some_and(|selected| selected.clip == *id)
             }),
@@ -4093,19 +4218,31 @@ impl Studio {
             videos: &self.videos,
         };
         let (width, height) = (program.width(), program.height());
+        let add = button(
+            row![Icon::Plus.view(style::TEXT), text("Add track").size(12)]
+                .spacing(7)
+                .align_y(Alignment::Center),
+        )
+        .padding([5, 12])
+        .width(Length::Fill)
+        .height(timeline::RULER_H)
+        .style(style::nav(false))
+        .on_press(Message::NewTrack);
+        let headers =
+            self.shown()
+                .tracks
+                .iter()
+                .enumerate()
+                .fold(column![add], |headers, (index, track)| {
+                    headers.push(self.lane_header(track, program.lane_height(index)))
+                });
         let lanes =
             Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
-        let headers = self.session.project().tracks.iter().fold(
-            column![
-                button(text("+ Track").size(12))
-                    .style(style::ghost)
-                    .height(timeline::RULER_H)
-                    .on_press(Message::NewTrack)
-            ],
-            |c, track| c.push(self.lane_header(track)),
-        );
         let timeline = row![
-            container(headers).width(140).style(style::panel),
+            container(headers).width(178).style(|_| container::Style {
+                background: Some(style::LINE.into()),
+                ..Default::default()
+            }),
             scrollable(lanes)
                 .direction(scrollable::Direction::Horizontal(
                     scrollable::Scrollbar::new().spacing(2)
@@ -4116,7 +4253,7 @@ impl Studio {
         .height(height + 12.0);
 
         scrollable(timeline)
-            .height((height + 12.0).min(340.0))
+            .height((height + 12.0).min(if self.drawing.is_some() { 392.0 } else { 340.0 }))
             .into()
     }
 
@@ -4172,7 +4309,9 @@ impl Studio {
             main = main.push(audio_strip(
                 track,
                 clip,
-                self.drawing == Some(clip.id),
+                self.drawing
+                    .filter(|id| *id == clip.id)
+                    .map(|_| self.parameter),
                 shown.inspector && inspecting_clip && self.track_editor.is_none(),
                 self.track_editor
                     .as_ref()
@@ -4393,7 +4532,11 @@ impl Studio {
         });
         let reorder = |index| Message::TrackCommand(Command::ReorderTrack { track, index });
         column![
-            track_panel(&self.session.project().tracks[index], self.chain_open),
+            track_panel(
+                &self.session.project().tracks[index],
+                self.chain_open,
+                self.selected.is_some_and(|at| at.track == track)
+            ),
             style::label("Track name"),
             text_input("Name", name)
                 .padding(8)
@@ -4478,10 +4621,8 @@ impl Studio {
         } else {
             Message::Deselect
         };
-        let close = button(text("Close").size(12))
-            .style(style::nav(false))
-            .on_press(close_action);
-        let parts = if self.take.is_none() && self.review.is_none() {
+        let close = Icon::Close.tool("Close inspector", close_action);
+        let parts = if self.take.is_none() && self.review.is_none() && self.track_editor.is_none() {
             column![container(close).align_right(Length::Fill), parts].spacing(8)
         } else {
             parts
@@ -5450,13 +5591,27 @@ impl Studio {
     }
 }
 
-fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
+fn track_panel(
+    track: &cueframe_core::Track,
+    chain_open: bool,
+    selected: bool,
+) -> Element<'_, Message> {
     let id = track.id;
+    let title = if track.kind == TrackKind::Video {
+        "Video"
+    } else {
+        "Track mix"
+    };
+    let header = row![
+        container(style::heading(format!("{} · {title}", track.name))).width(Length::Fill),
+        Icon::Close.tool("Close inspector", Message::TrackEditor(None))
+    ]
+    .align_y(Alignment::Center);
     if track.kind == TrackKind::Video {
-        return style::heading(format!("{} track", track.name));
+        return header.into();
     }
     let mut panel = column![
-        style::heading(format!("{} · Track mix", track.name)),
+        header,
         setting(
             "Track volume",
             format!("{:+.1} dB", track.gain_db),
@@ -5468,7 +5623,7 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             .into(),
         ),
     ]
-    .spacing(12);
+    .spacing(8);
     let voice_track = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
     if track.kind.media() == Media::Audio {
         panel = panel.push(sound_choice(track, chain_open));
@@ -5477,67 +5632,109 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
         }
     }
     if voice_track {
-        panel = panel.push(setting(
-            "De-esser",
-            format!("{:.0}%", track.de_ess * 100.0),
-            slider(0.0..=1.0, track.de_ess, move |amount| {
-                Message::Adjust(Adjust::DeEss(id, amount))
-            })
-            .step(0.01_f32)
-            .on_release(Message::AdjustDone)
-            .into(),
-        ));
-    }
-    if voice_track && track.effects.is_none() {
-        let tone = track.tone;
-        let voice = cueframe_core::Tone::VOICE;
-        let knob = move |label: &'static str, which: Knob, value: f32, min: f32, reset: f32| {
-            let shown = if min < 0.0 {
-                format!("{:+.0}", value * 100.0)
-            } else {
-                format!("{:.0}%", value * 100.0)
-            };
-            column![
-                canvas(knob::Knob {
-                    value,
-                    min,
-                    reset,
-                    enabled: true,
-                    turned: Box::new(move |v| Message::Adjust(Adjust::Tone(id, which, v))),
-                    released: Message::AdjustDone,
-                })
-                .width(58)
-                .height(58),
-                text(label).size(12),
-                style::label(shown),
-            ]
-            .spacing(2)
-            .align_x(Alignment::Center)
-            .width(Length::Fill)
+        let label: Element<'_, Message> = if selected {
+            button(
+                row![Icon::Curve.view(timeline::CURVE), text("De-esser").size(12)]
+                    .spacing(5)
+                    .align_y(Alignment::Center),
+            )
+            .padding(3)
+            .style(style::nav(false))
+            .on_press(Message::Automate(Parameter::DeEss))
+            .into()
+        } else {
+            style::label("De-esser")
         };
         panel = panel.push(
             row![
-                knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
-                knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
-                knob("Air", Knob::Air, tone.air, -1.0, voice.air),
-                knob(
-                    "Evenness",
-                    Knob::Evenness,
-                    tone.evenness,
-                    0.0,
-                    voice.evenness
-                ),
+                label,
+                slider(0.0..=1.0, track.de_ess, move |amount| {
+                    Message::Adjust(Adjust::DeEss(id, amount))
+                })
+                .step(0.01_f32)
+                .on_release(Message::AdjustDone),
+                text(format!("{:.0}%", track.de_ess * 100.0))
+                    .size(12)
+                    .width(36)
+                    .align_x(Alignment::End)
             ]
-            .spacing(4),
+            .spacing(8)
+            .align_y(Alignment::Center),
         );
+    }
+    if voice_track && track.effects.is_none() {
+        panel = panel.push(tone_controls(track, selected));
     }
     container(panel).padding(12).style(style::card).into()
 }
 
+fn tone_controls(track: &cueframe_core::Track, selected: bool) -> Element<'_, Message> {
+    let id = track.id;
+    let tone = track.tone;
+    let voice = cueframe_core::Tone::VOICE;
+    let knob = move |label: &'static str, which: Knob, value: f32, min: f32, reset: f32| {
+        let shown = if min < 0.0 {
+            format!("{:+.0}", value * 100.0)
+        } else {
+            format!("{:.0}%", value * 100.0)
+        };
+        column![
+            canvas(knob::Knob {
+                value,
+                min,
+                reset,
+                enabled: true,
+                turned: Box::new(move |v| Message::Adjust(Adjust::Tone(id, which, v))),
+                released: Message::AdjustDone,
+            })
+            .width(50)
+            .height(50),
+            if selected {
+                let parameter = match which {
+                    Knob::Warmth => Parameter::Warmth,
+                    Knob::Clarity => Parameter::Clarity,
+                    Knob::Air => Parameter::Air,
+                    Knob::Evenness => Parameter::Evenness,
+                };
+                Element::from(
+                    button(
+                        row![Icon::Curve.view(timeline::CURVE), text(label).size(11)]
+                            .spacing(3)
+                            .align_y(Alignment::Center),
+                    )
+                    .padding(2)
+                    .style(style::nav(false))
+                    .on_press(Message::Automate(parameter)),
+                )
+            } else {
+                Element::from(text(label).size(12))
+            },
+            style::label(shown),
+        ]
+        .spacing(2)
+        .align_x(Alignment::Center)
+        .width(Length::Fill)
+    };
+    Element::from(
+        row![
+            knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
+            knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
+            knob("Air", Knob::Air, tone.air, -1.0, voice.air),
+            knob(
+                "Evenness",
+                Knob::Evenness,
+                tone.evenness,
+                0.0,
+                voice.evenness
+            ),
+        ]
+        .spacing(4),
+    )
+}
 fn audio_strip<'a>(
     track: &cueframe_core::Track,
     clip: &'a Clip,
-    drawing: bool,
+    drawing: Option<Parameter>,
     clip_open: bool,
     mixing: bool,
 ) -> Element<'a, Message> {
@@ -5545,29 +5742,47 @@ fn audio_strip<'a>(
         track: track.id,
         clip: clip.id,
     };
-    let toggle = |label: &'static str, active, message| {
-        button(text(label).size(12))
-            .style(style::nav(active))
-            .padding([4, 8])
-            .on_press(message)
-    };
-    let mut tools = row![toggle(
-        if drawing { "Done" } else { "Draw volume" },
-        drawing,
-        Message::DrawGain((!drawing).then_some(clip.id))
-    ),]
-    .spacing(8)
-    .align_y(Alignment::Center);
-    if drawing {
-        tools = tools.push(style::label(
-            "Pull ends to fade · Click to add · Right-click to remove",
-        ));
-        if !clip.automation.is_empty() || clip.fade_in_us + clip.fade_out_us > 0 {
-            tools = tools.push(toggle(
-                "Reset curve",
-                false,
-                Message::Timeline(Gesture::Gain(target, Vec::new())),
-            ));
+    let mut tools = row![].spacing(10).align_y(Alignment::Center);
+    let active = drawing.is_some();
+    tools = tools.push(
+        button(
+            row![
+                Icon::Curve.view(if active {
+                    style::BACKGROUND
+                } else {
+                    timeline::CURVE
+                }),
+                text(if active { "Done" } else { "Automation" })
+                    .size(12)
+                    .font(style::BOLD)
+            ]
+            .align_y(Alignment::Center)
+            .spacing(7),
+        )
+        .padding([6, 10])
+        .style(style::switch(active, timeline::CURVE))
+        .on_press(Message::DrawGain((!active).then_some(clip.id))),
+    );
+    if let Some(parameter) = drawing {
+        for &option in track.parameters() {
+            let has_curve = !clip.curve(option).is_empty()
+                || (option == Parameter::Volume && clip.fade_in_us + clip.fade_out_us > 0);
+            let label = format!("{option}{}", if has_curve { " •" } else { "" });
+            tools = tools.push(
+                button(text(label).size(12))
+                    .padding([5, 9])
+                    .style(style::nav(option == parameter))
+                    .on_press(Message::Automate(option)),
+            );
+        }
+        if !clip.curve(parameter).is_empty()
+            || (parameter == Parameter::Volume && clip.fade_in_us + clip.fade_out_us > 0)
+        {
+            tools = tools.push(
+                button(text("Reset curve").size(12))
+                    .style(style::ghost)
+                    .on_press(Message::Timeline(Gesture::Gain(target, Vec::new()))),
+            );
         }
     } else {
         tools = tools
@@ -5595,12 +5810,22 @@ fn audio_strip<'a>(
                 .spacing(6)
                 .align_y(Alignment::Center),
             )
-            .push(toggle("Clip", clip_open, Message::ShowClip(!clip_open)))
-            .push(toggle(
-                "Track mix",
-                mixing,
-                Message::TrackEditor((!mixing).then(|| (track.id, track.name.clone()))),
-            ));
+            .push(
+                button(text("Clip").size(12))
+                    .style(style::nav(clip_open))
+                    .on_press(Message::ShowClip(!clip_open)),
+            )
+            .push(
+                button(
+                    row![Icon::Mixer.view(style::MUTED), text("Track mix").size(12)]
+                        .spacing(6)
+                        .align_y(Alignment::Center),
+                )
+                .style(style::nav(mixing))
+                .on_press(Message::TrackEditor(
+                    (!mixing).then(|| (track.id, track.name.clone())),
+                )),
+            );
     }
     container(tools.wrap().vertical_spacing(4))
         .padding([5, 12])

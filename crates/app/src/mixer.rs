@@ -7,7 +7,7 @@ use cueframe_audio::{
     Chain, ChainSpec,
     tone::{preset_chain, voice_chain},
 };
-use cueframe_core::{Media, Micros, Project, Track, TrackKind};
+use cueframe_core::{Media, Micros, Parameter, Project, Tone, Track, TrackKind};
 use std::collections::HashMap;
 use std::num::NonZero;
 use std::path::Path;
@@ -44,6 +44,7 @@ fn gain(db: f32) -> f32 {
 
 struct ClipMix {
     automation: Vec<cueframe_core::GainPoint>,
+    curves: Vec<(Parameter, Vec<cueframe_core::GainPoint>)>,
     source_us: Micros,
     pcm: Arc<Pcm>,
     start: u64,
@@ -71,6 +72,33 @@ impl ClipMix {
         Some([l + (nl - l) * part, r + (nr - r) * part])
     }
 
+    fn source_time(&self, t: u64) -> Micros {
+        self.source_us + (t as f64 * self.speed * 1e6 / f64::from(RATE)).round() as u64
+    }
+
+    fn automate(&self, t: u64, frame: &mut Frame, voice: &mut VoiceControls) {
+        if self.curves.is_empty() {
+            return;
+        }
+        let source = self.source_time(t);
+        for (parameter, points) in &self.curves {
+            let value = cueframe_core::gain_at(points, source);
+            let bipolar = 2.0 * value - 1.0;
+            match parameter {
+                Parameter::Volume => unreachable!("volume is evaluated with fades"),
+                Parameter::Pan => {
+                    frame[0] *= 1.0 - bipolar.max(0.0);
+                    frame[1] *= 1.0 + bipolar.min(0.0);
+                }
+                Parameter::DeEss => voice.de_ess = value,
+                Parameter::Warmth => voice.tone.warmth = bipolar,
+                Parameter::Clarity => voice.tone.clarity = bipolar,
+                Parameter::Air => voice.tone.air = bipolar,
+                Parameter::Evenness => voice.tone.evenness = value,
+            }
+        }
+    }
+
     fn envelope(&self, t: u64) -> f32 {
         let mut level = self.gain;
         if t < self.fade_in {
@@ -81,14 +109,21 @@ impl ClipMix {
             level *= left as f32 / self.fade_out as f32;
         }
         if !self.automation.is_empty() {
-            let elapsed = (t as f64 * self.speed * 1e6 / f64::from(RATE)).round() as u64;
-            level *= cueframe_core::gain_at(&self.automation, self.source_us + elapsed);
+            level *= cueframe_core::gain_at(&self.automation, self.source_time(t));
         }
         level
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct VoiceControls {
+    tone: Tone,
+    de_ess: f32,
+}
+
 struct TrackMix {
+    defaults: VoiceControls,
+    automate_tone: bool,
     deesser: Option<cueframe_audio::deesser::DeEsser>,
     gain: f32,
     chain: Option<Chain>,
@@ -174,6 +209,7 @@ pub struct Mix {
     pos: u64,
     end: u64,
     scratch: Vec<Frame>,
+    controls: Vec<VoiceControls>,
 }
 
 impl Mix {
@@ -198,6 +234,12 @@ impl Mix {
                     .filter_map(|clip| {
                         Some(ClipMix {
                             automation: clip.automation.clone(),
+                            curves: clip
+                                .curves
+                                .iter()
+                                .filter(|(parameter, _)| track.parameters().contains(parameter))
+                                .map(|(parameter, points)| (*parameter, points.clone()))
+                                .collect(),
                             source_us: clip.source_in_us,
                             pcm: audio.get(&clip.asset_id)?.clone(),
                             start: to_frames(clip.start_us),
@@ -216,8 +258,24 @@ impl Mix {
                     })
                     .collect();
                 TrackMix {
-                    deesser: (track.de_ess > 0.0)
-                        .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
+                    defaults: VoiceControls {
+                        tone: track.tone,
+                        de_ess: track.de_ess,
+                    },
+                    automate_tone: track.effects.is_none()
+                        && track.parameters().contains(&Parameter::Warmth)
+                        && track.clips.iter().any(|clip| {
+                            clip.curves
+                                .keys()
+                                .any(|key| !matches!(key, Parameter::Pan | Parameter::DeEss))
+                        }),
+                    deesser: (track.de_ess > 0.0
+                        || (track.parameters().contains(&Parameter::DeEss)
+                            && track
+                                .clips
+                                .iter()
+                                .any(|clip| clip.curves.contains_key(&Parameter::DeEss))))
+                    .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
                     gain: gain(track.gain_db),
                     chain,
                     clips,
@@ -243,6 +301,7 @@ impl Mix {
             pos: to_frames(from_us),
             end,
             scratch: vec![[0.0; 2]; BLOCK],
+            controls: vec![VoiceControls::default(); BLOCK],
         }
     }
 
@@ -260,6 +319,8 @@ impl Mix {
         for track in &mut self.tracks {
             let scratch = &mut self.scratch[..n];
             scratch.fill([0.0; 2]);
+            let controls = &mut self.controls[..n];
+            controls.fill(track.defaults);
             for clip in &track.clips {
                 let (a, b) = (clip.start.max(from), (clip.start + clip.len).min(to));
                 for at in a..b {
@@ -271,14 +332,25 @@ impl Mix {
                     let slot = &mut scratch[(at - from) as usize];
                     slot[0] += l * level;
                     slot[1] += r * level;
+                    clip.automate(t, slot, &mut controls[(at - from) as usize]);
                 }
             }
             // The chain runs on silence too, so effects ring out and stay in step.
             if let Some(deesser) = &mut track.deesser {
-                deesser.process(scratch);
+                for (frame, value) in scratch.iter_mut().zip(controls.iter()) {
+                    deesser.set_amount(value.de_ess);
+                    deesser.process(std::slice::from_mut(frame));
+                }
             }
             if let Some(chain) = &mut track.chain {
-                chain.process(scratch);
+                if track.automate_tone {
+                    for (frame, value) in scratch.iter_mut().zip(controls.iter()) {
+                        chain.set_voice_tone(&value.tone);
+                        chain.process(std::slice::from_mut(frame));
+                    }
+                } else {
+                    chain.process(scratch);
+                }
             }
             if !track.duck.is_empty() {
                 for (i, frame) in scratch.iter_mut().enumerate() {
@@ -517,6 +589,90 @@ mod tests {
     }
 
     #[test]
+    fn pan_follows_the_source_when_seeking() {
+        use cueframe_core::GainPoint;
+        let (mut project, audio) = project_with_music(0.0, 0);
+        project.tracks[2].clips[0].curves.insert(
+            Parameter::Pan,
+            vec![
+                GainPoint {
+                    source_us: 0,
+                    level: 0.0,
+                },
+                GainPoint {
+                    source_us: S,
+                    level: 1.0,
+                },
+            ],
+        );
+        assert_eq!(render(&project, &audio, 3 * S / 4)[0], [0.5, 0.25]);
+        assert_eq!(render(&project, &audio, 5 * S / 4)[0], [0.25, 0.5]);
+    }
+
+    #[test]
+    fn drawn_voice_controls_match_static_settings_and_export() {
+        use cueframe_core::GainPoint;
+        let mut project = Project::new("Voice");
+        let asset = Uuid::new_v4();
+        project
+            .insert_clip(
+                project.tracks[1].id,
+                Media::Audio,
+                Clip::new(asset, 0, 0, S),
+            )
+            .unwrap();
+        let samples = (0..RATE)
+            .map(|index| [0.2 * (index as f32 * std::f32::consts::TAU / 6.0).sin(); 2])
+            .collect();
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(samples)))]);
+        let mut reference = project.clone();
+        reference.tracks[1].tone = Tone {
+            warmth: 0.5,
+            clarity: 0.5,
+            air: 0.5,
+            evenness: 0.75,
+        };
+        reference.tracks[1].de_ess = 0.75;
+        for parameter in [
+            Parameter::Warmth,
+            Parameter::Clarity,
+            Parameter::Air,
+            Parameter::Evenness,
+            Parameter::DeEss,
+        ] {
+            project.tracks[1].clips[0].curves.insert(
+                parameter,
+                vec![
+                    GainPoint {
+                        source_us: 0,
+                        level: 0.75,
+                    },
+                    GainPoint {
+                        source_us: S,
+                        level: 0.75,
+                    },
+                ],
+            );
+        }
+        let steady = render(&project, &audio, 0);
+        assert_eq!(steady, render(&reference, &audio, 0));
+        for points in project.tracks[1].clips[0].curves.values_mut() {
+            points[1].level = 0.0;
+        }
+        let drawn = render(&project, &audio, 0);
+        assert_ne!(steady, drawn);
+        let exported = mix_frames(
+            &project,
+            &audio,
+            None,
+            (0, S),
+            &crate::jobs::Progress::default(),
+        )
+        .unwrap();
+        assert_eq!(drawn, exported);
+    }
+
+    #[test]
     fn cutting_moving_and_seeking_inside_drawn_fades_preserves_the_sound() {
         use cueframe_core::GainPoint;
         let (mut project, audio) = project_with_music(0.0, 0);
@@ -524,6 +680,7 @@ mod tests {
         let (track, clip) = (lane.id, lane.clips[0].id);
         project
             .apply(cueframe_core::Command::Automation {
+                parameter: cueframe_core::Parameter::Volume,
                 track,
                 clip,
                 points: vec![

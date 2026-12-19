@@ -3,14 +3,14 @@
 use iced::widget::{button, container, text_editor};
 use iced::{Background, Border, Color, Element, Font, Theme, color};
 
-pub const BACKGROUND: Color = color!(0x12_15_17);
-pub const PANEL: Color = color!(0x19_1d_20);
-pub const RAISED: Color = color!(0x21_26_2a);
-pub const LINE: Color = color!(0x2a_30_34);
+pub const BACKGROUND: Color = color!(0x0010_1216);
+pub const PANEL: Color = color!(0x18_1b_21);
+pub const RAISED: Color = color!(0x0024_2932);
+pub const LINE: Color = color!(0x30_36_40);
 pub const TEXT: Color = color!(0xe6_eb_ee);
-pub const MUTED: Color = color!(0x8d_98_9e);
-pub const ACCENT: Color = color!(0x22_c7_a9);
-pub const ACCENT_DIM: Color = color!(0x17_3d_37);
+pub const MUTED: Color = color!(0xa2_ab_ba);
+pub const ACCENT: Color = color!(0x57_dd_c1);
+pub const ACCENT_DIM: Color = color!(0x1d_3b_39);
 pub const WARNING: Color = color!(0xe0_a6_3a);
 pub const DANGER: Color = color!(0xe5_60_5a);
 
@@ -44,7 +44,7 @@ pub fn panel(_: &Theme) -> container::Style {
 pub fn card(_: &Theme) -> container::Style {
     container::Style {
         background: Some(Background::Color(RAISED)),
-        border: Border::default().rounded(10).color(LINE).width(1),
+        border: Border::default().rounded(7).color(LINE).width(1),
         ..container::Style::default()
     }
 }
@@ -52,7 +52,7 @@ pub fn card(_: &Theme) -> container::Style {
 pub fn editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let mut style = text_editor::default(theme, status);
     style.background = Background::Color(RAISED);
-    style.border = Border::default().rounded(10).color(LINE).width(1);
+    style.border = Border::default().rounded(7).color(LINE).width(1);
     style
 }
 
@@ -60,12 +60,26 @@ pub fn editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style 
 pub fn nav(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
         let mut style = button::text(theme, status);
-        style.border = Border::default().rounded(8);
+        style.border = Border::default().rounded(5);
+        style.text_color = MUTED;
         if active {
             style.background = Some(Background::Color(ACCENT_DIM));
             style.text_color = ACCENT;
         } else if matches!(status, button::Status::Hovered) {
+            style.text_color = TEXT;
             style.background = Some(Background::Color(RAISED));
+        }
+        style
+    }
+}
+
+pub fn switch(active: bool, accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        let mut style = ghost(theme, status);
+        if active {
+            style.background = Some(Background::Color(accent));
+            style.text_color = BACKGROUND;
+            style.border.color = accent;
         }
         style
     }
@@ -82,14 +96,23 @@ pub fn ghost(theme: &Theme, status: button::Status) -> button::Style {
     } else {
         TEXT
     };
-    style.border = Border::default().rounded(8).color(LINE).width(1);
+    style.border = Border::default().rounded(5).color(LINE).width(1);
     style
 }
 
 pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
     let mut style = button::primary(theme, status);
-    style.border = Border::default().rounded(8);
-    style.text_color = Color::from_rgb8(6, 26, 22);
+    style.border = Border::default().rounded(5);
+    if !matches!(status, button::Status::Disabled) {
+        style.background = Some(Background::Color(
+            if matches!(status, button::Status::Hovered) {
+                color!(0x81_eb_d6)
+            } else {
+                ACCENT
+            },
+        ));
+        style.text_color = BACKGROUND;
+    }
     style
 }
 
@@ -100,7 +123,7 @@ pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
         } else {
             ghost(theme, status)
         };
-        style.border = style.border.rounded(14);
+        style.border = style.border.rounded(5);
         style
     }
 }

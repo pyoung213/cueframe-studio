@@ -32,7 +32,7 @@ mod scene;
 pub mod spoken;
 pub mod suggest;
 mod tone;
-pub use envelope::{GainPoint, gain_at};
+pub use envelope::{GainPoint, Parameter, gain_at};
 pub mod transition;
 
 pub use cast::{Speaker, Turn, TurnTiming};
@@ -44,7 +44,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 24;
+pub const SCHEMA_VERSION: u32 = 25;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -196,6 +196,8 @@ pub struct Clip {
     pub fade_out_us: Micros,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub automation: Vec<GainPoint>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub curves: std::collections::BTreeMap<Parameter, Vec<GainPoint>>,
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
@@ -279,6 +281,7 @@ impl Clip {
             duration_us,
             gain_db: 0.0,
             automation: Vec::new(),
+            curves: std::collections::BTreeMap::new(),
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
@@ -326,6 +329,12 @@ impl Clip {
         }
         command::check_gain(self.gain_db)?;
         envelope::validate_points(&self.automation)?;
+        for (parameter, points) in &self.curves {
+            if *parameter == Parameter::Volume || points.is_empty() {
+                return invalid("Invalid automation curve.");
+            }
+            envelope::validate_points(points)?;
+        }
         self.check_fades(self.fade_in_us, self.fade_out_us)?;
         self.performance
             .as_ref()

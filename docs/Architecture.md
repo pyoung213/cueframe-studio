@@ -635,6 +635,13 @@ one another. The mixer evaluates the curve before voice processing and duck dete
 DeEss sets a voice track’s independent 0–1 amount. Zero bypasses processing. A stereo-linked
 detector compares treble and total power and attenuates the high band before tone or presets.
 
+**Parameter automation (schema 25).** Automation commands default to volume, which keeps its
+original storage. Other curves are keyed by parameter and use the same source times and 0–1
+levels. Pan, warmth, clarity and air have their neutral position at 0.5. Each stroke updates
+one curve in one undo step. The mixer applies stereo balance to the clip and overrides voice
+settings per sample before de-essing and tone processing. Presets bypass custom tone curves
+without erasing them. Playback and export use the same mixer.
+
 ## Timeline commands
 
 Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same

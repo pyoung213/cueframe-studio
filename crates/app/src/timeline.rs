@@ -3,7 +3,9 @@
 
 use crate::mixer::Audio;
 use crate::style;
-use cueframe_core::{AssetKind, Clip, GainPoint, MIN_CLIP_US, Micros, Project, TrackKind};
+use cueframe_core::{
+    AssetKind, Clip, GainPoint, MIN_CLIP_US, Micros, Parameter, Project, TrackKind,
+};
 use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, color};
@@ -24,7 +26,30 @@ pub fn speaker_color(project: &Project, id: Option<Uuid>) -> Option<Color> {
 }
 
 pub const RULER_H: f32 = 28.0;
-pub const LANE_H: f32 = 60.0;
+pub const LANE_H: f32 = 64.0;
+const EXTRA_HEIGHT: f32 = 76.0;
+pub const CURVE: Color = color!(0xff_b5_68);
+
+pub fn lane_color(kind: TrackKind) -> Color {
+    match kind {
+        TrackKind::Video => color!(0x91_ae_ff),
+        TrackKind::Narration => color!(0x61_df_c3),
+        TrackKind::Music => color!(0xbc_9c_f6),
+        TrackKind::Recording => color!(0xf2_9d_91),
+    }
+}
+
+pub fn display_value(parameter: Parameter, level: f32) -> String {
+    let value = level * 200.0 - 100.0;
+    match parameter {
+        Parameter::Volume if level <= 0.0 => "−∞ dB".into(),
+        Parameter::Volume => format!("{:.1} dB", 20.0 * level.log10()),
+        Parameter::Pan if value.abs() < 0.5 => "Center".into(),
+        Parameter::Pan => format!("{:.0} {}", value.abs(), if value < 0.0 { "L" } else { "R" }),
+        Parameter::DeEss | Parameter::Evenness => format!("{:.0}%", level * 100.0),
+        _ => format!("{value:+.0}"),
+    }
+}
 const EDGE_PX: f32 = 7.0;
 const SNAP_PX: f32 = 8.0;
 const DRAG_PX: f32 = 3.0;
@@ -76,6 +101,7 @@ pub struct Timeline<'a> {
     pub playhead: Micros,
     pub selected: Option<ClipRef>,
     pub drawing: Option<Uuid>,
+    pub parameter: Parameter,
     /// The marked range's in and out points, drawn on the ruler and across the lanes.
     pub marks: (Option<Micros>, Option<Micros>),
 }
@@ -116,18 +142,44 @@ struct GainDrag {
     target: ClipRef,
     points: Vec<GainPoint>,
     fading: bool,
+    freehand: bool,
+    parameter: Parameter,
     original_level: f32,
     index: usize,
     lane: usize,
 }
 
-fn gain_top(lane: usize) -> f32 {
-    RULER_H + lane as f32 * LANE_H + 23.0
-}
-
-const GAIN_HEIGHT: f32 = LANE_H - 34.0;
-
 impl Timeline<'_> {
+    fn expanded(&self) -> Option<usize> {
+        let at = self.selected.filter(|s| Some(s.clip) == self.drawing)?;
+        self.project
+            .tracks
+            .iter()
+            .position(|track| track.id == at.track)
+    }
+    fn lane_top(&self, lane: usize) -> f32 {
+        RULER_H
+            + lane as f32 * LANE_H
+            + if self.expanded().is_some_and(|index| index < lane) {
+                EXTRA_HEIGHT
+            } else {
+                0.0
+            }
+    }
+    pub fn lane_height(&self, lane: usize) -> f32 {
+        if self.expanded() == Some(lane) {
+            LANE_H + EXTRA_HEIGHT
+        } else {
+            LANE_H
+        }
+    }
+    fn gain_top(&self, lane: usize) -> f32 {
+        self.lane_top(lane) + 29.0
+    }
+    fn gain_height(&self, lane: usize) -> f32 {
+        self.lane_height(lane) - 41.0
+    }
+
     fn press_gain(
         &self,
         state: &mut State,
@@ -139,7 +191,8 @@ impl Timeline<'_> {
             .clips
             .iter()
             .find(|clip| clip.id == target.clip)?;
-        let mut points = clip.visible_gain();
+        let baseline = self.project.tracks[lane].baseline(self.parameter);
+        let mut points = clip.visible_curve(self.parameter, baseline);
         let near = points.iter().position(|point| {
             let position = self.point_position(clip, lane, *point);
             (position.x - at.x).abs() <= 6.0 && (position.y - at.y).abs() <= 7.0
@@ -147,7 +200,7 @@ impl Timeline<'_> {
         if button == mouse::Button::Right {
             let index = near?;
             if index == 0 || index + 1 == points.len() {
-                points[index].level = 1.0;
+                points[index].level = baseline;
             } else {
                 points.remove(index);
             }
@@ -174,6 +227,8 @@ impl Timeline<'_> {
             original_level: points[index].level,
             points,
             fading: false,
+            freehand: near.is_none(),
+            parameter: self.parameter,
             index,
             lane,
         };
@@ -217,18 +272,60 @@ impl Timeline<'_> {
     fn point_position(&self, clip: &Clip, lane: usize, point: GainPoint) -> Point {
         Point::new(
             self.x(clip.timeline_at(point.source_us)),
-            gain_top(lane) + (1.0 - point.level) * GAIN_HEIGHT,
+            self.gain_top(lane) + (1.0 - point.level) * self.gain_height(lane),
         )
     }
 
     fn move_point(&self, clip: &Clip, drag: &mut GainDrag, at: Point) {
+        let level =
+            (1.0 - (at.y - self.gain_top(drag.lane)) / self.gain_height(drag.lane)).clamp(0.0, 1.0);
+        let level = if matches!(
+            drag.parameter,
+            Parameter::Pan | Parameter::Warmth | Parameter::Air | Parameter::Clarity
+        ) && (level - 0.5).abs() < 0.022
+        {
+            0.5
+        } else {
+            level
+        };
         let points = &mut drag.points;
+        if drag.freehand {
+            let source_us = clip
+                .source_at(self.us(at.x))
+                .clamp(clip.source_in_us, clip.source_in_us + clip.source_len());
+            let previous = points[drag.index].source_us;
+            if self.x(clip.unscaled(previous.abs_diff(source_us))) < 4.0
+                && source_us != clip.source_in_us
+                && source_us != clip.source_in_us + clip.source_len()
+            {
+                points[drag.index].level = level;
+                return;
+            }
+            let from = points.partition_point(|point| point.source_us < source_us.min(previous));
+            let to = points.partition_point(|point| point.source_us <= source_us.max(previous));
+            let point = GainPoint { source_us, level };
+            match source_us.cmp(&previous) {
+                std::cmp::Ordering::Greater => {
+                    points.splice(from + 1..to, [point]);
+                    drag.index = from + 1;
+                }
+                std::cmp::Ordering::Less => {
+                    points.splice(from..to - 1, [point]);
+                    drag.index = from;
+                }
+                std::cmp::Ordering::Equal => points[drag.index] = point,
+            }
+            return;
+        }
         let last = points.len() - 1;
         let edge = points[drag.index];
         let distance = at.x - self.x(clip.timeline_at(edge.source_us));
         let pull_in = drag.index == 0 && distance > EDGE_PX;
         let pull_out = drag.index == last && distance < -EDGE_PX;
-        if (pull_in || pull_out) && drag.original_level > 0.99 {
+        if drag.parameter == Parameter::Volume
+            && (pull_in || pull_out)
+            && drag.original_level > 0.99
+        {
             let insert = if pull_in { 1 } else { last };
             if points[insert].source_us - points[insert - 1].source_us > 1 {
                 points[drag.index].level = 0.0;
@@ -247,11 +344,17 @@ impl Timeline<'_> {
         if drag.fading {
             return;
         }
-        points[index].level = (1.0 - (at.y - gain_top(drag.lane)) / GAIN_HEIGHT).clamp(0.0, 1.0);
+        points[index].level = level;
     }
 
     fn draw_gain(&self, frame: &mut Frame, clip: &Clip, lane: usize, state: &State) {
         let active = self.drawing == Some(clip.id);
+        let parameter = if active {
+            self.parameter
+        } else {
+            Parameter::Volume
+        };
+        let baseline = self.project.tracks[lane].baseline(parameter);
         let visible;
         let points = if let Some(drag) = state
             .gain
@@ -260,10 +363,23 @@ impl Timeline<'_> {
         {
             &drag.points
         } else {
-            visible = clip.visible_gain();
+            visible = clip.visible_curve(parameter, baseline);
             &visible
         };
-        let color = color!(0xff_d1_76);
+        let color = CURVE;
+        if active {
+            for division in 1..4 {
+                let y = self.gain_top(lane) + self.gain_height(lane) * division as f32 / 4.0;
+                frame.fill_rectangle(
+                    Point::new(self.x(clip.start_us), y),
+                    Size::new(self.x(clip.duration_us), 1.0),
+                    Color {
+                        a: if division == 2 { 0.24 } else { 0.09 },
+                        ..style::TEXT
+                    },
+                );
+            }
+        }
         let positions = points
             .iter()
             .map(|point| self.point_position(clip, lane, *point));
@@ -283,7 +399,34 @@ impl Timeline<'_> {
                 .with_width(if active { 2.0 } else { 1.0 }),
         );
         if active {
-            for position in positions {
+            if let Some(drag) = state
+                .gain
+                .as_ref()
+                .filter(|drag| drag.target.clip == clip.id)
+            {
+                let point = points[drag.index];
+                let pos = self.point_position(clip, lane, point);
+                let label = Point::new((pos.x - 32.0).max(0.0), pos.y - 26.0);
+                frame.fill(
+                    &Path::rounded_rectangle(label, Size::new(68.0, 20.0), 4.0.into()),
+                    style::BACKGROUND,
+                );
+                frame.fill_text(Text {
+                    content: display_value(parameter, point.level),
+                    position: Point::new(label.x + 7.0, label.y + 3.0),
+                    color: CURVE,
+                    size: 11.0.into(),
+                    ..Text::default()
+                });
+            }
+            for (index, position) in positions.enumerate() {
+                if index > 0
+                    && index + 1 < points.len()
+                    && (position.x - self.point_position(clip, lane, points[index - 1]).x) < 8.0
+                {
+                    frame.fill(&Path::circle(position, 1.7), color);
+                    continue;
+                }
                 frame.fill(&Path::circle(position, 4.5), style::PANEL);
                 frame.fill(&Path::circle(position, 3.0), color);
             }
@@ -304,12 +447,12 @@ impl Timeline<'_> {
     }
 
     pub fn height(&self) -> f32 {
-        RULER_H + self.project.tracks.len() as f32 * LANE_H
+        self.lane_top(self.project.tracks.len())
     }
 
     fn lane_at(&self, y: f32) -> Option<usize> {
-        let lane = ((y - RULER_H) / LANE_H).floor();
-        (lane >= 0.0 && (lane as usize) < self.project.tracks.len()).then_some(lane as usize)
+        (0..self.project.tracks.len())
+            .find(|&lane| (self.lane_top(lane)..self.lane_top(lane + 1)).contains(&y))
     }
 
     /// The clip under a point, and which part of it was grabbed.
@@ -318,7 +461,7 @@ impl Timeline<'_> {
         let track = &self.project.tracks[lane];
         let drawing = track.clips.iter().find(|clip| {
             self.drawing == Some(clip.id)
-                && at.y >= gain_top(lane) - 5.0
+                && at.y >= self.gain_top(lane) - 5.0
                 && at.x >= self.x(clip.start_us) - 4.0
                 && at.x <= self.x(clip.end_us()) + 4.0
         });
@@ -330,7 +473,7 @@ impl Timeline<'_> {
         })?;
         let (a, b) = (self.x(clip.start_us), self.x(clip.end_us()));
         let edges = b - a > EDGE_PX * 3.0;
-        let lane_bottom = RULER_H + (lane + 1) as f32 * LANE_H - 6.0;
+        let lane_bottom = self.lane_top(lane + 1) - 6.0;
         let in_band = at.y >= lane_bottom - CAMERA_H - 2.0;
         let camera_end = in_band
             .then(|| {
@@ -459,7 +602,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 let at = cursor.position_in(bounds)?;
                 if self.drawing.is_some()
                     && self.hit(at).is_some_and(|(lane, target, _)| {
-                        self.drawing == Some(target.clip) && at.y >= gain_top(lane) - 5.0
+                        self.drawing == Some(target.clip) && at.y >= self.gain_top(lane) - 5.0
                     })
                 {
                     return self.press_gain(state, at, *button);
@@ -504,7 +647,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 if let Some(drag) = state.gain.take() {
-                    if self.drawing != Some(drag.target.clip) {
+                    if self.drawing != Some(drag.target.clip) || self.parameter != drag.parameter {
                         return None;
                     }
                     return Some(
@@ -556,9 +699,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         frame.fill_rectangle(Point::ORIGIN, bounds.size(), style::PANEL);
 
         for lane in 0..self.project.tracks.len() {
-            let y = RULER_H + lane as f32 * LANE_H;
+            let y = self.lane_top(lane);
             frame.fill_rectangle(
-                Point::new(0.0, y + LANE_H - 1.0),
+                Point::new(0.0, y + self.lane_height(lane) - 1.0),
                 Size::new(width, 1.0),
                 style::LINE,
             );
@@ -627,7 +770,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         };
         match self.hit(at) {
             Some((lane, target, _))
-                if self.drawing == Some(target.clip) && at.y >= gain_top(lane) - 5.0 =>
+                if self.drawing == Some(target.clip) && at.y >= self.gain_top(lane) - 5.0 =>
             {
                 mouse::Interaction::Crosshair
             }
@@ -669,6 +812,14 @@ impl Timeline<'_> {
             let major = s % step == 0;
             let h = if major { 10.0 } else { 5.0 };
             frame.fill_rectangle(Point::new(x, RULER_H - h), Size::new(1.0, h), style::LINE);
+            frame.fill_rectangle(
+                Point::new(x, RULER_H),
+                Size::new(1.0, self.height() - RULER_H),
+                Color {
+                    a: if major { 0.75 } else { 0.32 },
+                    ..style::LINE
+                },
+            );
             if major {
                 frame.fill_text(Text {
                     content: format!("{}:{:02}", s / 60, s % 60),
@@ -692,7 +843,7 @@ impl Timeline<'_> {
         shift: i128,
         dragged: Option<(usize, Micros, Micros)>,
     ) {
-        let bottom = RULER_H + (lane + 1) as f32 * LANE_H - 8.0;
+        let bottom = self.lane_top(lane + 1) - 8.0;
         let x = |t: Micros| self.x((i128::from(t) + shift).max(0) as Micros);
         for (index, item) in clip.camera.iter().enumerate() {
             let item = match dragged {
@@ -741,7 +892,7 @@ impl Timeline<'_> {
         source_in: Micros,
         (left, top, size): (f32, f32, Size),
     ) {
-        let height = LANE_H - 12.0;
+        let height = size.height;
         let asset = self.project.asset(clip.asset_id);
         if let Some(info) = asset
             .filter(|a| a.kind == AssetKind::Video)
@@ -796,21 +947,32 @@ impl Timeline<'_> {
         lane: usize,
         selected: bool,
     ) {
-        let top = RULER_H + lane as f32 * LANE_H + 6.0;
-        let height = LANE_H - 12.0;
+        let top = self.lane_top(lane) + 6.0;
+        let height = self.lane_height(lane) - 12.0;
         let left = self.x(start);
         let size = Size::new((self.x(end) - left).max(2.0), height);
+        let accent =
+            speaker_color(self.project, clip.speaker_id).unwrap_or_else(|| lane_color(kind));
         let base = clip.color.map_or(
-            match kind {
-                TrackKind::Video => color!(0x33_44_56),
-                TrackKind::Narration => color!(0x15_5c_51),
-                TrackKind::Music => color!(0x1d_4a_57),
-                TrackKind::Recording => color!(0x43_3a_66),
+            Color {
+                a: if selected { 0.20 } else { 0.11 },
+                ..accent
             },
             style::clip_color,
         );
-        let shape = Path::rounded_rectangle(Point::new(left, top), size, 6.0.into());
+        let shape = Path::rounded_rectangle(Point::new(left, top), size, 4.0.into());
         frame.fill(&shape, base);
+        frame.stroke(
+            &shape,
+            Stroke::default().with_color(Color { a: 0.34, ..accent }),
+        );
+        if size.width > 5.0 {
+            frame.fill_rectangle(
+                Point::new(left + 1.0, top + 1.0),
+                Size::new(size.width - 2.0, 18.0),
+                Color { a: 0.12, ..accent },
+            );
+        }
 
         let asset = self.project.asset(clip.asset_id);
         // Trimming the start moves into the source; moving the clip does not.
@@ -828,20 +990,31 @@ impl Timeline<'_> {
                 .map(|pcm| &pcm.peaks[..])
                 .or_else(|| self.cached_peaks.get(&a.id).map(|p| &p[..]))
         }) {
-            let mid = top + height / 2.0 + 6.0;
-            let reach = (height - 20.0) / 2.0;
+            let mid = top + height / 2.0 + 9.0;
+            let reach = (height - 22.0) / 2.0;
             let wave = Color {
-                a: 0.75,
-                ..speaker_color(self.project, clip.speaker_id).unwrap_or(style::ACCENT)
+                a: if self.drawing == Some(clip.id) {
+                    0.49
+                } else {
+                    0.89
+                },
+                ..accent
             };
             let mut x = 1.0;
             while x < size.width - 1.0 {
                 let source = source_in + clip.scaled(self.us(x));
                 let index = (source / 10_000) as usize;
-                let peak = peaks.get(index).copied().unwrap_or(0.0).min(1.0);
+                let next = (source_in + clip.scaled(self.us(x + 1.0))) / 10_000;
+                let peak = peaks
+                    .get(index..(next as usize).max(index + 1).min(peaks.len()))
+                    .unwrap_or_default()
+                    .iter()
+                    .copied()
+                    .fold(0.0_f32, f32::max)
+                    .min(1.0);
                 let h = (peak * reach).max(0.5);
                 frame.fill_rectangle(Point::new(left + x, mid - h), Size::new(1.0, h * 2.0), wave);
-                x += 2.0;
+                x += 1.0;
             }
         }
 
@@ -851,23 +1024,28 @@ impl Timeline<'_> {
             (None, Some(asset)) => asset.name.clone(),
             (None, None) => "Missing media".into(),
         };
-        frame.fill_text(Text {
-            content: if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
-                format!("{state} · {name}")
-            } else {
-                name.lines().next().unwrap_or_default().to_owned()
-            },
-            position: Point::new(left + 8.0, top + 4.0),
-            color: style::TEXT,
-            size: 12.0.into(),
-            max_width: (size.width - 12.0).max(0.0),
-            ..Text::default()
-        });
+        if size.width > 20.0 {
+            let name = name
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(((size.width - 12.0) / 7.0) as usize)
+                .collect::<String>();
+            frame.fill_text(Text {
+                content: if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
+                    format!("{state} · {name}")
+                } else {
+                    name.lines().next().unwrap_or_default().to_owned()
+                },
+                position: Point::new(left + 7.0, top + 2.0),
+                color: style::TEXT,
+                size: 11.0.into(),
+                ..Text::default()
+            });
+        }
         if selected {
-            frame.stroke(
-                &shape,
-                Stroke::default().with_width(2.0).with_color(style::ACCENT),
-            );
+            frame.stroke(&shape, Stroke::default().with_width(1.5).with_color(accent));
         }
     }
 }
@@ -894,12 +1072,13 @@ fn pulling_either_handle_inward_draws_a_fade_even_with_vertical_drift() {
         playhead: 0,
         selected: Some(ClipRef { track, clip: id }),
         drawing: Some(id),
+        parameter: Parameter::Volume,
         marks: (None, None),
     };
     let clip = &project.tracks[1].clips[0];
     for (start, end, edge) in [(0.0, 50.0, 0), (200.0, 150.0, 2)] {
         let mut state = State::default();
-        let top = gain_top(1);
+        let top = timeline.gain_top(1);
         timeline
             .press_gain(&mut state, Point::new(start, top), mouse::Button::Left)
             .unwrap();
@@ -911,4 +1090,26 @@ fn pulling_either_handle_inward_draws_a_fade_even_with_vertical_drift() {
         let middle = u64::midpoint(drag.points[edge].source_us, drag.points[1].source_us);
         assert!((cueframe_core::gain_at(&drag.points, middle) - 0.5).abs() < f32::EPSILON);
     }
+
+    let timeline = Timeline {
+        parameter: Parameter::Pan,
+        ..timeline
+    };
+    let mut state = State::default();
+    let top = timeline.gain_top(1);
+    timeline
+        .press_gain(&mut state, Point::new(30., top + 15.), mouse::Button::Left)
+        .unwrap();
+    let drag = state.gain.as_mut().unwrap();
+    for offset in [40., 60., 80., 70., 50.] {
+        timeline.move_point(clip, drag, Point::new(offset, top + offset));
+    }
+    assert!(drag.points.len() >= 5);
+    assert!(
+        drag.points
+            .windows(2)
+            .all(|pair| pair[0].source_us < pair[1].source_us)
+    );
+    assert_eq!(drag.points[0].source_us, 500_000);
+    assert_eq!(drag.points.last().unwrap().source_us, 2_500_000);
 }

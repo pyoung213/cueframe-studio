@@ -28,6 +28,10 @@ impl DeEsser {
         }
     }
 
+    pub fn set_amount(&mut self, amount: f32) {
+        self.amount = amount;
+    }
+
     pub fn process(&mut self, frames: &mut [Frame]) {
         for frame in frames {
             let mut high = *frame;

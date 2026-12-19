@@ -155,7 +155,7 @@ pub fn view<'a>(
 ) -> Element<'a, Action> {
     let sections = outline(project);
     let lit = current(&sections, playhead);
-    let mut body = column![].spacing(18);
+    let mut body = column![].spacing(10);
     if sections.is_empty() {
         body = body.push(style::label(
             "Scenes and spoken lines appear here once the project has narration or recordings.",
@@ -173,17 +173,17 @@ pub fn view<'a>(
                 .height(36)
                 .content_fit(iced::ContentFit::Cover)
                 .into(),
-            None => iced::widget::Space::new().into(),
+            None => iced::widget::Space::new().width(0).height(0).into(),
         };
         let mut part = column![
             button(
                 row![
                     picture,
                     text(title.to_owned())
-                        .size(14)
+                        .size(13)
                         .font(style::BOLD)
                         .width(Length::Fill),
-                    style::label(style::time(section.end_us.saturating_sub(section.start_us))),
+                    style::label(style::time(section.start_us)),
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center)
@@ -211,11 +211,18 @@ pub fn view<'a>(
                 transcript = transcript.push(style::label(name.clone()));
             }
             transcript = transcript.push(words);
-            part = part.push(container(transcript).padding([5, 7]).style(if chosen {
-                style::card
-            } else {
-                style::panel
-            }));
+            part = part.push(container(transcript).padding([3, 9]).width(Length::Fill));
+            if chosen {
+                part = part.push(
+                    container(iced::widget::Space::new())
+                        .width(Length::Fill)
+                        .height(1)
+                        .style(|_| container::Style {
+                            background: Some(style::ACCENT_DIM.into()),
+                            ..Default::default()
+                        }),
+                );
+            }
         }
         body = body.push(part);
     }

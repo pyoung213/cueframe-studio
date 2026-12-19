@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 24);
+    assert_eq!(SCHEMA_VERSION, 25);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -1795,10 +1795,11 @@ fn schema_23_keeps_legacy_fades_and_voice_sound_until_edited() {
     }
     let mut migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(migrated, project);
-    let points = migrated.tracks[1].clips[0].visible_gain();
+    let points = migrated.tracks[1].clips[0].visible_curve(Parameter::Volume, 1.0);
     assert!((gain_at(&points, S / 2) - 0.5).abs() < f32::EPSILON);
     migrated
         .apply(Command::Automation {
+            parameter: Parameter::Volume,
             track,
             clip,
             points: points.clone(),
@@ -1813,6 +1814,7 @@ fn schema_23_keeps_legacy_fades_and_voice_sound_until_edited() {
     assert!(
         migrated
             .apply(Command::Automation {
+                parameter: Parameter::Volume,
                 track,
                 clip,
                 points: vec![points[0]; 2]
@@ -1825,4 +1827,39 @@ fn schema_23_keeps_legacy_fades_and_voice_sound_until_edited() {
             .is_err()
     );
     assert_eq!(saved, migrated.to_json().unwrap());
+}
+
+#[test]
+fn independent_curves_follow_source_time_and_schema_24_keeps_volume() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let points = vec![
+        GainPoint {
+            source_us: 0,
+            level: 0.0,
+        },
+        GainPoint {
+            source_us: 10 * S,
+            level: 1.0,
+        },
+    ];
+    project.tracks[1].clips[0].automation = points.clone();
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 24.into();
+    let mut migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(project, migrated);
+    let set = |parameter, points| Command::Automation {
+        track,
+        clip,
+        parameter,
+        points,
+    };
+    migrated.apply(set(Parameter::Pan, points.clone())).unwrap();
+    migrated.apply(set(Parameter::Air, points.clone())).unwrap();
+    migrated.apply(set(Parameter::Pan, vec![])).unwrap();
+    let mut saved = Project::from_json(&migrated.to_json().unwrap()).unwrap();
+    saved.split_clip(track, clip, 7 * S).unwrap();
+    let right = &saved.tracks[1].clips[1];
+    assert_eq!(right.curve(Parameter::Pan), []);
+    assert_eq!(right.automation, points);
+    assert!((right.visible_curve(Parameter::Air, 0.6)[0].level - 0.5).abs() < 1e-6);
 }

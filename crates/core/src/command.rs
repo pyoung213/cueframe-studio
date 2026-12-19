@@ -94,6 +94,8 @@ pub enum Command {
         amount: f32,
     },
     Automation {
+        #[serde(default)]
+        parameter: crate::Parameter,
         track: Uuid,
         clip: Uuid,
         points: Vec<crate::GainPoint>,
@@ -593,15 +595,25 @@ impl Project {
                 lane.de_ess = amount;
             }
             Command::Automation {
+                parameter,
                 track,
                 clip,
                 points,
             } => {
                 crate::envelope::validate_points(&points)?;
+                if !points.is_empty() && !self.track(track)?.parameters().contains(&parameter) {
+                    return invalid("This control is unavailable on the selected track.");
+                }
                 let target = self.audio_clip_mut(track, clip)?;
-                target.automation = points;
-                target.fade_in_us = 0;
-                target.fade_out_us = 0;
+                if parameter == crate::Parameter::Volume {
+                    target.automation = points;
+                    target.fade_in_us = 0;
+                    target.fade_out_us = 0;
+                } else if points.is_empty() {
+                    target.curves.remove(&parameter);
+                } else {
+                    target.curves.insert(parameter, points);
+                }
             }
             Command::Fades {
                 track,
