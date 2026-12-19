@@ -27,9 +27,39 @@ pub fn panels(inspecting: bool, width: f32, story_open: bool, drawer: Option<f32
     }
 }
 
+pub fn show_clip(
+    kind: cueframe_core::TrackKind,
+    width: f32,
+    requested: Option<bool>,
+    drawing: bool,
+) -> bool {
+    use cueframe_core::TrackKind;
+    match kind {
+        TrackKind::Video => true,
+        TrackKind::Music => !drawing && requested.unwrap_or(false),
+        TrackKind::Recording | TrackKind::Narration => {
+            !drawing && requested.unwrap_or(width >= INSPECTOR + MIN_CANVAS)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_editing_keeps_the_waveform_available() {
+        use cueframe_core::TrackKind::{Music, Narration, Recording, Video};
+        assert!(show_clip(Narration, 1280.0, None, false));
+        assert!(!show_clip(Music, 1280.0, None, false));
+        assert!(show_clip(Video, 1280.0, None, false));
+        for kind in [Narration, Recording, Music] {
+            assert!(!show_clip(kind, 640.0, None, false));
+            assert!(show_clip(kind, 640.0, Some(true), false));
+            assert!(!show_clip(kind, 1280.0, Some(true), true));
+            assert!(!show_clip(kind, 1280.0, Some(false), false));
+        }
+    }
 
     fn shown(story: bool, inspector: bool) -> Panels {
         Panels { story, inspector }

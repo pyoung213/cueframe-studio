@@ -57,17 +57,7 @@ pub fn outline(project: &Project) -> Vec<Section> {
                 .and_then(|id| project.cast.iter().find(|s| s.id == id))
                 .map(|s| s.name.clone());
             let said = match project.spoken(clip) {
-                Some(spoken) => Said::Timed(
-                    spoken
-                        .words
-                        .iter()
-                        .map(|w| Word {
-                            text: spoken.text[w.start..w.end].to_owned(),
-                            start_us: w.start_us,
-                            end_us: w.end_us,
-                        })
-                        .collect(),
-                ),
+                Some(spoken) => Said::Timed(timed_words(&spoken)),
                 None => Said::Untimed(clip.performance.as_ref().map_or_else(
                     || {
                         project
@@ -238,7 +228,14 @@ pub fn view<'a>(
                     .style(style::nav(false))
                     .on_press(Action::Close),
             ],
-            scrollable(body).height(Length::Fill),
+            scrollable(body)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new()
+                        .width(4)
+                        .scroller_width(4)
+                        .spacing(6)
+                ))
+                .height(Length::Fill),
         ]
         .spacing(12),
     )
@@ -249,6 +246,53 @@ pub fn view<'a>(
     .into()
 }
 
+fn timed_words(spoken: &cueframe_core::spoken::Spoken) -> Vec<Word> {
+    spoken
+        .words
+        .iter()
+        .map(|w| Word {
+            text: spoken.text[w.start..w.end].to_owned(),
+            start_us: w.start_us,
+            end_us: w.end_us,
+        })
+        .collect()
+}
+
+pub fn transcript<'a>(
+    clip: ClipRef,
+    spoken: &cueframe_core::spoken::Spoken,
+    playhead: Micros,
+    picked: Option<usize>,
+) -> Element<'a, Action> {
+    let words = timed_words(spoken);
+    let current = words
+        .iter()
+        .position(|word| (word.start_us..word.end_us).contains(&playhead));
+    word_links(clip, &words, current, picked)
+}
+
+fn word_links<'a>(
+    clip: ClipRef,
+    words: &[Word],
+    current: Option<usize>,
+    picked: Option<usize>,
+) -> Element<'a, Action> {
+    let spans = words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            let active = current == Some(index) || picked == Some(index);
+            span(format!("{} ", word.text))
+                .link((index, word.start_us))
+                .color(if active { style::ACCENT } else { style::TEXT })
+        })
+        .collect::<Vec<_>>();
+    rich_text(spans)
+        .size(15)
+        .on_link_click(move |(index, at)| Action::Pick(clip, index, at))
+        .into()
+}
+
 /// A line's words as links, lit when current or picked, or its untimed text.
 fn said_view<'a>(
     line: &Line,
@@ -256,23 +300,13 @@ fn said_view<'a>(
     picked: Option<usize>,
 ) -> Element<'a, Action> {
     match &line.said {
-        Said::Timed(words) => {
-            let clip = line.clip;
-            let spans = words
-                .iter()
-                .enumerate()
-                .map(|(index, word)| {
-                    let active = lit == Some((clip, index)) || picked == Some(index);
-                    span(format!("{} ", word.text))
-                        .link((index, word.start_us))
-                        .color(if active { style::ACCENT } else { style::TEXT })
-                })
-                .collect::<Vec<_>>();
-            rich_text(spans)
-                .size(15)
-                .on_link_click(move |(index, at)| Action::Pick(clip, index, at))
-                .into()
-        }
+        Said::Timed(words) => word_links(
+            line.clip,
+            words,
+            lit.filter(|(clip, _)| *clip == line.clip)
+                .map(|(_, index)| index),
+            picked,
+        ),
         Said::Untimed(said) => button(
             column![
                 text(said.chars().take(400).collect::<String>()).size(13),

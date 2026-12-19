@@ -35,8 +35,11 @@ anywhere but the project list, as Space plays.
   (`timeline.rs`): a scrubbable ruler, one lane per track, waveforms from 10 ms peaks. Dragging a
   clip moves it (across lanes of the same media), dragging an edge trims it, and both snap to clip
   edges and the playhead. Every edit goes through `cueframe-core`, so a refused edit changes
-  nothing and says why. The inspector toggles waveform automation and edits clip volume, track volume, mute, voice de-essing and the
-  tone knobs; a slider or knob drag is one undo step.
+  nothing and says why. Story and the inspector sit beside the preview so opening either preserves timeline width. Audio gain, speed and waveform drawing live above the timeline.
+  Drawing hides the clip inspector. Voice clips show playable text using the same word links
+  and sentence actions as Story. Music leaves the inspector closed until requested.
+  The Clip button preserves selection when closed. Track mix owns level, presets, voice
+  de-essing and tone or music ducking. Lane headers own mute and solo. Each drag is one undo step.
 - **Media.** Import copies a file into the project's `media/` folder under a new name and records
   it as an asset; audio is decoded once on import, so files that can't play are refused.
 - **Narration.** The performance editor: Write for the words, Direct for cues, feelings and pitch
@@ -463,7 +466,7 @@ result as one undoable change; Stop ends it with an error and leaves earlier tim
 Pauses are gaps of at least 250 ms between timed words.
 
 **Hearing words on this computer.** `cueframe-stt` runs OpenAI's Whisper on candle in pure Rust
-(no Python, no system libraries). The clip inspector's "Hear words on this computer" downloads
+(no Python, no system libraries). The voice clip inspector’s Word timing → Install local recognition downloads
 `openai/whisper-base` (290 MB) into Studio's data folder, each file as `.part` renamed only once
 whole; until all four files are there, word timing and sample transcripts go to the voice engine
 as before. Audio is decoded, mixed to mono and resampled to 16 kHz (Hann-windowed sinc), then read

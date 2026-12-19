@@ -224,6 +224,9 @@ struct Studio {
     voices: voices::Voices,
     selected: Option<ClipRef>,
     drawing: Option<Uuid>,
+    clip_visible: Option<bool>,
+    clip_details: bool,
+    timing_open: bool,
     track_editor: Option<(Uuid, String)>,
     adding_track: bool,
     solo: Option<Uuid>,
@@ -306,6 +309,10 @@ enum Message {
     Voices(voices::Message),
     Page(Page),
     DrawGain(Option<Uuid>),
+    ShowClip(bool),
+    ClipDetails,
+    ToggleTiming,
+    ListenClip,
     Timeline(Gesture),
     Decoded(Uuid, Result<Arc<Pcm>, String>),
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
@@ -402,7 +409,7 @@ enum Message {
     /// Run the palette's highlighted action.
     PaletteRun,
     Act(palette::Act),
-    /// Clear every selection, leaving the project's own settings in the inspector.
+    /// Clear every selection.
     Deselect,
     TimeWords(Uuid),
     StopWords,
@@ -447,6 +454,9 @@ impl Studio {
             voices: voices::Voices::new(),
             selected: None,
             drawing: None,
+            clip_visible: None,
+            clip_details: false,
+            timing_open: false,
             track_editor: None,
             adding_track: false,
             solo: None,
@@ -558,7 +568,20 @@ impl Studio {
             // The agent dropped or promoted the draft under review.
             self.end_review();
         }
+        let previous = self.selected;
         let task = self.handle(message);
+        if previous != self.selected {
+            self.clip_visible = None;
+            self.clip_details = false;
+            self.timing_open = false;
+            self.drawing = None;
+            if self
+                .story_pick
+                .is_some_and(|(at, _)| Some(at) == self.selected)
+            {
+                self.clip_visible = Some(true);
+            }
+        }
         Task::batch([task, self.refresh_frame(), self.refresh_thumbs()])
     }
 
@@ -583,7 +606,6 @@ impl Studio {
             Message::Voices(message) => return self.voice_update(message),
             Message::VoicePlayback => return self.voice_playback(),
             Message::Page(page) => self.navigate(page),
-            Message::DrawGain(clip) => self.drawing = clip,
             Message::Timeline(gesture) => self.gesture(gesture),
             Message::CheckpointName(name) => self.checkpoint_name = name,
             Message::SaveCheckpoint => {
@@ -741,10 +763,6 @@ impl Studio {
             Message::AdjustDone => {
                 self.session.finish_gesture();
                 self.restart();
-            }
-            Message::TrackEditor(editor) => {
-                self.adding_track = false;
-                self.track_editor = editor;
             }
             Message::NewTrack => {
                 self.track_editor = None;
@@ -1027,7 +1045,14 @@ impl Studio {
             Message::ToggleStory => self.story_open = !self.story_open,
             Message::Resized(width) => self.window_width = width,
             Message::Story(action) => return self.story_action(action),
-            Message::SceneName(_) | Message::Deselect => self.selection(message),
+            Message::SceneName(_)
+            | Message::Deselect
+            | Message::DrawGain(_)
+            | Message::ShowClip(_)
+            | Message::ClipDetails
+            | Message::ToggleTiming
+            | Message::ListenClip
+            | Message::TrackEditor(_) => self.selection(message),
             Message::ClipLabelTyped(_) | Message::ClipLabelSave | Message::ClipColor(_) => {
                 self.label_clip(message);
             }
@@ -1989,6 +2014,7 @@ impl Studio {
                 });
             }
             Gesture::Select(clip) => {
+                self.story_pick = None;
                 if self.drawing != Some(clip.clip) {
                     self.drawing = None;
                 }
@@ -3107,6 +3133,41 @@ impl Studio {
 
     fn selection(&mut self, message: Message) {
         match message {
+            Message::TrackEditor(editor) => {
+                if editor.is_none() && self.track_editor.is_some() {
+                    self.clip_visible = Some(false);
+                }
+                self.drawing = None;
+                if self.track_editor.as_ref().map(|(id, _)| id) != editor.as_ref().map(|(id, _)| id)
+                {
+                    self.chain_open = false;
+                }
+                self.story_pick = None;
+                self.adding_track = false;
+                self.track_editor = editor;
+            }
+            Message::DrawGain(clip) => {
+                self.drawing = clip;
+                self.track_editor = None;
+                self.story_pick = None;
+            }
+            Message::ShowClip(show) => {
+                self.clip_visible = Some(show);
+                self.track_editor = None;
+                self.drawing = None;
+                self.story_pick = None;
+            }
+            Message::ClipDetails => self.clip_details = !self.clip_details,
+            Message::ToggleTiming => self.timing_open = !self.timing_open,
+            Message::ListenClip => {
+                if let Some((_, clip)) = self.selected.and_then(|at| self.clip(at)) {
+                    let (start, end) = (clip.start_us, clip.end_us());
+                    self.stop();
+                    self.seek(start);
+                    self.preview_until = Some(end);
+                    self.play();
+                }
+            }
             Message::SceneName(name) => {
                 if let Some((_, typed)) = &mut self.scene {
                     *typed = name;
@@ -3126,18 +3187,26 @@ impl Studio {
     fn story_action(&mut self, action: story::Action) -> Task<Message> {
         match action {
             story::Action::Jump(clip, at) => {
+                self.track_editor = None;
+                self.adding_track = false;
                 self.selected = Some(clip);
                 self.scene = None;
                 self.story_pick = None;
                 self.seek(at);
             }
             story::Action::Pick(clip, word, at) => {
+                self.track_editor = None;
+                self.adding_track = false;
+                self.clip_visible = Some(true);
+                self.drawing = None;
                 self.selected = Some(clip);
                 self.scene = None;
                 self.story_pick = Some((clip, word));
                 self.seek(at);
             }
             story::Action::Scene(id, at) => {
+                self.track_editor = None;
+                self.adding_track = false;
                 let name = self
                     .session
                     .project()
@@ -4007,7 +4076,7 @@ impl Studio {
         }
     }
 
-    fn editor(&self) -> Element<'_, Message> {
+    fn timeline(&self) -> Element<'_, Message> {
         let program = Timeline {
             drawing: self.drawing.filter(|id| {
                 self.review.is_none() && self.selected.is_some_and(|selected| selected.clip == *id)
@@ -4046,20 +4115,33 @@ impl Studio {
         ]
         .height(height + 12.0);
 
-        let transport = self.transport();
+        scrollable(timeline)
+            .height((height + 12.0).min(340.0))
+            .into()
+    }
 
-        let main = column![
-            self.preview_view(),
-            container(transport).padding([8, 16]),
-            scrollable(timeline).height((height + 12.0).min(340.0)),
-        ];
-        let main = Element::from(container(main).width(Length::Fill));
+    fn editor(&self) -> Element<'_, Message> {
+        let selected = self.selected.and_then(|at| self.clip(at));
+        let audio = selected.filter(|(track, _)| {
+            track.kind.media() == Media::Audio
+                && self.review.is_none()
+                && self.take.is_none()
+                && !self.adding_track
+        });
+        let inspecting_clip = selected.is_some_and(|(track, clip)| {
+            layout::show_clip(
+                track.kind,
+                self.window_width,
+                self.clip_visible,
+                self.drawing == Some(clip.id),
+            )
+        });
         let drawer = self.drawer();
         let inspecting = self.review.is_some()
             || self.take.is_some()
             || self.adding_track
             || self.track_editor.is_some()
-            || self.selected.is_some()
+            || inspecting_clip
             || self.scene.is_some();
         let shown = layout::panels(
             inspecting,
@@ -4070,23 +4152,39 @@ impl Studio {
         if inspecting && drawer.is_none() && !shown.inspector {
             return container(self.inspector()).center_x(Length::Fill).into();
         }
-        let mut layout = row![];
-        if let Some((_, drawer)) = drawer {
-            layout = layout.push(drawer);
-        } else if shown.story {
+        let mut top = row![].height(Length::Fill);
+        if shown.story {
             let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
-            layout = layout.push(
+            top = top.push(
                 story::view(self.shown(), self.playhead, self.selected, pick, |at| {
                     self.scene_image(at)
                 })
                 .map(Message::Story),
             );
         }
-        layout = layout.push(main);
+        top = top.push(self.preview_view());
         if shown.inspector {
-            layout = layout.push(self.inspector());
+            top = top.push(self.inspector());
         }
-        layout.into()
+        let mut main =
+            column![top, container(self.transport()).padding([8, 16])].width(Length::Fill);
+        if let Some((track, clip)) = audio {
+            main = main.push(audio_strip(
+                track,
+                clip,
+                self.drawing == Some(clip.id),
+                shown.inspector && inspecting_clip && self.track_editor.is_none(),
+                self.track_editor
+                    .as_ref()
+                    .is_some_and(|(id, _)| *id == track.id),
+            ));
+        }
+        let main = main.push(self.timeline());
+        if let Some((_, drawer)) = drawer {
+            row![drawer, main].into()
+        } else {
+            main.into()
+        }
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
@@ -4283,6 +4381,44 @@ impl Studio {
         })
     }
 
+    fn track_inspector<'a>(
+        &'a self,
+        index: usize,
+        name: &'a str,
+    ) -> iced::widget::Column<'a, Message> {
+        let track = self.session.project().tracks[index].id;
+        let save = Message::TrackCommand(Command::RenameTrack {
+            track,
+            name: name.trim().to_owned(),
+        });
+        let reorder = |index| Message::TrackCommand(Command::ReorderTrack { track, index });
+        column![
+            track_panel(&self.session.project().tracks[index], self.chain_open),
+            style::label("Track name"),
+            text_input("Name", name)
+                .padding(8)
+                .on_input(move |value| Message::TrackEditor(Some((track, value))))
+                .on_submit(save.clone()),
+            row![
+                button("Move up")
+                    .style(style::ghost)
+                    .on_press_maybe(index.checked_sub(1).map(reorder)),
+                button("Move down").style(style::ghost).on_press_maybe(
+                    (index + 1 < self.session.project().tracks.len()).then(|| reorder(index + 1))
+                )
+            ]
+            .spacing(8),
+            row![
+                button("Save name").style(style::ghost).on_press_maybe(
+                    (name.trim() != self.session.project().tracks[index].name
+                        && !name.trim().is_empty())
+                    .then_some(save)
+                )
+            ]
+        ]
+        .spacing(12)
+    }
+
     fn inspector(&self) -> Element<'_, Message> {
         let parts = if let Some(panel) = self.review_panel() {
             panel
@@ -4309,11 +4445,6 @@ impl Studio {
                     ))
                 },
             )
-            .push(
-                button("Cancel")
-                    .style(style::ghost)
-                    .on_press(Message::TrackEditor(None)),
-            )
         } else if let Some((id, name)) = &self.track_editor
             && let Some(index) = self
                 .session
@@ -4322,38 +4453,7 @@ impl Studio {
                 .iter()
                 .position(|track| track.id == *id)
         {
-            let track = *id;
-            let save = Message::TrackCommand(Command::RenameTrack {
-                track,
-                name: name.trim().to_owned(),
-            });
-            let reorder = |index| Message::TrackCommand(Command::ReorderTrack { track, index });
-            column![
-                style::heading("Track"),
-                text_input("Name", name)
-                    .padding(8)
-                    .on_input(move |value| Message::TrackEditor(Some((track, value))))
-                    .on_submit(save.clone()),
-                row![
-                    button("Move up")
-                        .style(style::ghost)
-                        .on_press_maybe(index.checked_sub(1).map(reorder)),
-                    button("Move down").style(style::ghost).on_press_maybe(
-                        (index + 1 < self.session.project().tracks.len())
-                            .then(|| reorder(index + 1))
-                    )
-                ]
-                .spacing(8),
-                row![
-                    button("Close")
-                        .style(style::ghost)
-                        .on_press(Message::TrackEditor(None)),
-                    button("Save name").style(style::primary).on_press(save)
-                ]
-                .spacing(8),
-                track_panel(&self.session.project().tracks[index], self.chain_open)
-            ]
-            .spacing(12)
+            self.track_inspector(index, name)
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
             let mut parts = column![].spacing(14);
             if let Some((at, word)) = self.story_pick.filter(|p| self.selected == Some(p.0))
@@ -4367,20 +4467,40 @@ impl Studio {
         } else {
             return Space::new().into();
         };
-        let close = button("Close")
+        let close_action = if self.track_editor.is_some() || self.adding_track {
+            Message::TrackEditor(None)
+        } else if self
+            .selected
+            .and_then(|at| self.clip(at))
+            .is_some_and(|(track, _)| track.kind.media() == Media::Audio)
+        {
+            Message::ShowClip(false)
+        } else {
+            Message::Deselect
+        };
+        let close = button(text("Close").size(12))
             .style(style::nav(false))
-            .on_press(Message::Deselect);
+            .on_press(close_action);
         let parts = if self.take.is_none() && self.review.is_none() {
             column![container(close).align_right(Length::Fill), parts].spacing(8)
         } else {
             parts
         };
-        container(scrollable(parts).height(Length::Fill))
-            .width(layout::INSPECTOR)
-            .height(Length::Fill)
-            .padding(18)
-            .style(style::panel)
-            .into()
+        container(
+            scrollable(parts)
+                .direction(scrollable::Direction::Vertical(
+                    scrollable::Scrollbar::new()
+                        .width(4)
+                        .scroller_width(4)
+                        .spacing(6),
+                ))
+                .height(Length::Fill),
+        )
+        .width(layout::INSPECTOR)
+        .height(Length::Fill)
+        .padding(18)
+        .style(style::panel)
+        .into()
     }
 
     fn settings(&self, section: Section) -> Element<'_, Message> {
@@ -4829,7 +4949,7 @@ impl Studio {
                 status = status.push(
                     button(
                         text(format!(
-                            "Hear words on this computer ({})",
+                            "Install local recognition · {}",
                             speech::DOWNLOAD_SIZE
                         ))
                         .size(11),
@@ -4858,14 +4978,7 @@ impl Studio {
             .style(style::ghost)
             .on_press_maybe(ready.then_some(Message::TimeWords(asset)))
         };
-        row![
-            text("Words").size(13).width(Length::Fixed(64.0)),
-            status.width(Length::Fill),
-            action,
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center)
-        .into()
+        column![status.spacing(6), action].spacing(8).into()
     }
 
     fn link_row<'a>(
@@ -4941,6 +5054,41 @@ impl Studio {
         .into()
     }
 
+    fn voice_clip<'a>(&'a self, track: Uuid, clip: &'a Clip) -> Element<'a, Message> {
+        let mut parts = column![].spacing(12);
+        let target = ClipRef {
+            track,
+            clip: clip.id,
+        };
+        if let Some(spoken) = self.shown().spoken(clip).filter(|s| !s.words.is_empty()) {
+            let picked = self
+                .story_pick
+                .filter(|(at, _)| *at == target)
+                .map(|(_, index)| index);
+            parts = parts.push(
+                story::transcript(target, &spoken, self.playhead, picked).map(Message::Story),
+            );
+        } else if let Some(performance) = &clip.performance {
+            parts = parts
+                .push(style::label("Full take"))
+                .push(text(performance.plain_text()).size(15));
+        }
+        let mut actions = row![
+            button(text("Play clip").size(13))
+                .style(style::primary)
+                .on_press(Message::ListenClip)
+        ]
+        .spacing(8);
+        if clip.performance.is_some() {
+            actions = actions.push(
+                button(text("Edit narration").size(13))
+                    .style(style::ghost)
+                    .on_press(Message::EditNarration),
+            );
+        }
+        parts.push(actions).into()
+    }
+
     fn clip_panel<'a>(
         &'a self,
         track: &'a cueframe_core::Track,
@@ -4964,11 +5112,17 @@ impl Studio {
                 )),
             ]
             .spacing(2),
-            self.label_view(clip),
         ]
         .spacing(14);
-        if track.kind.media() == Media::Audio {
-            parts = parts.push(clip_sound(clip, track.id, self.drawing == Some(clip.id)));
+        if track.kind == TrackKind::Music {
+            parts = parts.push(
+                button(text("Play clip").size(13))
+                    .style(style::primary)
+                    .on_press(Message::ListenClip),
+            );
+        }
+        if matches!(track.kind, TrackKind::Narration | TrackKind::Recording) {
+            parts = parts.push(self.voice_clip(track.id, clip));
         }
         if let Some(turn) = clip.turn_id
             && let Some(gap) = self.shown().turn_gap(turn)
@@ -4985,7 +5139,7 @@ impl Studio {
                     row![
                         change("−100 ms", -100_000),
                         change("+100 ms", 100_000),
-                        button(text("Listen").size(12))
+                        button(text("Play transition").size(12))
                             .style(style::ghost)
                             .on_press(Message::ListenTurn(turn))
                     ],
@@ -4994,8 +5148,8 @@ impl Studio {
                 .spacing(4),
             );
         }
-        parts = parts.push(speed_row(track.id, clip));
         if track.kind == TrackKind::Video {
+            parts = parts.push(speed_row(track.id, clip));
             parts = parts
                 .push(camera_panel(track.id, clip, self.focus_tool))
                 .push(picture_panel(clip));
@@ -5003,49 +5157,39 @@ impl Studio {
         if let Some(linked) = self.link_row(track, clip) {
             parts = parts.push(linked);
         }
-        if track.kind.media() == Media::Audio {
-            parts = parts.push(self.words_row(clip.asset_id));
-        }
-        let spoken = self.session.project().spoken(clip);
-        if let Some(performance) = &clip.performance {
-            // With word timings the clip shows the words it plays; without, the whole take.
-            let (words, note) = match &spoken {
-                Some(spoken) => (spoken.transcript(), "The words this clip plays"),
-                None => (
-                    performance.plain_text(),
-                    "The whole take; time its words to see this clip's",
-                ),
-            };
-            let words: String = words.chars().take(220).collect();
+        if matches!(track.kind, TrackKind::Narration | TrackKind::Recording) {
             parts = parts.push(
-                container(
-                    column![
-                        style::heading("Script"),
-                        style::label(note),
-                        text(words).size(13),
-                        button(text("Edit narration").size(13))
-                            .style(style::ghost)
-                            .on_press(Message::EditNarration),
-                    ]
-                    .spacing(8),
+                button(
+                    text(if self.timing_open {
+                        "Hide word timing"
+                    } else {
+                        "Word timing"
+                    })
+                    .size(12),
                 )
-                .padding(12)
-                .style(style::card),
+                .style(style::nav(self.timing_open))
+                .on_press(Message::ToggleTiming),
             );
+            if self.timing_open || self.timing_words == Some(clip.asset_id) {
+                parts = parts.push(self.words_row(clip.asset_id));
+            }
+        }
+        parts = parts.push(
+            button(
+                text(if self.clip_details {
+                    "Hide label and color"
+                } else {
+                    "Label and color"
+                })
+                .size(12),
+            )
+            .style(style::nav(self.clip_details))
+            .on_press(Message::ClipDetails),
+        );
+        if self.clip_details {
+            parts = parts.push(self.label_view(clip));
         }
         parts
-            .push(
-                row![
-                    button(text("Split at playhead").size(12))
-                        .style(style::ghost)
-                        .on_press(Message::Split),
-                    button(text("Delete").size(12))
-                        .style(style::ghost)
-                        .on_press(Message::Delete),
-                ]
-                .spacing(8),
-            )
-            .push(track_panel(track, self.chain_open))
     }
 
     fn media(&self) -> Element<'_, Message> {
@@ -5308,16 +5452,11 @@ impl Studio {
 
 fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
     let id = track.id;
+    if track.kind == TrackKind::Video {
+        return style::heading(format!("{} track", track.name));
+    }
     let mut panel = column![
-        row![
-            style::heading(format!("{} track", track.name)),
-            Space::new().width(Length::Fill),
-            button(text(if track.muted { "Muted" } else { "Mute" }).size(11))
-                .padding([2, 8])
-                .style(style::nav(track.muted))
-                .on_press(Message::Mute(id)),
-        ]
-        .align_y(Alignment::Center),
+        style::heading(format!("{} · Track mix", track.name)),
         setting(
             "Track volume",
             format!("{:+.1} dB", track.gain_db),
@@ -5377,71 +5516,106 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             .width(Length::Fill)
         };
         panel = panel.push(
-            column![
-                row![
-                    knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
-                    knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
-                ],
-                row![
-                    knob("Air", Knob::Air, tone.air, -1.0, voice.air),
-                    knob(
-                        "Evenness",
-                        Knob::Evenness,
-                        tone.evenness,
-                        0.0,
-                        voice.evenness
-                    ),
-                ],
+            row![
+                knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
+                knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
+                knob("Air", Knob::Air, tone.air, -1.0, voice.air),
+                knob(
+                    "Evenness",
+                    Knob::Evenness,
+                    tone.evenness,
+                    0.0,
+                    voice.evenness
+                ),
             ]
-            .spacing(10),
+            .spacing(4),
         );
     }
     container(panel).padding(12).style(style::card).into()
 }
 
-fn clip_sound(clip: &Clip, track: Uuid, drawing: bool) -> Element<'_, Message> {
+fn audio_strip<'a>(
+    track: &cueframe_core::Track,
+    clip: &'a Clip,
+    drawing: bool,
+    clip_open: bool,
+    mixing: bool,
+) -> Element<'a, Message> {
     let target = ClipRef {
-        track,
+        track: track.id,
         clip: clip.id,
     };
-    column![
-        setting(
-            "Volume",
-            format!("{:+.1} dB", clip.gain_db),
-            slider(-24.0..=12.0, clip.gain_db, |v| {
-                Message::Adjust(Adjust::ClipGain(v))
-            })
-            .step(0.5_f32)
-            .on_release(Message::AdjustDone)
-            .into(),
-        ),
-        row![
-            button(
-                text(if drawing {
-                    "Done drawing"
-                } else {
-                    "Draw volume"
-                })
-                .size(12)
+    let toggle = |label: &'static str, active, message| {
+        button(text(label).size(12))
+            .style(style::nav(active))
+            .padding([4, 8])
+            .on_press(message)
+    };
+    let mut tools = row![toggle(
+        if drawing { "Done" } else { "Draw volume" },
+        drawing,
+        Message::DrawGain((!drawing).then_some(clip.id))
+    ),]
+    .spacing(8)
+    .align_y(Alignment::Center);
+    if drawing {
+        tools = tools.push(style::label(
+            "Pull ends to fade · Click to add · Right-click to remove",
+        ));
+        if !clip.automation.is_empty() || clip.fade_in_us + clip.fade_out_us > 0 {
+            tools = tools.push(toggle(
+                "Reset curve",
+                false,
+                Message::Timeline(Gesture::Gain(target, Vec::new())),
+            ));
+        }
+    } else {
+        tools = tools
+            .push(
+                row![
+                    style::label("Gain"),
+                    slider(-24.0..=12.0, clip.gain_db, |value| Message::Adjust(
+                        Adjust::ClipGain(value)
+                    ))
+                    .width(96)
+                    .default(0.0_f32)
+                    .step(0.5_f32)
+                    .on_release(Message::AdjustDone),
+                    text(format!("{:+.1} dB", clip.gain_db)).size(12).width(55)
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
             )
-            .style(style::nav(drawing))
-            .on_press(Message::DrawGain((!drawing).then_some(clip.id))),
-            button(text("Reset").size(12))
-                .style(style::nav(false))
-                .on_press_maybe(
-                    (!clip.automation.is_empty() || clip.fade_in_us + clip.fade_out_us > 0)
-                        .then(|| Message::Timeline(Gesture::Gain(target, Vec::new())))
-                ),
-        ]
-        .spacing(6),
-        style::label(if drawing {
-            "Pull either end inward to fade. Click to add points, drag to adjust, right-click to remove."
-        } else {
-            "Click the waveform, press S to split, then drag either piece."
-        }),
-    ]
-    .spacing(14)
-    .into()
+            .push(
+                row![
+                    style::label("Speed"),
+                    speed_slider(clip).width(92),
+                    text(format!("{:.2}×", clip.speed)).size(12).width(42)
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            )
+            .push(toggle("Clip", clip_open, Message::ShowClip(!clip_open)))
+            .push(toggle(
+                "Track mix",
+                mixing,
+                Message::TrackEditor((!mixing).then(|| (track.id, track.name.clone()))),
+            ));
+    }
+    container(tools.wrap().vertical_spacing(4))
+        .padding([5, 12])
+        .width(Length::Fill)
+        .style(style::panel)
+        .into()
+}
+
+fn speed_slider(clip: &Clip) -> iced::widget::Slider<'_, f64, Message> {
+    slider(0.25..=4.0, clip.speed, |value| {
+        Message::Adjust(Adjust::Speed((value * 20.0).round() / 20.0))
+    })
+    .default(1.0)
+    .step(0.05)
+    .on_release(Message::AdjustDone)
 }
 
 /// How fast the clip plays: common speeds in one click, or any speed from 0.25× to 4×. Linked
@@ -5466,12 +5640,7 @@ fn speed_row(track: Uuid, clip: &Clip) -> Element<'_, Message> {
         setting(
             "Speed",
             format!("{:.2}×", clip.speed),
-            slider(0.25..=4.0, clip.speed, |v| {
-                Message::Adjust(Adjust::Speed((v * 20.0).round() / 20.0))
-            })
-            .step(0.05)
-            .on_release(Message::AdjustDone)
-            .into(),
+            speed_slider(clip).into(),
         ),
         quick,
     ]
@@ -5885,13 +6054,13 @@ fn ducking(track: &cueframe_core::Track) -> Element<'_, Message> {
 
 /// The track's sound: the tone knobs (or nothing on music) by default, or a preset whose stage
 /// order opens on demand.
-fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
+fn sound_presets(track: &cueframe_core::Track) -> Element<'_, Message> {
     use cueframe_core::{Effects, Preset, Stage};
     let id = track.id;
     let plain = if matches!(track.kind, TrackKind::Music) {
         "No effects"
     } else {
-        "Tone knobs"
+        "Custom"
     };
     let current = track.effects.as_ref().map(|e| e.preset);
     let mut choices = row![
@@ -5902,6 +6071,11 @@ fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, M
     ]
     .spacing(4);
     for preset in Preset::ALL {
+        if current != Some(preset)
+            && (preset == Preset::MusicBed) != (track.kind == TrackKind::Music)
+        {
+            continue;
+        }
         let order = track
             .effects
             .as_ref()
@@ -5913,11 +6087,18 @@ fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, M
                 .on_press(Message::TrackEffects(id, Some(Effects { preset, order }))),
         );
     }
-    let mut part = column![
+    column![
         text("Sound").size(12).color(style::MUTED),
-        row![choices].wrap()
+        choices.wrap().vertical_spacing(4)
     ]
-    .spacing(6);
+    .spacing(6)
+    .into()
+}
+
+fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
+    use cueframe_core::{Effects, Stage};
+    let id = track.id;
+    let mut part = column![sound_presets(track)].spacing(6);
     let Some(effects) = &track.effects else {
         return part.into();
     };
