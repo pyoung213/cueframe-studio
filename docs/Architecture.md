@@ -642,6 +642,13 @@ one curve in one undo step. The mixer applies stereo balance to the clip and ove
 settings per sample before de-essing and tone processing. Presets bypass custom tone curves
 without erasing them. Playback and export use the same mixer.
 
+**Segment shape and preset tone (schema 26).** The outgoing bend on each point defaults
+to zero for earlier projects. For normalized time t and bend b, interpolation uses
+t(1+b) / (t(1+b) + (1−t)(1−b)). The canvas and mixer share this function. Cropping a
+segment recalculates its bend for the visible interval. Custom and preset mixes retain
+separate tone curves and knobs. Switching modes swaps only the four tone curves.
+Loading a schema 25 preset parks its previously bypassed custom automation.
+
 ## Timeline commands
 
 Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same
@@ -651,8 +658,9 @@ ClipGain, Fades, TrackGain, Mute and Tone validate adjustments in core. A slider
 holds one pre-drag snapshot until release. ReplaceClip checks the library asset, source range,
 lane type and neighbors before committing the replacement at the original position.
 AddTrack returns the new track ID. RenameTrack and ReorderTrack address a stable track ID,
-with a zero-based destination index for reorder. Choose **+ Track** to add a lane or click its
-name to open the track inspector without changing the playhead or selected clip. Lane labels
+with a zero-based destination index for reorder. Drag a header to reorder on release.
+Double-click or use the platform rename shortcut to edit a name inline. Clicking an
+audio header opens the mixer without moving the playhead. Lane labels
 and clips scroll vertically together. The core rejects invalid edits before history or autosave.
 
 `Project::apply_batch` runs an ordered list of commands as one change: it edits a copy and
@@ -778,13 +786,11 @@ limiter. Each knob moves its band by about ±3 dB; the chain itself is never sho
 
 **Presets, on demand.** A sound track may instead carry `effects` (schema 14): a `Preset` (Clean,
 Podcast, Broadcast, Music bed) and the order of its four stages (cleanup, EQ, compressor,
-limiter), any of which can be left out. The track inspector's **Sound** row picks one (Tone knobs
-or No effects stay the default) and **Chain order…** opens the stages to reorder or switch off.
-The shared `track_effects` command refuses an empty order, a repeated stage or a video track, so a
-bad chain never replaces the sound already playing. `cueframe_audio::tone::preset_chain` builds
-the chain from the preset's fixed settings in that order; `mixer::track_chain` picks it (or the
-tone chain) when a mix is built, off the audio thread, and live playback and WAV export share
-that mix.
+limiter), any of which can be left out. The **Preset** row selects a preset and **Chain order** opens the stages.
+A preset requires at least one stage and forbids duplicates. Voice presets can run an
+optional EQ and dynamics adjustment before their ordered stages. With neutral knobs and
+no tone curves the mixer omits that adjustment. Both chains are built off the audio thread
+and playback and WAV export share the same path.
 
 ## Performance
 

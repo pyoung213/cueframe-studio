@@ -292,7 +292,7 @@ fn project_json(project: &Project) -> Value {
 fn track_json(track: &Track) -> Value {
     json!({
         "id": track.id, "name": track.name, "kind": track.kind, "muted": track.muted,
-        "gain_db": track.gain_db, "de_ess":track.de_ess, "speaker_id": track.speaker_id, "clips": track.clips.len(),
+        "gain_db": track.gain_db, "de_ess":track.de_ess, "tone":track.active_tone(), "effects":track.effects, "speaker_id": track.speaker_id, "clips": track.clips.len(),
     })
 }
 

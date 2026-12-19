@@ -133,6 +133,7 @@ struct Drag {
 
 #[derive(Default)]
 pub struct State {
+    alt: bool,
     gain: Option<GainDrag>,
     drag: Option<Drag>,
     scrubbing: bool,
@@ -141,6 +142,7 @@ pub struct State {
 struct GainDrag {
     target: ClipRef,
     points: Vec<GainPoint>,
+    bending: Option<(f32, f32)>,
     fading: bool,
     freehand: bool,
     parameter: Parameter,
@@ -180,6 +182,24 @@ impl Timeline<'_> {
         self.lane_height(lane) - 41.0
     }
 
+    fn bend_handle(
+        &self,
+        clip: &Clip,
+        lane: usize,
+        left: GainPoint,
+        right: GainPoint,
+    ) -> Option<Point> {
+        let start = self.point_position(clip, lane, left);
+        let end = self.point_position(clip, lane, right);
+        if end.x - start.x < 24.0 || (left.level - right.level).abs() < f32::EPSILON {
+            return None;
+        }
+        Some(Point::new(
+            start.x.midpoint(end.x),
+            self.gain_top(lane) + (1.0 - left.interpolate(right, 0.5)) * self.gain_height(lane),
+        ))
+    }
+
     fn press_gain(
         &self,
         state: &mut State,
@@ -197,7 +217,23 @@ impl Timeline<'_> {
             let position = self.point_position(clip, lane, *point);
             (position.x - at.x).abs() <= 6.0 && (position.y - at.y).abs() <= 7.0
         });
+        let segment = points.windows(2).position(|pair| {
+            let [left, right] = [pair[0], pair[1]];
+            if state.alt {
+                return (left.level - right.level).abs() >= f32::EPSILON
+                    && at.x >= self.point_position(clip, lane, left).x
+                    && at.x < self.point_position(clip, lane, right).x;
+            }
+            near.is_none()
+                && self
+                    .bend_handle(clip, lane, left, right)
+                    .is_some_and(|handle| handle.distance(at) <= 7.0)
+        });
         if button == mouse::Button::Right {
+            if let Some(index) = segment {
+                points[index].bend = 0.0;
+                return Some(canvas::Action::publish(Gesture::Gain(target, points)).and_capture());
+            }
             let index = near?;
             if index == 0 || index + 1 == points.len() {
                 points[index].level = baseline;
@@ -206,7 +242,7 @@ impl Timeline<'_> {
             }
             return Some(canvas::Action::publish(Gesture::Gain(target, points)).and_capture());
         }
-        let index = near.unwrap_or_else(|| {
+        let index = segment.or(near).unwrap_or_else(|| {
             let source_us = clip
                 .source_at(self.us(at.x))
                 .clamp(clip.source_in_us, clip.source_in_us + clip.source_len());
@@ -215,6 +251,7 @@ impl Timeline<'_> {
                 points.insert(
                     index,
                     GainPoint {
+                        bend: 0.0,
                         source_us,
                         level: 1.0,
                     },
@@ -224,15 +261,16 @@ impl Timeline<'_> {
         });
         let mut drag = GainDrag {
             target,
+            bending: segment.map(|index| (at.y, points[index].bend)),
             original_level: points[index].level,
             points,
             fading: false,
-            freehand: near.is_none(),
+            freehand: segment.is_none() && near.is_none(),
             parameter: self.parameter,
             index,
             lane,
         };
-        if near.is_none() {
+        if drag.freehand {
             self.move_point(clip, &mut drag, at);
         }
         state.gain = Some(drag);
@@ -277,6 +315,17 @@ impl Timeline<'_> {
     }
 
     fn move_point(&self, clip: &Clip, drag: &mut GainDrag, at: Point) {
+        if let Some((start_y, bend)) = drag.bending {
+            let difference = drag.points[drag.index + 1].level - drag.points[drag.index].level;
+            let height = self.gain_height(drag.lane) * difference.abs().max(0.4);
+            let value = bend + 2.0 * (start_y - at.y) * difference.signum() / height;
+            drag.points[drag.index].bend = if value.abs() < 0.035 {
+                0.0
+            } else {
+                value.clamp(-GainPoint::MAX_BEND, GainPoint::MAX_BEND)
+            };
+            return;
+        }
         let level =
             (1.0 - (at.y - self.gain_top(drag.lane)) / self.gain_height(drag.lane)).clamp(0.0, 1.0);
         let level = if matches!(
@@ -303,7 +352,11 @@ impl Timeline<'_> {
             }
             let from = points.partition_point(|point| point.source_us < source_us.min(previous));
             let to = points.partition_point(|point| point.source_us <= source_us.max(previous));
-            let point = GainPoint { source_us, level };
+            let point = GainPoint {
+                bend: 0.0,
+                source_us,
+                level,
+            };
             match source_us.cmp(&previous) {
                 std::cmp::Ordering::Greater => {
                     points.splice(from + 1..to, [point]);
@@ -347,6 +400,61 @@ impl Timeline<'_> {
         points[index].level = level;
     }
 
+    fn stroke_curve(
+        &self,
+        frame: &mut Frame,
+        clip: &Clip,
+        lane: usize,
+        points: &[GainPoint],
+        active: bool,
+    ) {
+        let path = Path::new(|builder| {
+            let mut previous = self.point_position(clip, lane, points[0]);
+            builder.move_to(previous);
+            for pair in points.windows(2) {
+                let next = self.point_position(clip, lane, pair[1]);
+                if pair[0].bend != 0.0 {
+                    let steps = (next.x - previous.x).ceil().clamp(2.0, 256.0) as usize;
+                    for step in 1..steps {
+                        let fraction = step as f32 / steps as f32;
+                        let level = pair[0].interpolate(pair[1], fraction);
+                        builder.line_to(Point::new(
+                            previous.x + fraction * (next.x - previous.x),
+                            self.gain_top(lane) + (1.0 - level) * self.gain_height(lane),
+                        ));
+                    }
+                }
+                builder.line_to(next);
+                previous = next;
+            }
+        });
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_color(CURVE)
+                .with_width(if active { 2.0 } else { 1.0 }),
+        );
+    }
+
+    fn draw_bend_handles(&self, frame: &mut Frame, clip: &Clip, lane: usize, points: &[GainPoint]) {
+        for pair in points.windows(2) {
+            if let Some(center) = self.bend_handle(clip, lane, pair[0], pair[1]) {
+                let diamond = Path::new(|path| {
+                    path.move_to(Point::new(center.x, center.y - 4.5));
+                    path.line_to(Point::new(center.x + 4.5, center.y));
+                    path.line_to(Point::new(center.x, center.y + 4.5));
+                    path.line_to(Point::new(center.x - 4.5, center.y));
+                    path.close();
+                });
+                frame.fill(&diamond, style::BACKGROUND);
+                frame.stroke(
+                    &diamond,
+                    Stroke::default().with_color(CURVE).with_width(1.5),
+                );
+            }
+        }
+    }
+
     fn draw_gain(&self, frame: &mut Frame, clip: &Clip, lane: usize, state: &State) {
         let active = self.drawing == Some(clip.id);
         let parameter = if active {
@@ -383,36 +491,39 @@ impl Timeline<'_> {
         let positions = points
             .iter()
             .map(|point| self.point_position(clip, lane, *point));
-        let path = Path::new(|builder| {
-            for (index, position) in positions.clone().enumerate() {
-                if index == 0 {
-                    builder.move_to(position);
-                } else {
-                    builder.line_to(position);
-                }
-            }
-        });
-        frame.stroke(
-            &path,
-            Stroke::default()
-                .with_color(color)
-                .with_width(if active { 2.0 } else { 1.0 }),
-        );
+        self.stroke_curve(frame, clip, lane, points, active);
         if active {
+            self.draw_bend_handles(frame, clip, lane, points);
             if let Some(drag) = state
                 .gain
                 .as_ref()
                 .filter(|drag| drag.target.clip == clip.id)
             {
                 let point = points[drag.index];
-                let pos = self.point_position(clip, lane, point);
+                let (pos, value) = if drag.bending.is_some() {
+                    let right = points[drag.index + 1];
+                    let middle = GainPoint {
+                        source_us: point.source_us.midpoint(right.source_us),
+                        level: point.interpolate(right, 0.5),
+                        bend: 0.0,
+                    };
+                    (
+                        self.point_position(clip, lane, middle),
+                        format!("{:+.0}% bend", point.bend * 100.0),
+                    )
+                } else {
+                    (
+                        self.point_position(clip, lane, point),
+                        display_value(parameter, point.level),
+                    )
+                };
                 let label = Point::new((pos.x - 32.0).max(0.0), pos.y - 26.0);
                 frame.fill(
                     &Path::rounded_rectangle(label, Size::new(68.0, 20.0), 4.0.into()),
                     style::BACKGROUND,
                 );
                 frame.fill_text(Text {
-                    content: display_value(parameter, point.level),
+                    content: value,
                     position: Point::new(label.x + 7.0, label.y + 3.0),
                     color: CURVE,
                     size: 11.0.into(),
@@ -596,6 +707,14 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Gesture>> {
         match event {
+            Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
+                state.alt = modifiers.alt();
+                None
+            }
+            Event::Window(iced::window::Event::Unfocused) => {
+                *state = State::default();
+                Some(canvas::Action::request_redraw())
+            }
             Event::Mouse(mouse::Event::ButtonPressed(
                 button @ (mouse::Button::Left | mouse::Button::Right),
             )) => {
@@ -772,7 +891,16 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             Some((lane, target, _))
                 if self.drawing == Some(target.clip) && at.y >= self.gain_top(lane) - 5.0 =>
             {
-                mouse::Interaction::Crosshair
+                if state.alt
+                    || state
+                        .gain
+                        .as_ref()
+                        .is_some_and(|drag| drag.bending.is_some())
+                {
+                    mouse::Interaction::ResizingVertically
+                } else {
+                    mouse::Interaction::Crosshair
+                }
             }
             Some((_, _, Grab::Start | Grab::End)) => mouse::Interaction::ResizingHorizontally,
             Some(_) => mouse::Interaction::Grab,
@@ -1051,7 +1179,7 @@ impl Timeline<'_> {
 }
 
 #[test]
-fn pulling_either_handle_inward_draws_a_fade_even_with_vertical_drift() {
+fn waveform_handles_freehand_and_bends_follow_source_time() {
     let mut project = Project::new("Fade");
     let track = project.tracks[1].id;
     let id = project
@@ -1112,4 +1240,28 @@ fn pulling_either_handle_inward_draws_a_fade_even_with_vertical_drift() {
     );
     assert_eq!(drag.points[0].source_us, 500_000);
     assert_eq!(drag.points.last().unwrap().source_us, 2_500_000);
+
+    let mut bent_project = project.clone();
+    let clip = &mut bent_project.tracks[1].clips[0];
+    clip.fade_in_us = 1_000_000;
+    let timeline = Timeline {
+        project: &bent_project,
+        parameter: Parameter::Volume,
+        ..timeline
+    };
+    let clip = &bent_project.tracks[1].clips[0];
+    let middle_y = top + timeline.gain_height(1) / 2.0;
+    for (alt, x) in [(false, 50.0), (true, 18.0)] {
+        let mut state = State {
+            alt,
+            ..State::default()
+        };
+        timeline
+            .press_gain(&mut state, Point::new(x, middle_y), mouse::Button::Left)
+            .unwrap();
+        let drag = state.gain.as_mut().unwrap();
+        timeline.move_point(clip, drag, Point::new(x, middle_y - 20.0));
+        assert_eq!(drag.points.len(), 3);
+        assert!(cueframe_core::gain_at(&drag.points, 1_000_000) > 0.6);
+    }
 }

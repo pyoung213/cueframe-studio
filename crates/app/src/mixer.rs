@@ -4,10 +4,10 @@
 
 use crate::media::{Frame, Pcm, RATE};
 use cueframe_audio::{
-    Chain, ChainSpec,
+    Chain,
     tone::{preset_chain, voice_chain},
 };
-use cueframe_core::{Media, Micros, Parameter, Project, Tone, Track, TrackKind};
+use cueframe_core::{Media, Micros, Parameter, Project, Tone, Track};
 use std::collections::HashMap;
 use std::num::NonZero;
 use std::path::Path;
@@ -126,7 +126,8 @@ struct TrackMix {
     automate_tone: bool,
     deesser: Option<cueframe_audio::deesser::DeEsser>,
     gain: f32,
-    chain: Option<Chain>,
+    tone_chain: Option<Chain>,
+    preset: Option<Chain>,
     clips: Vec<ClipMix>,
     /// Audible dialogue in this mix: it decides when music ducks.
     keys: bool,
@@ -180,15 +181,18 @@ impl TrackMix {
     }
 }
 
-/// The chain a track's sound runs through: its preset when it has one, otherwise the hidden
-/// chain behind a voice track's tone knobs. A preset that cannot build keeps the tone sound.
-pub fn track_chain(track: &Track) -> Option<ChainSpec> {
-    let voice = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
-    track
-        .effects
-        .as_ref()
-        .and_then(|effects| preset_chain(effects).ok())
-        .or_else(|| voice.then(|| voice_chain(&track.tone).ok()).flatten())
+fn tone_chain(track: &Track, automated: bool) -> Option<Chain> {
+    if !track.parameters().contains(&Parameter::Warmth) {
+        return None;
+    }
+    if track.effects.is_some() {
+        if !automated && track.preset_tone == Tone::default() {
+            return None;
+        }
+        Chain::preset_adjustments(&track.preset_tone, RATE as f32).ok()
+    } else {
+        Chain::new(&voice_chain(&track.tone).ok()?, RATE as f32).ok()
+    }
 }
 
 /// A sound clip that starts or ends on a scene boundary whose transition fades sound fades over
@@ -227,7 +231,15 @@ impl Mix {
                 t.kind.media() == Media::Audio && !t.muted && solo.is_none_or(|id| id == t.id)
             })
             .map(|track| {
-                let chain = track_chain(track).and_then(|spec| Chain::new(&spec, RATE as f32).ok());
+                let preset = track
+                    .effects
+                    .as_ref()
+                    .and_then(|effects| preset_chain(effects).ok())
+                    .and_then(|spec| Chain::new(&spec, RATE as f32).ok());
+                let automate_tone = track
+                    .clips
+                    .iter()
+                    .any(|clip| clip.curves.keys().any(|key| Parameter::TONE.contains(key)));
                 let clips = track
                     .clips
                     .iter()
@@ -259,16 +271,10 @@ impl Mix {
                     .collect();
                 TrackMix {
                     defaults: VoiceControls {
-                        tone: track.tone,
+                        tone: track.active_tone(),
                         de_ess: track.de_ess,
                     },
-                    automate_tone: track.effects.is_none()
-                        && track.parameters().contains(&Parameter::Warmth)
-                        && track.clips.iter().any(|clip| {
-                            clip.curves
-                                .keys()
-                                .any(|key| !matches!(key, Parameter::Pan | Parameter::DeEss))
-                        }),
+                    automate_tone,
                     deesser: (track.de_ess > 0.0
                         || (track.parameters().contains(&Parameter::DeEss)
                             && track
@@ -277,7 +283,8 @@ impl Mix {
                                 .any(|clip| clip.curves.contains_key(&Parameter::DeEss))))
                     .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
                     gain: gain(track.gain_db),
-                    chain,
+                    tone_chain: tone_chain(track, automate_tone),
+                    preset,
                     clips,
                     keys: track.keys_ducking(),
                     duck_db: track.duck_db,
@@ -342,7 +349,7 @@ impl Mix {
                     deesser.process(std::slice::from_mut(frame));
                 }
             }
-            if let Some(chain) = &mut track.chain {
+            if let Some(chain) = &mut track.tone_chain {
                 if track.automate_tone {
                     for (frame, value) in scratch.iter_mut().zip(controls.iter()) {
                         chain.set_voice_tone(&value.tone);
@@ -351,6 +358,9 @@ impl Mix {
                 } else {
                     chain.process(scratch);
                 }
+            }
+            if let Some(preset) = &mut track.preset {
+                preset.process(scratch);
             }
             if !track.duck.is_empty() {
                 for (i, frame) in scratch.iter_mut().enumerate() {
@@ -523,7 +533,7 @@ fn wav_header(data_len: u32) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cueframe_core::Clip;
+    use cueframe_core::{Clip, TrackKind};
 
     const S: Micros = 1_000_000;
 
@@ -596,10 +606,12 @@ mod tests {
             Parameter::Pan,
             vec![
                 GainPoint {
+                    bend: 0.0,
                     source_us: 0,
                     level: 0.0,
                 },
                 GainPoint {
+                    bend: 0.0,
                     source_us: S,
                     level: 1.0,
                 },
@@ -607,6 +619,70 @@ mod tests {
         );
         assert_eq!(render(&project, &audio, 3 * S / 4)[0], [0.5, 0.25]);
         assert_eq!(render(&project, &audio, 5 * S / 4)[0], [0.25, 0.5]);
+    }
+
+    #[test]
+    fn preset_knobs_and_bends_change_the_render_without_replacing_the_preset() {
+        use cueframe_core::{Effects, GainPoint, Preset};
+        let mut project = Project::new("Preset mix");
+        let asset = Uuid::new_v4();
+        let track = project.tracks[1].id;
+        project
+            .insert_clip(track, Media::Audio, Clip::new(asset, 0, 0, S))
+            .unwrap();
+        let samples = (0..RATE)
+            .map(|index| [0.2 * (index as f32 * std::f32::consts::TAU / 6.0).sin(); 2])
+            .collect();
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(samples)))]);
+        let effects = Effects::new(Preset::Podcast);
+        project.tracks[1].effects = Some(effects.clone());
+        let plain = render(&project, &audio, 0);
+        project
+            .apply(cueframe_core::Command::Tone {
+                track,
+                tone: Tone {
+                    air: 1.0,
+                    ..Tone::default()
+                },
+            })
+            .unwrap();
+        let bright = render(&project, &audio, 0);
+        assert_ne!(plain, bright);
+        project.tracks[1].clips[0].curves.insert(
+            Parameter::Air,
+            vec![
+                GainPoint {
+                    source_us: 0,
+                    level: 0.0,
+                    bend: 0.0,
+                },
+                GainPoint {
+                    source_us: S,
+                    level: 1.0,
+                    bend: 0.0,
+                },
+            ],
+        );
+        let linear = render(&project, &audio, 0);
+        project.tracks[1].clips[0]
+            .curves
+            .get_mut(&Parameter::Air)
+            .unwrap()[0]
+            .bend = 0.8;
+        let curved = render(&project, &audio, 0);
+        assert_ne!(linear, curved);
+        assert_eq!(project.tracks[1].effects, Some(effects));
+        assert_eq!(
+            curved,
+            mix_frames(
+                &project,
+                &audio,
+                None,
+                (0, S),
+                &crate::jobs::Progress::default()
+            )
+            .unwrap()
+        );
     }
 
     #[test]
@@ -644,10 +720,12 @@ mod tests {
                 parameter,
                 vec![
                     GainPoint {
+                        bend: 0.0,
                         source_us: 0,
                         level: 0.75,
                     },
                     GainPoint {
+                        bend: 0.0,
                         source_us: S,
                         level: 0.75,
                     },
@@ -685,14 +763,17 @@ mod tests {
                 clip,
                 points: vec![
                     GainPoint {
+                        bend: 0.0,
                         source_us: 0,
                         level: 0.0,
                     },
                     GainPoint {
+                        bend: 0.0,
                         source_us: S / 2,
                         level: 1.0,
                     },
                     GainPoint {
+                        bend: 0.0,
                         source_us: S,
                         level: 0.0,
                     },

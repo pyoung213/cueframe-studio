@@ -26,10 +26,34 @@ impl From<&Tone> for VoiceSettings {
 }
 
 impl crate::Chain {
+    pub fn preset_adjustments(tone: &Tone, rate: f32) -> Result<Self, ChainError> {
+        let mut spec = voice_chain(tone)?;
+        spec.slots
+            .retain(|slot| matches!(slot, Effect::Equalizer { .. } | Effect::Compressor { .. }));
+        if let Effect::Equalizer { bands, .. } = &mut spec.slots[0] {
+            bands.remove(0);
+        }
+        let mut chain = Self::new(&spec, rate)?;
+        chain.set_voice_tone(tone);
+        Ok(chain)
+    }
+
     /// Change the custom voice stages in place, keeping filter and compressor history.
     pub fn set_voice_tone(&mut self, tone: &Tone) {
         use crate::Stage;
         if let [
+            Stage::Equalizer(_, bands, _),
+            Stage::Compressor(_, controls),
+        ] = self.stages.as_mut_slice()
+        {
+            bands[0].gain_db = 4.0 * tone.warmth;
+            bands[1].gain_db = -1.5 * tone.clarity;
+            bands[2].gain_db = 3.0 * tone.clarity;
+            bands[3].gain_db = 4.0 * tone.air;
+            controls.threshold_db = -14.0 - 12.0 * tone.evenness;
+            controls.ratio = 1.0 + 3.5 * tone.evenness;
+            controls.makeup_db = 5.0 * tone.evenness;
+        } else if let [
             Stage::Cleanup(..),
             Stage::Equalizer(_, bands, _),
             Stage::Compressor(_, controls),

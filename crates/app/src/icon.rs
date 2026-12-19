@@ -5,6 +5,7 @@ use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 
 #[derive(Clone, Copy)]
 pub enum Icon {
+    Grip,
     Video,
     Voice,
     Music,
@@ -54,6 +55,13 @@ impl Glyph {
             stroke,
         );
     }
+    fn grip(&self, frame: &mut Frame) {
+        for y in [4.0, 10.0, 16.0] {
+            for x in [7.0, 13.0] {
+                frame.fill(&Path::circle(Point::new(x, y), 1.35), self.1);
+            }
+        }
+    }
     fn paint(&self, frame: &mut Frame) {
         let color = self.1;
         let stroke = Stroke::default()
@@ -66,6 +74,7 @@ impl Glyph {
         let rect =
             |x, y, w, h| Path::rounded_rectangle(Point::new(x, y), Size::new(w, h), 1.5.into());
         match self.0 {
+            Icon::Grip => self.grip(frame),
             Icon::Voice => {
                 for (x, h) in [(2., 2.), (6., 5.), (10., 8.), (14., 4.), (18., 1.)] {
                     line(frame, &[(x, 10. - h), (x, 10. + h)]);

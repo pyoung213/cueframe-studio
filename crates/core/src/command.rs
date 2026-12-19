@@ -524,6 +524,11 @@ impl Project {
         if let Some(effects) = &effects {
             effects.validate()?;
         }
+        if lane.effects.is_some() != effects.is_some() {
+            for clip in &mut lane.clips {
+                clip.swap_tone_curves();
+            }
+        }
         lane.effects = effects;
         Ok(())
     }
@@ -711,7 +716,11 @@ impl Project {
         if !matches!(lane.kind, TrackKind::Narration | TrackKind::Recording) {
             return invalid("Tone is only available on voice tracks.");
         }
-        lane.tone = tone;
+        if lane.effects.is_some() {
+            lane.preset_tone = tone;
+        } else {
+            lane.tone = tone;
+        }
         Ok(())
     }
 

@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 25);
+    assert_eq!(SCHEMA_VERSION, 26);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -1834,10 +1834,12 @@ fn independent_curves_follow_source_time_and_schema_24_keeps_volume() {
     let (mut project, track, clip) = project_with_narration_clip();
     let points = vec![
         GainPoint {
+            bend: 0.0,
             source_us: 0,
             level: 0.0,
         },
         GainPoint {
+            bend: 0.0,
             source_us: 10 * S,
             level: 1.0,
         },
@@ -1862,4 +1864,84 @@ fn independent_curves_follow_source_time_and_schema_24_keeps_volume() {
     assert_eq!(right.curve(Parameter::Pan), []);
     assert_eq!(right.automation, points);
     assert!((right.visible_curve(Parameter::Air, 0.6)[0].level - 0.5).abs() < 1e-6);
+}
+
+#[test]
+fn curved_automation_keeps_its_shape_through_cuts_and_reopening() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let points = vec![
+        GainPoint {
+            source_us: 0,
+            level: 0.0,
+            bend: 0.8,
+        },
+        GainPoint {
+            source_us: 10 * S,
+            level: 1.0,
+            bend: 0.0,
+        },
+    ];
+    assert!((gain_at(&points, 5 * S) - 0.9).abs() < 1e-6);
+    let apply = |points| Command::Automation {
+        track,
+        clip,
+        parameter: Parameter::Volume,
+        points,
+    };
+    let mut invalid = points.clone();
+    invalid[0].bend = 1.0;
+    assert!(project.apply(apply(invalid)).is_err());
+    project.apply(apply(points.clone())).unwrap();
+    project.split_clip(track, clip, 7 * S).unwrap();
+    let saved = Project::from_json(&project.to_json().unwrap()).unwrap();
+    for half in &saved.tracks[1].clips {
+        let visible = half.visible_curve(Parameter::Volume, 1.0);
+        assert_eq!(visible.len(), 2);
+        for step in 0..=20 {
+            let source = half.source_in_us + half.source_len() * step / 20;
+            assert!((gain_at(&visible, source) - gain_at(&points, source)).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn old_preset_keeps_custom_automation_dormant_and_defaults_to_linear() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let lane = &mut project.tracks[1];
+    lane.effects = Some(Effects::new(Preset::Podcast));
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 25.into();
+    let voice = &mut old["tracks"][1];
+    voice.as_object_mut().unwrap().remove("preset_tone");
+    voice["clips"][0]["curves"] =
+        serde_json::json!({"air":[{"source_us":0,"level":0.0},{"source_us":10*S,"level":1.0}]});
+    let mut restored = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(restored.tracks[1].clips[0].curve(Parameter::Air), []);
+    let points = vec![GainPoint {
+        source_us: 0,
+        level: 0.8,
+        bend: 0.0,
+    }];
+    restored
+        .apply(Command::Automation {
+            track,
+            clip,
+            parameter: Parameter::Air,
+            points: points.clone(),
+        })
+        .unwrap();
+    restored
+        .apply(Command::TrackEffects {
+            track,
+            effects: None,
+        })
+        .unwrap();
+    assert!((gain_at(restored.tracks[1].clips[0].curve(Parameter::Air), 5 * S) - 0.5).abs() < 1e-6);
+    restored
+        .apply(Command::TrackEffects {
+            track,
+            effects: Some(Effects::new(Preset::Podcast)),
+        })
+        .unwrap();
+    assert_eq!(restored.tracks[1].clips[0].curve(Parameter::Air), points);
 }

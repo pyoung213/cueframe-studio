@@ -44,7 +44,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 25;
+pub const SCHEMA_VERSION: u32 = 26;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -198,6 +198,8 @@ pub struct Clip {
     pub automation: Vec<GainPoint>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub curves: std::collections::BTreeMap<Parameter, Vec<GainPoint>>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    inactive_tone_curves: std::collections::BTreeMap<Parameter, Vec<GainPoint>>,
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
@@ -282,6 +284,7 @@ impl Clip {
             gain_db: 0.0,
             automation: Vec::new(),
             curves: std::collections::BTreeMap::new(),
+            inactive_tone_curves: std::collections::BTreeMap::new(),
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
@@ -329,7 +332,14 @@ impl Clip {
         }
         command::check_gain(self.gain_db)?;
         envelope::validate_points(&self.automation)?;
-        for (parameter, points) in &self.curves {
+        if self
+            .inactive_tone_curves
+            .keys()
+            .any(|key| !Parameter::TONE.contains(key))
+        {
+            return invalid("Only tone automation can be stored with a different mix.");
+        }
+        for (parameter, points) in self.curves.iter().chain(&self.inactive_tone_curves) {
             if *parameter == Parameter::Volume || points.is_empty() {
                 return invalid("Invalid automation curve.");
             }
@@ -357,8 +367,10 @@ pub struct Track {
     #[serde(default)]
     pub tone: Tone,
     #[serde(default)]
+    pub preset_tone: Tone,
+    #[serde(default)]
     pub de_ess: f32,
-    /// An advanced preset and stage order used instead of the tone knobs (schema 14).
+    /// An advanced preset and stage order with independent tone adjustments (schema 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
     /// Music only: how far the track dips while dialogue is audible, in dB (schema 16).
@@ -400,6 +412,7 @@ impl Track {
                 TrackKind::Narration | TrackKind::Recording => Tone::VOICE,
                 TrackKind::Video | TrackKind::Music => Tone::default(),
             },
+            preset_tone: Tone::default(),
             effects: None,
             duck_db: None,
             clips: Vec::new(),
@@ -456,6 +469,7 @@ impl Track {
         }
         command::check_gain(self.gain_db)?;
         self.tone.validate()?;
+        self.preset_tone.validate()?;
         self.check_de_ess(self.de_ess)?;
         if let Some(effects) = &self.effects {
             if self.kind.media() != Media::Audio {
@@ -814,6 +828,15 @@ impl Project {
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
         // styles, 21 output shapes and 22 script links; older projects have none of them.
+        if header.schema_version == 25 {
+            for track in &mut project.tracks {
+                if track.effects.is_some() {
+                    for clip in &mut track.clips {
+                        clip.swap_tone_curves();
+                    }
+                }
+            }
+        }
         project.schema_version = SCHEMA_VERSION;
         project.validate()?;
         Ok(project)
