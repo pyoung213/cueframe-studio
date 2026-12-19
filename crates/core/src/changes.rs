@@ -293,6 +293,9 @@ fn settings_changed(name: &str, was: &Clip, now: &Clip) -> Option<String> {
     if (was.gain_db - now.gain_db).abs() > f32::EPSILON {
         what.push(format!("volume {:+.1} dB", now.gain_db));
     }
+    if was.automation != now.automation {
+        what.push("volume automation".to_owned());
+    }
     if (was.fade_in_us, was.fade_out_us) != (now.fade_in_us, now.fade_out_us) {
         what.push("fades".to_owned());
     }
@@ -395,6 +398,9 @@ fn track_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
         }
         if (was.gain_db - track.gain_db).abs() > f32::EPSILON {
             what.push(format!("volume {:+.1} dB", track.gain_db));
+        }
+        if (was.de_ess - track.de_ess).abs() > f32::EPSILON {
+            what.push("de-esser".to_owned());
         }
         if was.tone != track.tone {
             what.push("tone".to_owned());

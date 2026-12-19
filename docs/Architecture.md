@@ -35,7 +35,7 @@ anywhere but the project list, as Space plays.
   (`timeline.rs`): a scrubbable ruler, one lane per track, waveforms from 10 ms peaks. Dragging a
   clip moves it (across lanes of the same media), dragging an edge trims it, and both snap to clip
   edges and the playhead. Every edit goes through `cueframe-core`, so a refused edit changes
-  nothing and says why. The inspector edits clip volume and fades, track volume and mute, and the
+  nothing and says why. The inspector toggles waveform automation and edits clip volume, track volume, mute, voice de-essing and the
   tone knobs; a slider or knob drag is one undo step.
 - **Media.** Import copies a file into the project's `media/` folder under a new name and records
   it as an asset; audio is decoded once on import, so files that can't play are refused.
@@ -622,6 +622,15 @@ publishing live in `mcp/work.rs` (`Start::run`, `Agents::publish`), used by the 
 **Voice engine.** `engine.rs` uses an engine already answering on port 17493, or starts
 `backend.server` from the venv with `--parent-pid`, so the engine exits if the app dies, and kills
 it on quit.
+
+**Volume automation and de-essing (schema 24).** Clips store ordered gain points in source
+microseconds. Linear gain holds outside the first and last points. Split pieces share the curve
+by value so trimming, moving and speed changes follow the audio. Drawing previews locally and
+commits one Automation command on release. Old projects default to empty curves and retain
+their fades. Editing the curve converts those fades to points. Fades and Automation replace
+one another. The mixer evaluates the curve before voice processing and duck detection.
+DeEss sets a voice track’s independent 0–1 amount. Zero bypasses processing. A stereo-linked
+detector compares treble and total power and attenuates the high band before tone or presets.
 
 ## Timeline commands
 

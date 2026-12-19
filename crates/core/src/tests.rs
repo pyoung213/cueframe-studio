@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 23);
+    assert_eq!(SCHEMA_VERSION, 24);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -1782,4 +1782,47 @@ fn a_dub_keeps_original_takes_until_a_translated_line_replaces_its_own() {
     let migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
     assert_eq!(migrated.dub, None);
     assert!(migrated.turns.iter().all(|t| t.original.is_none()));
+}
+
+#[test]
+fn schema_23_keeps_legacy_fades_and_voice_sound_until_edited() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    project.tracks[1].clips[0].fade_in_us = S;
+    let mut old = serde_json::to_value(&project).unwrap();
+    old["schema_version"] = 23.into();
+    for lane in old["tracks"].as_array_mut().unwrap() {
+        lane.as_object_mut().unwrap().remove("de_ess");
+    }
+    let mut migrated = Project::from_json(&serde_json::to_vec(&old).unwrap()).unwrap();
+    assert_eq!(migrated, project);
+    let points = migrated.tracks[1].clips[0].visible_gain();
+    assert!((gain_at(&points, S / 2) - 0.5).abs() < f32::EPSILON);
+    migrated
+        .apply(Command::Automation {
+            track,
+            clip,
+            points: points.clone(),
+        })
+        .unwrap();
+    migrated
+        .apply(Command::DeEss { track, amount: 0.4 })
+        .unwrap();
+    assert_eq!(migrated.tracks[1].clips[0].fade_in_us, 0);
+    let saved = migrated.to_json().unwrap();
+    assert_eq!(Project::from_json(&saved).unwrap(), migrated);
+    assert!(
+        migrated
+            .apply(Command::Automation {
+                track,
+                clip,
+                points: vec![points[0]; 2]
+            })
+            .is_err()
+    );
+    assert!(
+        migrated
+            .apply(Command::DeEss { track, amount: 1.5 })
+            .is_err()
+    );
+    assert_eq!(saved, migrated.to_json().unwrap());
 }

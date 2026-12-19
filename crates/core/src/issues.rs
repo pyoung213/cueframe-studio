@@ -259,12 +259,17 @@ impl Project {
                 if track.kind == TrackKind::Music && clip.link.is_none() {
                     let edges = [
                         (
-                            clip.start_us > 0 && clip.fade_in_us == 0,
+                            clip.start_us > 0
+                                && clip.fade_in_us == 0
+                                && crate::gain_at(&clip.automation, clip.source_in_us) > 0.0,
                             "starts",
                             clip.start_us,
                         ),
                         (
-                            clip.end_us() < end && clip.fade_out_us == 0,
+                            clip.end_us() < end
+                                && clip.fade_out_us == 0
+                                && crate::gain_at(&clip.automation, clip.source_at(clip.end_us()))
+                                    > 0.0,
                             "stops",
                             clip.end_us(),
                         ),

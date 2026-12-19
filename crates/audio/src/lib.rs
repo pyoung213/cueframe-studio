@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 pub mod analysis;
+pub mod deesser;
 pub mod duck;
 pub mod pitch;
 pub mod tone;

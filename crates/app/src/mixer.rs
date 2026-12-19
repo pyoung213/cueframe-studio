@@ -43,6 +43,8 @@ fn gain(db: f32) -> f32 {
 }
 
 struct ClipMix {
+    automation: Vec<cueframe_core::GainPoint>,
+    source_us: Micros,
     pcm: Arc<Pcm>,
     start: u64,
     source_in: u64,
@@ -78,11 +80,16 @@ impl ClipMix {
         if left < self.fade_out {
             level *= left as f32 / self.fade_out as f32;
         }
+        if !self.automation.is_empty() {
+            let elapsed = (t as f64 * self.speed * 1e6 / f64::from(RATE)).round() as u64;
+            level *= cueframe_core::gain_at(&self.automation, self.source_us + elapsed);
+        }
         level
     }
 }
 
 struct TrackMix {
+    deesser: Option<cueframe_audio::deesser::DeEsser>,
     gain: f32,
     chain: Option<Chain>,
     clips: Vec<ClipMix>,
@@ -190,6 +197,8 @@ impl Mix {
                     .iter()
                     .filter_map(|clip| {
                         Some(ClipMix {
+                            automation: clip.automation.clone(),
+                            source_us: clip.source_in_us,
                             pcm: audio.get(&clip.asset_id)?.clone(),
                             start: to_frames(clip.start_us),
                             source_in: to_frames(clip.source_in_us),
@@ -207,6 +216,8 @@ impl Mix {
                     })
                     .collect();
                 TrackMix {
+                    deesser: (track.de_ess > 0.0)
+                        .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
                     gain: gain(track.gain_db),
                     chain,
                     clips,
@@ -263,6 +274,9 @@ impl Mix {
                 }
             }
             // The chain runs on silence too, so effects ring out and stay in step.
+            if let Some(deesser) = &mut track.deesser {
+                deesser.process(scratch);
+            }
             if let Some(chain) = &mut track.chain {
                 chain.process(scratch);
             }
@@ -500,6 +514,42 @@ mod tests {
         let out = render(&project, &audio, S);
         assert_eq!(out.len(), RATE as usize / 2);
         assert!((out[0][0] - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn cutting_moving_and_seeking_inside_drawn_fades_preserves_the_sound() {
+        use cueframe_core::GainPoint;
+        let (mut project, audio) = project_with_music(0.0, 0);
+        let lane = &project.tracks[2];
+        let (track, clip) = (lane.id, lane.clips[0].id);
+        project
+            .apply(cueframe_core::Command::Automation {
+                track,
+                clip,
+                points: vec![
+                    GainPoint {
+                        source_us: 0,
+                        level: 0.0,
+                    },
+                    GainPoint {
+                        source_us: S / 2,
+                        level: 1.0,
+                    },
+                    GainPoint {
+                        source_us: S,
+                        level: 0.0,
+                    },
+                ],
+            })
+            .unwrap();
+        let before = render(&project, &audio, 0);
+        let cut = 3 * S / 4;
+        let right = project.split_clip(track, clip, cut).unwrap();
+        assert_eq!(before, render(&project, &audio, 0));
+        project.move_clip(track, right, track, 2 * S).unwrap();
+        let moved = render(&project, &audio, 2 * S);
+        assert!((moved[0][0] - 0.25).abs() < 1e-5);
+        assert_eq!(moved, &before[to_frames(cut) as usize..]);
     }
 
     #[test]

@@ -140,8 +140,7 @@ enum Knob {
 #[derive(Clone, Debug)]
 enum Adjust {
     ClipGain(f32),
-    FadeIn(f32),
-    FadeOut(f32),
+    DeEss(Uuid, f32),
     TrackGain(Uuid, f32),
     Tone(Uuid, Knob, f32),
     Title(String),
@@ -224,6 +223,7 @@ struct Studio {
     dialogue: dialogue::Queue,
     voices: voices::Voices,
     selected: Option<ClipRef>,
+    drawing: Option<Uuid>,
     track_editor: Option<(Uuid, String)>,
     adding_track: bool,
     solo: Option<Uuid>,
@@ -305,6 +305,7 @@ enum Message {
     VoicePlayback,
     Voices(voices::Message),
     Page(Page),
+    DrawGain(Option<Uuid>),
     Timeline(Gesture),
     Decoded(Uuid, Result<Arc<Pcm>, String>),
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
@@ -445,6 +446,7 @@ impl Studio {
             dialogue: dialogue::Queue::default(),
             voices: voices::Voices::new(),
             selected: None,
+            drawing: None,
             track_editor: None,
             adding_track: false,
             solo: None,
@@ -581,6 +583,7 @@ impl Studio {
             Message::Voices(message) => return self.voice_update(message),
             Message::VoicePlayback => return self.voice_playback(),
             Message::Page(page) => self.navigate(page),
+            Message::DrawGain(clip) => self.drawing = clip,
             Message::Timeline(gesture) => self.gesture(gesture),
             Message::CheckpointName(name) => self.checkpoint_name = name,
             Message::SaveCheckpoint => {
@@ -1894,26 +1897,7 @@ impl Studio {
                     gain_db,
                 }
             }
-            Adjust::FadeIn(seconds) | Adjust::FadeOut(seconds) => {
-                let Some(at) = self.selected else {
-                    return;
-                };
-                let Some((_, clip)) = self.clip(at) else {
-                    return;
-                };
-                let duration = (seconds * 1e6).round() as Micros;
-                let (fade_in_us, fade_out_us) = if matches!(adjust, Adjust::FadeIn(_)) {
-                    (duration, clip.fade_out_us)
-                } else {
-                    (clip.fade_in_us, duration)
-                };
-                Command::Fades {
-                    track: at.track,
-                    clip: at.clip,
-                    fade_in_us,
-                    fade_out_us,
-                }
-            }
+            Adjust::DeEss(track, amount) => Command::DeEss { track, amount },
             Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
             Adjust::Picture(picture) => {
                 let Some(ClipRef { track, clip }) = self.selected else {
@@ -1985,7 +1969,10 @@ impl Studio {
         if self.review.is_some()
             && matches!(
                 gesture,
-                Gesture::Move { .. } | Gesture::Trim { .. } | Gesture::Camera { .. }
+                Gesture::Gain(..)
+                    | Gesture::Move { .. }
+                    | Gesture::Trim { .. }
+                    | Gesture::Camera { .. }
             )
         {
             self.notice = Some("Reviewing a draft is read-only. Choose Done to edit.".into());
@@ -1994,11 +1981,22 @@ impl Studio {
         self.track_editor = None;
         self.adding_track = false;
         match gesture {
+            Gesture::Gain(target, points) => {
+                self.command(Command::Automation {
+                    track: target.track,
+                    clip: target.clip,
+                    points,
+                });
+            }
             Gesture::Select(clip) => {
+                if self.drawing != Some(clip.clip) {
+                    self.drawing = None;
+                }
                 self.selected = Some(clip);
                 self.scene = None;
             }
             Gesture::Background(at) => {
+                self.drawing = None;
                 self.selected = None;
                 self.scene = None;
                 self.seek(at);
@@ -4011,6 +4009,9 @@ impl Studio {
 
     fn editor(&self) -> Element<'_, Message> {
         let program = Timeline {
+            drawing: self.drawing.filter(|id| {
+                self.review.is_none() && self.selected.is_some_and(|selected| selected.clip == *id)
+            }),
             dialogue: &self.dialogue,
             project: self.shown(),
             audio: &self.audio,
@@ -4967,7 +4968,7 @@ impl Studio {
         ]
         .spacing(14);
         if track.kind.media() == Media::Audio {
-            parts = parts.push(clip_sound(clip));
+            parts = parts.push(clip_sound(clip, track.id, self.drawing == Some(clip.id)));
         }
         if let Some(turn) = clip.turn_id
             && let Some(gap) = self.shown().turn_gap(turn)
@@ -5336,6 +5337,18 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             panel = panel.push(ducking(track));
         }
     }
+    if voice_track {
+        panel = panel.push(setting(
+            "De-esser",
+            format!("{:.0}%", track.de_ess * 100.0),
+            slider(0.0..=1.0, track.de_ess, move |amount| {
+                Message::Adjust(Adjust::DeEss(id, amount))
+            })
+            .step(0.01_f32)
+            .on_release(Message::AdjustDone)
+            .into(),
+        ));
+    }
     if voice_track && track.effects.is_none() {
         let tone = track.tone;
         let voice = cueframe_core::Tone::VOICE;
@@ -5363,47 +5376,33 @@ fn track_panel(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Me
             .align_x(Alignment::Center)
             .width(Length::Fill)
         };
-        panel = panel
-            .push(style::label(
-                "Shape the voice. Drag a knob up or down; double-click resets it.",
-            ))
-            .push(
-                column![
-                    row![
-                        knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
-                        knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
-                    ],
-                    row![
-                        knob("Air", Knob::Air, tone.air, -1.0, voice.air),
-                        knob(
-                            "Evenness",
-                            Knob::Evenness,
-                            tone.evenness,
-                            0.0,
-                            voice.evenness
-                        ),
-                    ],
-                ]
-                .spacing(10),
-            );
+        panel = panel.push(
+            column![
+                row![
+                    knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
+                    knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
+                ],
+                row![
+                    knob("Air", Knob::Air, tone.air, -1.0, voice.air),
+                    knob(
+                        "Evenness",
+                        Knob::Evenness,
+                        tone.evenness,
+                        0.0,
+                        voice.evenness
+                    ),
+                ],
+            ]
+            .spacing(10),
+        );
     }
     container(panel).padding(12).style(style::card).into()
 }
 
-/// A sound clip's volume and fades.
-fn clip_sound(clip: &Clip) -> Element<'_, Message> {
-    let max_fade = (clip.duration_us as f32 / 1e6 / 2.0).min(5.0);
-    let fade = |name, us: Micros, adjust: fn(f32) -> Adjust| {
-        setting(
-            name,
-            format!("{:.1} s", us as f32 / 1e6),
-            slider(0.0..=max_fade, us as f32 / 1e6, move |v| {
-                Message::Adjust(adjust(v))
-            })
-            .step(0.1_f32)
-            .on_release(Message::AdjustDone)
-            .into(),
-        )
+fn clip_sound(clip: &Clip, track: Uuid, drawing: bool) -> Element<'_, Message> {
+    let target = ClipRef {
+        track,
+        clip: clip.id,
     };
     column![
         setting(
@@ -5416,8 +5415,30 @@ fn clip_sound(clip: &Clip) -> Element<'_, Message> {
             .on_release(Message::AdjustDone)
             .into(),
         ),
-        fade("Fade in", clip.fade_in_us, Adjust::FadeIn),
-        fade("Fade out", clip.fade_out_us, Adjust::FadeOut),
+        row![
+            button(
+                text(if drawing {
+                    "Done drawing"
+                } else {
+                    "Draw volume"
+                })
+                .size(12)
+            )
+            .style(style::nav(drawing))
+            .on_press(Message::DrawGain((!drawing).then_some(clip.id))),
+            button(text("Reset").size(12))
+                .style(style::nav(false))
+                .on_press_maybe(
+                    (!clip.automation.is_empty() || clip.fade_in_us + clip.fade_out_us > 0)
+                        .then(|| Message::Timeline(Gesture::Gain(target, Vec::new())))
+                ),
+        ]
+        .spacing(6),
+        style::label(if drawing {
+            "Pull either end inward to fade. Click to add points, drag to adjust, right-click to remove."
+        } else {
+            "Click the waveform, press S to split, then drag either piece."
+        }),
     ]
     .spacing(14)
     .into()

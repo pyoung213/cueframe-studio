@@ -89,6 +89,15 @@ pub enum Command {
         #[serde(default)]
         color: Option<crate::ClipColor>,
     },
+    DeEss {
+        track: Uuid,
+        amount: f32,
+    },
+    Automation {
+        track: Uuid,
+        clip: Uuid,
+        points: Vec<crate::GainPoint>,
+    },
     Fades {
         track: Uuid,
         clip: Uuid,
@@ -578,6 +587,22 @@ impl Project {
             }
             Command::Reframe { aspect, sources } => self.reframe(aspect, &sources)?,
             Command::Dub { language } => self.make_dub(&language)?,
+            Command::DeEss { track, amount } => {
+                let lane = self.track_mut(track)?;
+                lane.check_de_ess(amount)?;
+                lane.de_ess = amount;
+            }
+            Command::Automation {
+                track,
+                clip,
+                points,
+            } => {
+                crate::envelope::validate_points(&points)?;
+                let target = self.audio_clip_mut(track, clip)?;
+                target.automation = points;
+                target.fade_in_us = 0;
+                target.fade_out_us = 0;
+            }
             Command::Fades {
                 track,
                 clip,
@@ -586,6 +611,7 @@ impl Project {
             } => {
                 let target = self.audio_clip_mut(track, clip)?;
                 target.check_fades(fade_in_us, fade_out_us)?;
+                target.automation.clear();
                 target.fade_in_us = fade_in_us;
                 target.fade_out_us = fade_out_us;
             }

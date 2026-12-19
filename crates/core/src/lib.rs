@@ -17,6 +17,7 @@ pub use fit::FitPlan;
 mod cast;
 pub mod changes;
 mod command;
+mod envelope;
 mod highlight;
 pub mod issues;
 mod link;
@@ -31,6 +32,7 @@ mod scene;
 pub mod spoken;
 pub mod suggest;
 mod tone;
+pub use envelope::{GainPoint, gain_at};
 pub mod transition;
 
 pub use cast::{Speaker, Turn, TurnTiming};
@@ -42,7 +44,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 23;
+pub const SCHEMA_VERSION: u32 = 24;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -192,6 +194,8 @@ pub struct Clip {
     pub fade_in_us: Micros,
     #[serde(default)]
     pub fade_out_us: Micros,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<GainPoint>,
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
@@ -274,6 +278,7 @@ impl Clip {
             source_in_us,
             duration_us,
             gain_db: 0.0,
+            automation: Vec::new(),
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
@@ -320,6 +325,7 @@ impl Clip {
             return invalid("A clip label needs 1 to 60 characters.");
         }
         command::check_gain(self.gain_db)?;
+        envelope::validate_points(&self.automation)?;
         self.check_fades(self.fade_in_us, self.fade_out_us)?;
         self.performance
             .as_ref()
@@ -341,6 +347,8 @@ pub struct Track {
     /// The track's sound, as a few simple knobs.
     #[serde(default)]
     pub tone: Tone,
+    #[serde(default)]
+    pub de_ess: f32,
     /// An advanced preset and stage order used instead of the tone knobs (schema 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
@@ -356,6 +364,15 @@ pub struct Track {
 pub const DUCK_RANGE_DB: std::ops::RangeInclusive<f32> = -30.0..=-3.0;
 
 impl Track {
+    fn check_de_ess(&self, amount: f32) -> Result<(), EditError> {
+        if !(0.0..=1.0).contains(&amount)
+            || (amount != 0.0 && !matches!(self.kind, TrackKind::Narration | TrackKind::Recording))
+        {
+            return invalid("De-essing requires a voice track and an amount from 0 to 1.");
+        }
+        Ok(())
+    }
+
     /// Audible dialogue: narration and recordings that are not muted. Only these duck music.
     pub fn keys_ducking(&self) -> bool {
         matches!(self.kind, TrackKind::Narration | TrackKind::Recording) && !self.muted
@@ -369,6 +386,7 @@ impl Track {
             speaker_id: None,
             muted: false,
             gain_db: 0.0,
+            de_ess: 0.0,
             tone: match kind {
                 TrackKind::Narration | TrackKind::Recording => Tone::VOICE,
                 TrackKind::Video | TrackKind::Music => Tone::default(),
@@ -429,6 +447,7 @@ impl Track {
         }
         command::check_gain(self.gain_db)?;
         self.tone.validate()?;
+        self.check_de_ess(self.de_ess)?;
         if let Some(effects) = &self.effects {
             if self.kind.media() != Media::Audio {
                 return invalid("Effects are only available on sound tracks.");
