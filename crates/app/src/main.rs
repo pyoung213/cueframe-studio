@@ -26,6 +26,7 @@ use cueframe_core::Parameter;
 use icon::Icon;
 mod knob;
 mod layout;
+mod library;
 mod mcp;
 mod media;
 mod mixer;
@@ -324,6 +325,7 @@ struct Studio {
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
     /// The window's width, to decide which side panels fit.
+    library: library::Library,
     widths: layout::Widths,
     resizing: Option<layout::Side>,
     window_width: f32,
@@ -359,6 +361,7 @@ enum Message {
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
     Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
     FrameDecoded(Look, Result<Arc<video::Frame>, String>),
+    Library(library::Action),
     Import,
     Imported(Vec<Imported>),
     Add(Uuid, TrackKind),
@@ -552,6 +555,7 @@ impl Studio {
             suggesting: false,
             preview_until: None,
             story_open: true,
+            library: library::Library::default(),
             widths: layout::Widths::default(),
             resizing: None,
             window_width: 1440.0,
@@ -597,6 +601,12 @@ impl Studio {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Window(window::Event::FileDropped(path)) => {
+                    Some(Message::Library(library::Action::Import(vec![path])))
+                }
+                _ => None,
+            }),
             window::close_requests().map(|_| Message::Close),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
             // Escape and the palette shortcut work even while a text field has focus.
@@ -604,6 +614,19 @@ impl Studio {
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
+        if self.library.dragging.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, status, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) if status == iced::event::Status::Ignored => {
+                    Some(Message::Library(library::Action::End))
+                }
+                iced::Event::Window(window::Event::Unfocused) => {
+                    Some(Message::Library(library::Action::End))
+                }
+                _ => None,
+            }));
+        }
         if self.resizing.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
@@ -635,7 +658,7 @@ impl Studio {
                 _ => None,
             }));
         }
-        if self.voices.playing || self.narration.playing {
+        if self.voices.playing || self.narration.playing || self.library.preview.is_some() {
             subscriptions.push(
                 iced::time::every(Duration::from_millis(100)).map(|_| Message::VoicePlayback),
             );
@@ -780,9 +803,10 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
-            Message::Import => return self.import(),
+            Message::Library(action) => return self.library_action(action),
+            Message::Import => return Self::import(),
             Message::Imported(results) => {
-                let mut failed = None;
+                let mut failed = Vec::new();
                 let mut decoded = Vec::new();
                 self.edit(|project| {
                     for result in results {
@@ -794,14 +818,18 @@ impl Studio {
                             }
                             Ok(())
                         });
-                        failed = added.err().or(failed.take());
+                        if let Err(error) = added {
+                            failed.push(error);
+                        }
                     }
                     Ok(())
                 });
                 self.audio.extend(decoded);
-                if failed.is_some() {
-                    self.notice = failed;
+                if !failed.is_empty() {
+                    self.notice = Some(failed.join(" · "));
+                    self.library.failures.extend(failed);
                 }
+                return self.load_audio();
             }
             Message::Add(asset, kind) => self.add_to_timeline(asset, kind),
             Message::PlayPause => {
@@ -1388,40 +1416,39 @@ impl Studio {
         )
     }
 
-    fn import(&self) -> Task<Message> {
-        let dir = self.session.dir().to_path_buf();
+    fn import() -> Task<Message> {
         Task::perform(
-            async move {
-                let Some(files) = rfd::AsyncFileDialog::new()
+            async {
+                rfd::AsyncFileDialog::new()
                     .set_title("Import sound or pictures")
                     .add_filter("Sound and pictures", &store::accepted_extensions())
                     .pick_files()
                     .await
-                else {
-                    return Vec::new();
-                };
-                let paths: Vec<PathBuf> = files.iter().map(|f| f.path().to_path_buf()).collect();
-                tokio::task::spawn_blocking(move || {
-                    paths
-                        .iter()
-                        .map(|path| {
-                            store::import(&dir, path).map(|assets| {
-                                assets
-                                    .into_iter()
-                                    .map(|(asset, pcm)| (asset, pcm.map(Arc::new)))
-                                    .collect()
-                            })
-                        })
-                        .collect()
-                })
-                .await
-                .unwrap_or_default()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|file| file.path().to_path_buf())
+                    .collect()
             },
-            Message::Imported,
+            |paths| Message::Library(library::Action::Import(paths)),
         )
     }
 
     fn voice_playback(&mut self) -> Task<Message> {
+        self.preview_tick();
+        if let Some(id) = self.library.preview
+            && self
+                .session
+                .project()
+                .asset(id)
+                .is_some_and(|a| a.kind == AssetKind::Audio)
+            && self
+                .speaker
+                .as_ref()
+                .and_then(|s| s.preview.as_ref())
+                .is_none_or(rodio::Player::empty)
+        {
+            self.stop_asset();
+        }
         if self.narration.playing {
             self.narration.playing = self
                 .speaker
@@ -1574,6 +1601,8 @@ impl Studio {
     }
 
     fn navigate(&mut self, page: Page) {
+        self.stop_asset();
+        self.library.dragging = None;
         self.header_drag = None;
         self.commit_name();
         self.voices.stop_loop();
@@ -1975,6 +2004,8 @@ impl Studio {
         self.rename = None;
         self.delivery = None;
         self.sound_check = None;
+        self.stop_asset();
+        self.library = library::Library::default();
         self.session.open(dir, project);
         self.agents.jobs_mut().cancel_all();
         self.solo = None;
@@ -2088,6 +2119,27 @@ impl Studio {
                     wanted.push((id, pts));
                 }
             }
+        }
+        if self.page == Page::Media {
+            if let Some(id) = self.library.preview
+                && self.videos.contains_key(&id)
+            {
+                wanted.insert(0, (id, self.library.frame));
+            }
+            let posters = self
+                .session
+                .project()
+                .assets
+                .iter()
+                .filter(|asset| {
+                    asset.kind == AssetKind::Video
+                        && self.library.matches(asset)
+                        && self.videos.contains_key(&asset.id)
+                })
+                .map(|asset| (asset.id, 0))
+                .take(thumbs::CAPACITY / 2);
+            wanted.extend(posters);
+            wanted.truncate(thumbs::CAPACITY);
         }
         self.thumbs.touch(&wanted);
         if self.thumbs.decoding.is_some() {
@@ -2355,6 +2407,7 @@ impl Studio {
                 self.set_curve(target, Parameter::Volume, points);
             }
             Gesture::Gain(target, points) => self.set_curve(target, self.parameter, points),
+            Gesture::PlaceAsset(id, lane, start) => self.drop_asset(id, lane, start),
             Gesture::Select(clip, time) => {
                 if let Some(at) = time {
                     self.seek(at);
@@ -3621,6 +3674,7 @@ impl Studio {
     }
 
     fn add_to_timeline(&mut self, asset: Uuid, kind: TrackKind) {
+        self.stop_asset();
         let Some(found) = self.session.project().asset(asset).cloned() else {
             return;
         };
@@ -4641,6 +4695,7 @@ impl Studio {
 
     fn timeline(&self) -> Element<'_, Message> {
         let program = Timeline {
+            dragging_asset: self.library.dragging,
             parameter: self.parameter,
             drawing: self.drawing.filter(|id| {
                 self.review.is_none() && self.selected.is_some_and(|selected| selected.clip == *id)
@@ -4801,6 +4856,18 @@ impl Studio {
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
+        if self.page == Page::Media
+            && let Some(asset) = self
+                .library
+                .preview
+                .and_then(|id| self.session.project().asset(id))
+        {
+            return container(self.poster(asset))
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .padding(20)
+                .into();
+        }
         let shot = compose::shot_at(
             self.shown(),
             &self.videos,
@@ -5781,7 +5848,7 @@ impl Studio {
     fn media(&self) -> Element<'_, Message> {
         let header = column![
             text("Media").size(22).font(style::BOLD),
-            style::label("Imported files are copied into this project."),
+            style::label("Drag to a track or press Enter to add the first match."),
             row![
                 button(text("Import…").size(13))
                     .padding([8, 16])
@@ -5799,90 +5866,13 @@ impl Studio {
             .wrap()
         ]
         .spacing(8);
-        let cards = self
-            .session
-            .project()
-            .assets
-            .iter()
-            .fold(row![].spacing(12), |r, asset| {
-                r.push(self.media_card(asset))
-            });
-        let body: Element<'_, Message> = if self.session.project().assets.is_empty() {
-            center(
-                column![
-                    text("No media yet").size(15),
-                    style::label("Import music, voice recordings, screenshots or pictures."),
-                ]
-                .spacing(6)
-                .align_x(Alignment::Center),
-            )
-            .into()
-        } else {
-            scrollable(cards.wrap().vertical_spacing(12))
-                .height(Length::Fill)
-                .into()
-        };
-        container(column![header, body].spacing(20))
-            .padding(28)
+        container(column![header, self.library_rows()].spacing(10))
+            .padding(18)
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     }
 
-    fn media_card<'a>(&'a self, asset: &'a cueframe_core::Asset) -> Element<'a, Message> {
-        let thumb: Element<'_, Message> = match asset.kind {
-            AssetKind::Image => image(store::media_path(self.session.dir(), asset))
-                .content_fit(iced::ContentFit::Cover)
-                .width(Length::Fill)
-                .height(110)
-                .into(),
-            AssetKind::Audio => center(text("♪").size(30).color(style::ACCENT))
-                .height(110)
-                .into(),
-            AssetKind::Video => center(text("▶").size(30).color(style::ACCENT))
-                .height(110)
-                .into(),
-        };
-        let add = |label, kind| {
-            button(text(label).size(11))
-                .padding([3, 8])
-                .style(style::chip(false))
-                .on_press(Message::Add(asset.id, kind))
-        };
-        let targets: Element<'_, Message> = match asset.kind {
-            AssetKind::Image | AssetKind::Video => row![add("Video", TrackKind::Video)].into(),
-            AssetKind::Audio => row![
-                add("Music", TrackKind::Music),
-                add("Narration", TrackKind::Narration),
-                add("My Voice", TrackKind::Recording),
-            ]
-            .spacing(4)
-            .into(),
-        };
-        let length = asset
-            .duration_us
-            .map_or_else(|| "Picture".to_owned(), style::time);
-        container(
-            column![
-                container(thumb).style(|_| container::Style {
-                    background: Some(Background::Color(style::PANEL)),
-                    border: Border::default().rounded(8),
-                    ..container::Style::default()
-                }),
-                text(&asset.name).size(13).font(style::BOLD),
-                style::label(length),
-                style::label("Add to"),
-                targets,
-            ]
-            .spacing(6),
-        )
-        .padding(10)
-        .width(230)
-        .style(style::card)
-        .into()
-    }
-
-    /// The open project's cuts: open, remove or fork one under a new name.
     fn cuts_view(&self) -> Element<'_, Message> {
         let open = self.session.project().id;
         let cut_list = self.cuts.iter().fold(column![].spacing(6), |c, cut| {

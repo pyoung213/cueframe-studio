@@ -68,6 +68,7 @@ pub struct ClipRef {
 
 #[derive(Clone, Debug)]
 pub enum Gesture {
+    PlaceAsset(Uuid, Uuid, Micros),
     Select(ClipRef, Option<Micros>),
     Gain(ClipRef, Vec<GainPoint>),
     /// A fade dragged by its handles: the clip's whole new volume curve.
@@ -97,6 +98,7 @@ pub enum Gesture {
 }
 
 pub struct Timeline<'a> {
+    pub dragging_asset: Option<Uuid>,
     pub dialogue: &'a crate::dialogue::Queue,
     pub project: &'a Project,
     pub audio: &'a Audio,
@@ -284,6 +286,31 @@ impl Timeline<'_> {
         }
         state.gain = Some(drag);
         Some(canvas::Action::request_redraw().and_capture())
+    }
+
+    fn drop_event(
+        &self,
+        id: Uuid,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Gesture>> {
+        let point = cursor.position_in(bounds)?;
+        let lane = self.lane_at(point.y)?;
+        match event {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => Some(
+                canvas::Action::publish(Gesture::PlaceAsset(
+                    id,
+                    self.project.tracks[lane].id,
+                    self.us(point.x),
+                ))
+                .and_capture(),
+            ),
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+                Some(canvas::Action::request_redraw())
+            }
+            _ => None,
+        }
     }
 
     fn press_clip(&self, state: &mut State, at: Point) -> Option<canvas::Action<Gesture>> {
@@ -736,6 +763,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Gesture>> {
+        if let Some(id) = self.dragging_asset {
+            return self.drop_event(id, event, bounds, cursor);
+        }
         match event {
             Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.alt = modifiers.alt();
@@ -898,6 +928,28 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 .find(|clip| clip.id == target.clip)
         {
             self.hover_name(&mut frame, clip, at);
+        }
+        if let Some(asset) = self.dragging_asset.and_then(|id| self.project.asset(id))
+            && let Some(at) = cursor.position_in(bounds)
+            && let Some(lane) = self.lane_at(at.y)
+        {
+            let track = &self.project.tracks[lane];
+            let time = self.us(at.x);
+            let valid = crate::library::compatible(self.project, asset, track.id, time);
+            let top = self.lane_top(lane);
+            let color = if valid { style::ACCENT } else { style::DANGER };
+            frame.fill_rectangle(Point::new(at.x, top), Size::new(3., LANE_H), color);
+            frame.fill_text(Text {
+                content: if valid {
+                    format!("{} · {}", track.name, style::time(time))
+                } else {
+                    "Unavailable".into()
+                },
+                position: Point::new(at.x + 6., top + 8.),
+                size: 13.into(),
+                color,
+                ..Text::default()
+            });
         }
         vec![frame.into_geometry()]
     }
@@ -1248,6 +1300,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         )
         .unwrap();
     let timeline = Timeline {
+        dragging_asset: None,
         dialogue: &crate::dialogue::Queue::default(),
         project: &project,
         audio: &Audio::default(),
@@ -1278,6 +1331,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
     }
 
     let timeline = Timeline {
+        dragging_asset: None,
         parameter: Parameter::Pan,
         ..timeline
     };
@@ -1303,6 +1357,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
     let clip = &mut bent_project.tracks[1].clips[0];
     clip.fade_in_us = 1_000_000;
     let timeline = Timeline {
+        dragging_asset: None,
         project: &bent_project,
         parameter: Parameter::Volume,
         ..timeline
