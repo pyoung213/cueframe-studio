@@ -2,6 +2,7 @@
 //! on Narration, Music and My Voice, mixed live through each voice track's hidden tone chain;
 //! narration written, directed and voiced in the app by a voice engine that runs out of sight.
 
+mod about;
 mod audition;
 mod burn;
 mod candidates;
@@ -127,6 +128,13 @@ fn beside_lanes(content: Element<'_, Message>) -> container::Container<'_, Messa
 }
 
 fn main() -> iced::Result {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--about")
+    {
+        println!("{}", about::describe());
+        return Ok(());
+    }
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--portal-record")) {
         if let Some(file) = std::env::args_os().nth(2) {
@@ -167,6 +175,7 @@ enum Section {
     Captions,
     Tools,
     Engine,
+    About,
 }
 
 /// On-device speech recognition's model.
@@ -375,6 +384,7 @@ struct Studio {
     saving: saving::Saving,
     missing: missing::Missing,
     start: start::Start,
+    about: about::About,
     projects: Vec<store::Listed>,
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
@@ -519,6 +529,9 @@ enum Message {
     Saving(saving::Action),
     Missing(missing::Action),
     Start(start::Action),
+    About(about::Action),
+    /// Quit, then open the copy installed over this one.
+    Relaunch,
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -664,6 +677,7 @@ impl Studio {
             saving: saving::Saving::default(),
             missing: missing::Missing::default(),
             start: start::Start::default(),
+            about: about::About::default(),
             projects: Vec::new(),
             new_title: String::new(),
             checkpoints: Vec::new(),
@@ -755,6 +769,10 @@ impl Studio {
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             iced::event::listen_with(|event, _, _| start::dropped(&event)),
+            iced::event::listen_with(|event, _, _| {
+                let back = matches!(event, iced::Event::Window(window::Event::Focused));
+                back.then_some(Message::About(about::Action::Look))
+            }),
             window::close_requests().map(|_| Message::Close),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
             // Escape and the palette shortcut work even while a text field has focus.
@@ -1178,6 +1196,8 @@ impl Studio {
             }
             Message::Export => return self.open_delivery(),
             Message::Missing(action) => return self.missing_action(action),
+            Message::About(action) => return self.about_action(action),
+            Message::Relaunch => return self.relaunch(),
             Message::Start(action) => return self.start_action(action),
             Message::Saving(action) => return self.saving_action(action),
             Message::Captions(action) => self.caption_action(action),
@@ -2307,6 +2327,7 @@ impl Studio {
 
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
         self.stop();
+        self.take = None;
         self.dialogue = dialogue::Queue::default();
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
@@ -4783,6 +4804,7 @@ impl Studio {
             header = header.push(self.draft_bar());
         }
         header = header.extend(self.unsaved_view());
+        header = header.extend(self.update_view());
         container(header)
             .padding([8, 16])
             .width(Length::Fill)
@@ -5702,6 +5724,7 @@ impl Studio {
             (Section::Captions, "Captions"),
             (Section::Tools, "Tools"),
             (Section::Engine, "Voice engine"),
+            (Section::About, "About"),
         ]
         .into_iter()
         .fold(row![].spacing(10), |tabs, (target, label)| {
@@ -5721,6 +5744,7 @@ impl Studio {
                 self.brand_view(),
                 self.status_view()
             ],
+            Section::About => column![self.about_view()],
             Section::Captions => column![self.captions_settings()],
             Section::Tools => column![
                 self.dub_view(),

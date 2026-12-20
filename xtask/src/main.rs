@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 mod check;
+mod install;
 mod licenses;
 mod setup;
 mod stt;
@@ -21,6 +22,13 @@ struct Cli {
 enum Task {
     #[command(about = "Run Cueframe Studio; it starts the voice engine itself")]
     App,
+    #[command(
+        about = "Build the Mac app and put it in your Applications folder, the one copy to open"
+    )]
+    Install {
+        #[arg(long, help = "Another folder to put it in")]
+        to: Option<PathBuf>,
+    },
     #[command(about = "Create the voice engine's Python environment and build the cueframe tool")]
     Setup,
     #[command(
@@ -69,6 +77,7 @@ fn main() -> Result<()> {
                 &["run", "--quiet", "--package", "cueframe-studio"],
             ))
         }
+        Task::Install { to } => install::install(to),
         Task::Setup => setup::all(),
         Task::Voice => {
             setup::require_venv()?;

@@ -275,6 +275,14 @@ fn captioning(size: Size) -> Desk {
     desk
 }
 
+/// About, with a newer build installed over the running one.
+fn about() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    desk.studio.pretend_installed();
+    desk.studio.page = crate::Page::Settings(crate::Section::About);
+    desk
+}
+
 /// The open project with a portrait cut and two checkpoints, and others to open.
 fn projects() -> Desk {
     use crate::store::{Checkpoint, Cut, Listed};
@@ -380,13 +388,14 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 12] = [
+const MADE: [Made; 13] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
     ("missing", missing),
     ("commands", commands),
     ("projects", projects),
+    ("about", about),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),

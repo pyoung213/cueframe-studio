@@ -223,6 +223,8 @@ session's history, and checkpoints are the person's named versions. `saving.rs` 
 switch while the last save has failed, after trying once more. Save a copy makes a separate project
 of the cut and its media.
 
+**Build identity.** `cargo x install` (`xtask/src/install.rs`) compiles the build number (commit count), revision and time into Studio and writes the same facts to the bundle's Info.plist, with the project format it reads. `about.rs` compares the two when the window gets focus. A missing, incomplete or older-format copy is explained and never opened. Relaunch first runs the installed copy with `--about`, then goes through the same hold as quitting (`saving.rs`: unsaved changes, an unplaced take, a running export), and a small shell waits for this process to end before opening the app, so two copies never share a project or the voice engine. Nothing is downloaded or replaced by the app itself.
+
 **Starting.** `start.rs` has the Projects page and an empty project's first steps, shown while no clip is on any track. `store::open` goes back to the cut named in the project's `.active-cut`, written by `remember`, and to the main cut without it. The list reads only each project's JSON and `cache/cover.png`, a 320-pixel copy of the first preview picture seen after opening, and never its media. Creating a project while the open one is untouched names that one instead of adding an empty folder.
 
 **Checkpoints.** The Projects page saves a named checkpoint of the open project to

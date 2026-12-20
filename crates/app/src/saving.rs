@@ -42,6 +42,7 @@ fn leaves(message: &Message) -> bool {
     matches!(
         message,
         Message::Close
+            | Message::Relaunch
             | Message::OpenProject(_)
             | Message::CreateProject
             | Message::OpenCut(_)
@@ -63,10 +64,25 @@ impl Studio {
         if self.session.saved().is_err() {
             self.session.retry_save();
         }
-        let safe =
+        let risk = self.risk(message);
+        self.saving.held = risk.map(|_| Box::new(message.clone()));
+        risk.is_some()
+    }
+
+    /// What going on would lose.
+    fn risk(&self, message: &Message) -> Option<&'static str> {
+        let ends = matches!(message, Message::Close | Message::Relaunch);
+        let saved =
             self.session.saved().is_ok() || self.saving.copied == Some(self.session.revision());
-        self.saving.held = (!safe).then(|| Box::new(message.clone()));
-        !safe
+        if !saved {
+            Some("lose your latest changes")
+        } else if self.take.is_some() {
+            Some("lose the take you haven't placed")
+        } else if ends && self.delivery.running() {
+            Some("stop the export")
+        } else {
+            None
+        }
     }
 
     pub fn saving_action(&mut self, action: Action) -> Task<Message> {
@@ -181,25 +197,34 @@ impl Studio {
 
     /// Why the last save failed and the ways out, until it works.
     pub fn unsaved_view(&self) -> Option<Element<'_, Message>> {
-        let problem = self.session.saved().as_ref().err()?;
+        let problem = self.session.saved().as_ref().err();
+        let held = self.saving.held.as_ref();
+        let risk = held.and_then(|held| Some((held, self.risk(held)?)));
+        if problem.is_none() && risk.is_none() {
+            return None;
+        }
         let small = |name, look: fn(&iced::Theme, button::Status) -> button::Style, action| {
             button(text(name).size(12))
                 .style(look)
                 .on_press(Message::Saving(action))
         };
-        let mut actions = row![
-            small("Try again", style::primary, Action::Retry),
-            small("Save a copy…", style::ghost, Action::Copy),
-        ]
-        .spacing(6);
-        let mut said = problem.clone();
-        if let Some(held) = &self.saving.held {
-            let (leave, what) = if matches!(**held, Message::Close) {
-                ("Quit without saving", "Quitting")
-            } else {
-                ("Leave without saving", "Leaving")
+        let mut actions = row![].spacing(6);
+        let mut said = String::new();
+        if let Some(problem) = problem {
+            said = format!("{}. ", problem.trim_end_matches('.'));
+            actions = actions
+                .push(small("Try again", style::primary, Action::Retry))
+                .push(small("Save a copy…", style::ghost, Action::Copy));
+        }
+        if let Some((held, loss)) = risk {
+            let ends = matches!(**held, Message::Close | Message::Relaunch);
+            let (leave, what) = match (ends, problem) {
+                (true, Some(_)) => ("Quit without saving", "Quitting"),
+                (true, None) => ("Quit anyway", "Quitting"),
+                (false, Some(_)) => ("Leave without saving", "Leaving"),
+                (false, None) => ("Leave anyway", "Leaving"),
             };
-            said = format!("{problem}. {what} now would lose your latest changes.");
+            said = format!("{said}{what} now would {loss}.");
             actions = actions
                 .push(small(leave, style::ghost, Action::Leave))
                 .push(small("Stay", style::ghost, Action::Stay));
