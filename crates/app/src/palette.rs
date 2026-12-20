@@ -44,6 +44,7 @@ pub enum Act {
     Narration,
     Voices,
     CheckSound,
+    Captions,
     Deselect,
     Projects,
 }
@@ -325,6 +326,12 @@ pub const ACTIONS: &[Entry] = &[
         act: Act::CheckSound,
         name: "Check sound",
         also: "loudness lufs clipping analyze",
+        keys: None,
+    },
+    Entry {
+        act: Act::Captions,
+        name: "Edit captions",
+        also: "subtitles words text srt",
         keys: None,
     },
     Entry {

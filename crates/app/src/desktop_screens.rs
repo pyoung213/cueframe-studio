@@ -235,6 +235,46 @@ fn delivering(size: Size) -> Desk {
     desk
 }
 
+/// A corrected caption being edited over the northern lights, with a correction left over.
+fn captioning(size: Size) -> Desk {
+    let mut project = desk::caption_cut();
+    let cues = project.captions().0;
+    let mut gone = cues[1].key;
+    gone.words += 1;
+    for (key, text) in [
+        (cues[1].key, "The sky is waking up."),
+        (gone, "Just waking up now."),
+    ] {
+        let text = Some(text.to_owned());
+        project
+            .apply(cueframe_core::Command::CaptionText { key, text })
+            .unwrap();
+    }
+    let mut desk = Desk::new(project, size);
+    desk.studio.speech = SpeechModel::Installed;
+    desk.apply(vec![
+        Message::Captions(captions::Action::Open),
+        Message::Seek(15 * S),
+    ]);
+    // A made-up evening sky under the real caption.
+    let (width, height) = (960, 540);
+    let sky = |y: u32| [12, (30 + y / 12) as u8, (52 + y / 9) as u8, 255];
+    let mut frame = video::Frame {
+        width,
+        height,
+        rgba: (0..height)
+            .flat_map(|y| sky(y).repeat(width as usize))
+            .collect(),
+    };
+    let (text, style) = desk.studio.preview_caption().unwrap();
+    burn::caption(&mut frame, &text, style, None);
+    let shot = compose::Shot::Empty;
+    let look = (shot, Some((text, style)), (None, [0; 3]), (width, height));
+    let handle = iced::widget::image::Handle::from_rgba(width, height, frame.rgba);
+    desk.studio.frame = Some((look, handle));
+    desk
+}
+
 /// The export line, while the file is made or when its place can't be written.
 fn exporting(failed: bool) -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
@@ -251,9 +291,11 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 6] = [
+const MADE: [Made; 8] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
+    ("captions", || captioning(Size::new(1440.0, 900.0))),
+    ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),
     ("export-smallest", || delivering(layout::SMALLEST)),
     ("export-running", || exporting(false)),

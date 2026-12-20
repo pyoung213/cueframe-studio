@@ -147,6 +147,7 @@ pub enum Action {
     Edit(Command),
     /// Select a scene and seek to its start.
     Scene(Uuid, Micros),
+    Captions,
     Close,
 }
 
@@ -233,13 +234,7 @@ pub fn view<'a>(
     }
     container(
         column![
-            row![
-                style::heading("Story"),
-                iced::widget::Space::new().width(Length::Fill),
-                button(text("Hide").size(12))
-                    .style(style::nav(false))
-                    .on_press(Action::Close),
-            ],
+            header(),
             scrollable(body)
                 .direction(scrollable::Direction::Vertical(
                     scrollable::Scrollbar::new()
@@ -255,6 +250,21 @@ pub fn view<'a>(
     .width(Length::Fill)
     .height(Length::Fill)
     .style(style::panel)
+    .into()
+}
+
+/// The panel's name and what it opens.
+fn header() -> Element<'static, Action> {
+    row![
+        style::heading("Story"),
+        iced::widget::Space::new().width(Length::Fill),
+        button(text("Captions").size(12))
+            .style(style::nav(false))
+            .on_press(Action::Captions),
+        button(text("Hide").size(12))
+            .style(style::nav(false))
+            .on_press(Action::Close),
+    ]
     .into()
 }
 

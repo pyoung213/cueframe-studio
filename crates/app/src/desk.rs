@@ -519,6 +519,36 @@ pub fn finished_cut() -> Project {
     project
 }
 
+/// [`finished_cut`] with its last line timed, "just" unheard and so estimated: two captions over
+/// the northern lights, and two lines still without any.
+pub fn caption_cut() -> Project {
+    use cueframe_core::align::{Alignment, Heard, align};
+    let mut project = finished_cut();
+    let words = "Look north. The sky is just waking up.";
+    let heard = [
+        ("Look", 600),
+        ("north", 1_000),
+        ("The", 2_200),
+        ("sky", 2_500),
+        ("is", 2_900),
+        ("waking", 3_500),
+        ("up", 3_900),
+    ]
+    .map(|(word, ms)| Heard {
+        word: word.into(),
+        start_us: ms * 1_000,
+        end_us: (ms + 250) * 1_000,
+    });
+    let alignment = Alignment {
+        text: words.into(),
+        fingerprint: "made up".into(),
+        words: align(words, &heard),
+    };
+    let asset = project.tracks[1].clips[2].asset_id;
+    project.set_alignment(asset, alignment).unwrap();
+    project
+}
+
 /// Made-up waveforms and preview picture for [`finished_cut`], so it draws like a real one.
 pub fn dress(desk: &mut Desk) {
     for asset in &desk.studio.session.project().assets {

@@ -294,3 +294,52 @@ fn files_the_dialog_did_not_ask_about_are_asked_about_here() {
     assert!(std::fs::read_to_string(old).unwrap().starts_with("WEBVTT"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn a_corrected_caption_looks_the_same_in_the_preview_and_the_video() {
+    let dir = folder();
+    let mut studio = studio(&dir);
+    let key = studio.session.project().captions().0[0].key;
+    for command in [
+        cueframe_core::Command::CaptionText {
+            key,
+            text: Some("Northern lights,\nover the bay".into()),
+        },
+        cueframe_core::Command::CaptionStyle {
+            style: cueframe_core::captions::Style {
+                burn_in: true,
+                preset: cueframe_core::captions::Preset::Large,
+                ..Default::default()
+            },
+        },
+    ] {
+        studio.command(command);
+    }
+    studio.playhead = 500_000;
+    studio.refresh_captions();
+    let project = studio.session.project().clone();
+    let shot = crate::compose::shot_at(&project, &studio.videos, 500_000).unwrap();
+    let look = |caption| (shot, caption, (None, [0; 3]), (960, 540));
+    let with = look(studio.preview_caption());
+    let preview = crate::draw_look(&with, &project, &dir, &studio.videos).unwrap();
+    let plain = crate::draw_look(&look(None), &project, &dir, &studio.videos).unwrap();
+
+    let path = dir.join("cut.webm");
+    let usual = Choices::usual(&project);
+    assert_eq!(usual.captions, Captions::Burned);
+    pick(&mut studio, usual, &path);
+    finish(&mut studio);
+    let info = video::probe(&path).unwrap();
+    let video = video::frame_at(&path, &info, 500_000, 960).unwrap();
+    assert_eq!((video.width, video.height), (960, 540));
+    let apart = |other: &video::Frame| {
+        let pairs = other.rgba.iter().zip(&video.rgba);
+        pairs.map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / video.rgba.len() as f64
+    };
+    let (same, without) = (apart(&preview), apart(&plain));
+    assert!(
+        same < 3.0 && without > same * 2.0,
+        "{same} with the caption, {without} without"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

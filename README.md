@@ -198,6 +198,8 @@ In the script editor, use Command/Ctrl+1 to write and Command/Ctrl+2 to direct. 
 
 Click the body of a waveform to select and seek. Press S to split, leaving at least 10 ms on each side. Dragging moves the clip without seeking.
 
+Choose **Captions** in Story to edit them over the picture. The preview shows the caption as you type it, in the cut's look: Clean, Boxed or Large, at the bottom or top. **Previous** and **Next** move between captions, and a word in Story goes to its caption. Moving on or closing keeps what you typed, as one undo step each. Captions show here even when the video won't have them. When a line is cut or retaken, its correction stays listed to use again or remove. Lines without timed words are named with a button to time them.
+
 **Export** shows what will be made before you choose where it goes. Pick video (WebM), sound (WAV) or captions (SRT, WebVTT), the whole cut or the part marked with **I** and **O**, the picture size and frame rate, and the full mix or one track. Captions can be off, drawn in the picture, or saved in a file beside the export. Files from a marked part start at zero. Problems that would stop the export are listed with a button that goes to them.
 
 Export honors mutes. Sound check follows the chosen mix while monitor solo stays independent. A line at the bottom follows the file: cancel it, or play it and show it in its folder when it is done. Canceling or failing leaves an earlier file as it was, and trying again keeps your choices. Only a WAV shows its size beforehand; a WebM is made to a quality, not a size.

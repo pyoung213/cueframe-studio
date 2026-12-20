@@ -559,6 +559,13 @@ all call it with the cue `captions::cue_at` finds for that time (cues run from s
 end), so placement and cue boundaries match at every size and orientation. The project inspector
 switches it on and picks the look with the shared `caption_style` command.
 
+**Caption editor.** `captions.rs` takes the inspector's place while open. It edits one cue at a
+time through `caption_text` and `caption_style`, and holds only the words being typed. The preview
+draws them through the same `burn.rs` call as an export, even with burn-in off, and redraws when the
+look changes. A cue says when a word in it has an estimated time; a fingerprint mismatch says the
+audio changed. `Project::untimed_speech` names the takes that can't have captions yet. Reusing a
+stale correction clears it and sets the new one in one batch.
+
 **Edit check.** `Project::issues(missing)` reports, without changing anything: gaps of silence
 and black (≥0.5 s), black under sound when the project has picture, missing media (an asset not
 in the project, or one `store::missing_media` cannot find on disk), narration running past the

@@ -5,6 +5,9 @@
 mod audition;
 mod burn;
 mod candidates;
+#[cfg(test)]
+mod caption_tests;
+mod captions;
 mod capture;
 mod chains;
 mod cleaning;
@@ -273,15 +276,28 @@ fn heard(event: iced::Event, status: iced::event::Status) -> Option<Message> {
     }
 }
 
-/// What the preview shows: the composed shot and the caption burned over it.
-/// What the preview frame shows: the shot, the caption, the caption font and canvas colour, and
+/// What the preview frame shows: the shot, the caption and its look, the caption font and canvas colour, and
 /// the size it is composed at.
 type Look = (
     compose::Shot,
-    Option<String>,
+    Option<(String, cueframe_core::captions::Style)>,
     (Option<String>, [u8; 3]),
     (u32, u32),
 );
+
+/// Composes a preview picture with the same steps as an export.
+fn draw_look(
+    (shot, caption, _, size): &Look,
+    project: &Project,
+    dir: &std::path::Path,
+    videos: &HashMap<Uuid, Arc<video::VideoInfo>>,
+) -> Result<video::Frame, String> {
+    let mut frame = compose::render(shot, project, dir, videos, *size)?;
+    if let Some((text, style)) = caption {
+        burn::caption(&mut frame, text, *style, project.brand.font.as_deref());
+    }
+    Ok(frame)
+}
 
 type Imported = Result<Vec<(cueframe_core::Asset, Option<Arc<Pcm>>)>, String>;
 
@@ -296,6 +312,8 @@ struct Studio {
     decoding: Option<Look>,
     /// Caption cues as of a revision, for burning into the preview.
     preview_cues: (ShownKey, Vec<cueframe_core::captions::Cue>),
+    /// The caption editor, while it is open.
+    captions: Option<captions::Editor>,
     audio: mixer::Audio,
     /// Recordings being listened through for noise and breaths.
     listening: HashSet<Uuid>,
@@ -483,6 +501,7 @@ enum Message {
     ListenTurn(Uuid),
     Export,
     Delivery(delivery::Action),
+    Captions(captions::Action),
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -582,6 +601,7 @@ impl Studio {
             frame: None,
             decoding: None,
             preview_cues: ((u64::MAX, None), Vec::new()),
+            captions: None,
             audio: mixer::Audio::new(),
             listening: HashSet::new(),
             loading: HashSet::new(),
@@ -832,6 +852,9 @@ impl Studio {
             self.check_delivery();
         }
         if previous != self.selected {
+            if self.selected.is_some() {
+                self.caption_action(captions::Action::Close);
+            }
             self.clip_visible = None;
             self.fade_typed = None;
             self.clip_details = false;
@@ -1121,6 +1144,7 @@ impl Studio {
                 }
             }
             Message::Export => return self.open_delivery(),
+            Message::Captions(action) => self.caption_action(action),
             Message::Delivery(action) => return self.delivery_action(action),
             Message::NameFocused(true) => {}
             Message::NewTitle(title) => self.new_title = title,
@@ -1930,6 +1954,7 @@ impl Studio {
             Act::Voices => Message::Page(Page::Voices),
             Act::Projects => Message::Page(Page::Projects),
             Act::CheckSound => Message::CheckSound,
+            Act::Captions => Message::Captions(captions::Action::Open),
             Act::Deselect => Message::Deselect,
             Act::NewScene => {
                 self.new_scene();
@@ -2366,11 +2391,8 @@ impl Studio {
             &self.videos,
             preview_time(self.playhead, self.shown().duration_us()),
         );
-        let style = self.shown().caption_style;
-        if style.burn_in && self.preview_cues.0 != self.shown_key() {
-            self.preview_cues = (self.shown_key(), self.shown().captions().0);
-        }
-        let caption = crate::burn::text_at(&self.preview_cues.1, style, self.playhead);
+        self.refresh_captions();
+        let caption = self.preview_caption();
         let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty || caption.is_some())
         else {
             // Nothing to show here: drop the old picture rather than leave it standing in a gap.
@@ -2397,16 +2419,7 @@ impl Studio {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let mut frame = compose::render(&shot, &project, &dir, &videos, task_look.3)?;
-                    if let Some(text) = &task_look.1 {
-                        crate::burn::caption(
-                            &mut frame,
-                            text,
-                            project.caption_style,
-                            project.brand.font.as_deref(),
-                        );
-                    }
-                    Ok::<_, String>(Arc::new(frame))
+                    draw_look(&task_look, &project, &dir, &videos).map(Arc::new)
                 })
                 .await
                 .map_err(|e| e.to_string())?
@@ -3883,6 +3896,7 @@ impl Studio {
                 }
             }
             Message::Deselect => {
+                self.caption_action(captions::Action::Close);
                 self.group.clear();
                 self.selected = None;
                 self.scene = None;
@@ -3896,6 +3910,13 @@ impl Studio {
 
     fn story_action(&mut self, action: story::Action) -> Task<Message> {
         match action {
+            // While captions are edited, a word or line in Story goes to its caption.
+            story::Action::Jump(_, at) | story::Action::Pick(_, _, at)
+                if self.captions.is_some() =>
+            {
+                self.save_caption();
+                self.seek(at);
+            }
             story::Action::Jump(clip, at) => {
                 self.track_editor = None;
                 self.adding_track = false;
@@ -3959,6 +3980,7 @@ impl Studio {
                     self.selected = None;
                 }
             }
+            story::Action::Captions => self.caption_action(captions::Action::Open),
             story::Action::Close => self.story_open = false,
         }
         Task::none()
@@ -5188,6 +5210,7 @@ impl Studio {
         let inspecting = self.review.is_some()
             || self.take.is_some()
             || self.adding_track
+            || (self.captions.is_some() && self.track_editor.is_none())
             || (inspecting_clip && self.track_editor.is_none())
             || (self.scene.is_some() && self.track_editor.is_none());
         let shown = layout::panels(
@@ -5482,6 +5505,8 @@ impl Studio {
                     ))
                 },
             )
+        } else if let Some(panel) = self.captions_panel() {
+            panel
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
             let mut parts = column![].spacing(14);
             if let Some((at, word)) = self.story_pick.filter(|p| self.selected == Some(p.0))
@@ -5506,6 +5531,8 @@ impl Studio {
         };
         let close_action = if self.track_editor.is_some() || self.adding_track {
             Message::TrackEditor(None)
+        } else if self.captions.is_some() {
+            Message::Captions(captions::Action::Close)
         } else if self
             .selected
             .and_then(|at| self.clip(at))
@@ -5566,7 +5593,7 @@ impl Studio {
                 self.brand_view(),
                 self.status_view()
             ],
-            Section::Captions => column![self.captions_view()],
+            Section::Captions => column![self.captions_settings()],
             Section::Tools => column![
                 self.dub_view(),
                 self.sound_check_view(),
@@ -5832,72 +5859,6 @@ impl Studio {
             );
         }
         panel.into()
-    }
-
-    /// Burned-in captions: on or off, a preset and a position, each one shared command.
-    fn captions_view(&self) -> Element<'_, Message> {
-        use cueframe_core::captions::{Position, Preset};
-        let style = self.session.project().caption_style;
-        let set = move |style| Message::TrackCommand(Command::CaptionStyle { style });
-        let chip = |label: &'static str, active: bool, message: Message| {
-            button(text(label).size(12))
-                .style(style::chip(active))
-                .on_press(message)
-        };
-        let mut panel = column![
-            row![
-                text("Captions").size(14).font(style::BOLD),
-                Space::new().width(Length::Fill),
-                chip(
-                    if style.burn_in {
-                        "Shown in video"
-                    } else {
-                        "Off"
-                    },
-                    style.burn_in,
-                    set(cueframe_core::captions::Style {
-                        burn_in: !style.burn_in,
-                        ..style
-                    }),
-                ),
-            ]
-            .align_y(Alignment::Center)
-        ]
-        .spacing(6);
-        if style.burn_in {
-            panel = panel
-                .push(
-                    [
-                        ("Clean", Preset::Clean),
-                        ("Boxed", Preset::Boxed),
-                        ("Large", Preset::Large),
-                    ]
-                    .into_iter()
-                    .fold(row![].spacing(4), |row, (label, preset)| {
-                        row.push(chip(
-                            label,
-                            style.preset == preset,
-                            set(cueframe_core::captions::Style { preset, ..style }),
-                        ))
-                    }),
-                )
-                .push(
-                    [("Bottom", Position::Bottom), ("Top", Position::Top)]
-                        .into_iter()
-                        .fold(row![].spacing(4), |row, (label, position)| {
-                            row.push(chip(
-                                label,
-                                style.position == position,
-                                set(cueframe_core::captions::Style { position, ..style }),
-                            ))
-                        }),
-                );
-        }
-        panel
-            .push(style::label(
-                "Made from timed words. Export as SRT or WebVTT from Export.",
-            ))
-            .into()
     }
 
     /// The whole mix's loudness, peak, clipping and pauses, each time a button that seeks there.

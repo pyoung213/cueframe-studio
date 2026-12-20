@@ -83,6 +83,8 @@ pub struct Cue {
     /// Lines separated by `\n`.
     pub text: String,
     pub corrected: bool,
+    /// Some of its words have estimated times.
+    pub estimated: bool,
 }
 
 struct Placed {
@@ -94,6 +96,7 @@ struct Placed {
     end_us: Micros,
     shown: String,
     sentence_end: bool,
+    heard: bool,
 }
 
 fn opening(c: char) -> bool {
@@ -194,6 +197,7 @@ impl Project {
                         .map(|s| s.name.clone()),
                     text: correction.map_or_else(|| wrap(&shown).join("\n"), |c| c.text.clone()),
                     corrected: correction.is_some(),
+                    estimated: group.iter().any(|word| !word.heard),
                 }
             })
             .collect();
@@ -203,6 +207,23 @@ impl Project {
             .filter(|c| !used.contains(&c.key))
             .collect();
         (cues, stale)
+    }
+
+    /// Takes heard on the speech tracks that have no timed words, so no captions, in time order.
+    pub fn untimed_speech(&self) -> Vec<Uuid> {
+        let speech = |t: &&crate::Track| {
+            matches!(t.kind, TrackKind::Narration | TrackKind::Recording) && !t.muted
+        };
+        let tracks = self.tracks.iter().filter(speech);
+        let mut clips: Vec<_> = tracks
+            .flat_map(|t| &t.clips)
+            .filter(|clip| self.spoken(clip).is_none())
+            .map(|clip| (clip.start_us, clip.asset_id))
+            .collect();
+        clips.sort_unstable();
+        let mut seen = std::collections::HashSet::new();
+        clips.retain(|(_, asset)| seen.insert(*asset));
+        clips.into_iter().map(|(_, asset)| asset).collect()
     }
 
     /// Every word of every audible speech clip, with the punctuation shown around it, in time
@@ -251,6 +272,7 @@ impl Project {
                         end: word.end,
                         start_us: word.start_us,
                         end_us: word.end_us,
+                        heard: word.heard,
                         sentence_end: trail
                             .chars()
                             .any(|c| matches!(c, '.' | '!' | '?' | '…' | '。' | '！' | '？')),

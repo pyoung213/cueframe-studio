@@ -237,7 +237,8 @@ mod tests {
 
     #[test]
     fn captions_stay_inside_the_safe_area_of_every_shape() {
-        let line = "Open the dashboard and choose Reports";
+        // As long as a caption gets: two full lines.
+        let line = "Out here, even the water seems to listen,\nand the northern lights keep their own hour";
         for aspect in cueframe_core::reframe::Aspect::ALL {
             let (w, h) = aspect.canvas();
             let (top_margin, bottom_margin) = edges(w as f32, h as f32);
@@ -245,7 +246,7 @@ mod tests {
                 let mut frame = black(w / 2, h / 2);
                 let style = Style {
                     burn_in: true,
-                    preset: Preset::Boxed,
+                    preset: Preset::Large,
                     position,
                 };
                 caption(&mut frame, line, style, None);
@@ -288,6 +289,7 @@ mod tests {
             speaker: None,
             text: "Hi".into(),
             corrected: false,
+            estimated: false,
         }];
         assert_eq!(text_at(&cues, style, 1_500).as_deref(), Some("Hi"));
         assert_eq!(
