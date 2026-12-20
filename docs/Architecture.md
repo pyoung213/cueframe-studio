@@ -734,6 +734,14 @@ remembers its last control. The clip menu (`clip_menu.rs`) lists registered pale
 eligibility and shortcuts cannot differ. The editor keeps its tree shape as panels come and go:
 removing a sibling above the timeline would break double-clicks.
 
+**Several clips.** `MoveClips`, `DuplicateClips` and `DeleteClips` name clips once, add what is linked
+to them, work out every destination on a draft and place them all or none. Copies get new IDs and
+links, keep trims, labels, effects and automation, and drop the script line, which has one take.
+In the editor `selected` is the only clip whose controls show; with two or more chosen it is empty
+and `group` holds them, so single-clip actions are unavailable without each one checking.
+Shift-click toggles, a rectangle (kept as times, so scrolling cannot move it) chooses, and
+Option-drag copies. On an active automation curve Option still bends.
+
 **Looping.** `looping.rs` decides what repeats: valid marks first, otherwise the clip that was
 selected, by id, so selecting something else does not move it. `Mix::repeat` wraps at the exact
 frame, inside a block when needed. Over the last 5 ms the dry sound crosses into what comes just

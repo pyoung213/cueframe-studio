@@ -1945,3 +1945,117 @@ fn old_preset_keeps_custom_automation_dormant_and_defaults_to_linear() {
         .unwrap();
     assert_eq!(restored.tracks[1].clips[0].curve(Parameter::Air), points);
 }
+
+#[test]
+fn several_clips_move_copy_and_delete_as_one_edit() {
+    let (mut project, picture, sound) = linked_pair();
+    let start = |project: &Project, at: ClipAt| {
+        let lane = project.track(at.track).unwrap();
+        let mut clips = lane.clips.iter();
+        clips.find(|clip| clip.id == at.clip).unwrap().start_us
+    };
+    let length = project.track(picture.track).unwrap().clips[0].duration_us;
+    let stay = |at: ClipAt| ClipMove {
+        track: at.track,
+        clip: at.clip,
+        to: at.track,
+    };
+    let before = (start(&project, picture), start(&project, sound));
+
+    // Its linked sound moves once, named or not.
+    for clips in [vec![stay(picture), stay(sound)], vec![stay(picture)]] {
+        let mut moved = project.clone();
+        moved
+            .apply(Command::MoveClips {
+                clips,
+                by_us: 3 * S as i64,
+            })
+            .unwrap();
+        assert_eq!(start(&moved, picture), before.0 + 3 * S);
+        assert_eq!(start(&moved, sound), before.1 + 3 * S);
+    }
+
+    // Copies are their own pair: trimming one leaves the originals alone.
+    let original = project.clone();
+    let copies = project
+        .apply(Command::DuplicateClips {
+            clips: vec![stay(picture)],
+            by_us: length as i64 + 2 * S as i64,
+            ids: Vec::new(),
+        })
+        .unwrap()
+        .created;
+    assert_eq!(copies.len(), 2);
+    let copy = ClipAt {
+        clip: copies[0],
+        ..picture
+    };
+    assert_eq!(project.linked(copy.track, copy.clip).unwrap().len(), 2);
+    let at = start(&project, copy);
+    project
+        .apply(Command::Trim {
+            track: copy.track,
+            clip: copy.clip,
+            start_us: at + S,
+            end_us: at + length,
+        })
+        .unwrap();
+    for (now, was) in project.tracks.iter().zip(&original.tracks) {
+        for clip in &was.clips {
+            assert!(now.clips.contains(clip), "the original is unchanged");
+        }
+    }
+    assert_eq!(project.assets, original.assets);
+
+    // One clip may take another's old place.
+    let mut shifted = project.clone();
+    shifted
+        .apply(Command::MoveClips {
+            clips: vec![stay(picture), stay(copy)],
+            by_us: (length + 3 * S) as i64,
+        })
+        .unwrap();
+
+    // A collision, the wrong kind of lane, time before zero or a repeated clip changes nothing.
+    let kept = project.clone();
+    let music = ClipMove {
+        to: sound.track,
+        ..stay(picture)
+    };
+    for (clips, by_us) in [
+        (vec![stay(picture)], length as i64 + 2 * S as i64),
+        (vec![music], 100 * S as i64),
+        (vec![stay(picture), stay(copy)], -(before.0 as i64) - 1),
+        (vec![stay(picture), stay(picture)], 100 * S as i64),
+        (Vec::new(), 1),
+    ] {
+        assert!(project.apply(Command::MoveClips { clips, by_us }).is_err());
+        assert_eq!(project, kept);
+    }
+
+    project
+        .apply(Command::DeleteClips {
+            clips: vec![picture, sound, copy],
+        })
+        .unwrap();
+    assert!(project.tracks.iter().all(|track| track.clips.is_empty()));
+}
+
+#[test]
+fn replaying_a_duplicate_makes_the_same_clips() {
+    let (project, picture, _) = linked_pair();
+    let command = Command::DuplicateClips {
+        clips: vec![ClipMove {
+            track: picture.track,
+            clip: picture.clip,
+            to: picture.track,
+        }],
+        by_us: 60 * S as i64,
+        ids: Vec::new(),
+    };
+    let (mut first, mut again) = (project.clone(), project);
+    let made = first.apply(command.clone()).unwrap();
+    let pinned = command.pinned(&made);
+    assert_eq!(again.apply(pinned.clone()).unwrap(), made);
+    assert!(again.apply(pinned).is_err(), "those IDs are taken now");
+}

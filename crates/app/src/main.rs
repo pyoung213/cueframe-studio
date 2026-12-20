@@ -21,6 +21,7 @@ mod dialogue;
 mod editor_tests;
 mod engine;
 mod fades;
+mod group;
 mod handles;
 mod icon;
 mod jobs;
@@ -221,6 +222,7 @@ struct Review {
     draft: Uuid,
     after: bool,
     selected: Option<ClipRef>,
+    group: Vec<ClipRef>,
     scene: Option<(Uuid, String)>,
     playhead: Micros,
 }
@@ -276,7 +278,9 @@ struct Studio {
     narration: narration::Narration,
     dialogue: dialogue::Queue,
     voices: voices::Voices,
+    /// The one clip being edited. Empty while several are chosen.
     selected: Option<ClipRef>,
+    group: Vec<ClipRef>,
     drawing: Option<Uuid>,
     parameter: Parameter,
     /// The control each clip's automation last showed.
@@ -555,6 +559,7 @@ impl Studio {
             dialogue: dialogue::Queue::default(),
             voices: voices::Voices::new(),
             selected: None,
+            group: Vec::new(),
             drawing: None,
             parameter: Parameter::Volume,
             last_parameter: HashMap::new(),
@@ -776,6 +781,7 @@ impl Studio {
         let rack_target = self.track_editor;
         let task = self.handle(message);
         self.follow_loop();
+        self.tidy_group();
         if rack_target != self.track_editor {
             let dry = self.rack.dry.is_some();
             self.rack = rack::Rack::default();
@@ -961,11 +967,7 @@ impl Studio {
                 }
             }
             Message::Delete => {
-                if let Some(ClipRef { track, clip }) = self.selected
-                    && self.command(Command::Delete { track, clip }).is_some()
-                {
-                    self.selected = None;
-                }
+                self.delete_chosen();
             }
             Message::Undo => {
                 if !self.reviewing() && self.session.undo(session::Actor::Person) == Ok(true) {
@@ -1940,9 +1942,8 @@ impl Studio {
         let project = self.session.project();
         match act {
             Act::Split => self.split_blocker().is_none(),
-            Act::Delete | Act::TrimStart | Act::TrimEnd => {
-                self.selected.and_then(|s| self.clip(s)).is_some()
-            }
+            Act::Delete => !self.chosen().is_empty(),
+            Act::TrimStart | Act::TrimEnd => self.selected.and_then(|s| self.clip(s)).is_some(),
             Act::FadeIn | Act::FadeOut => self.fade_to_playhead(act == Act::FadeIn).is_some(),
             Act::Automation | Act::Pencil => {
                 self.review.is_none()
@@ -2255,6 +2256,7 @@ impl Studio {
         self.decoding = None;
         self.loading.clear();
         self.selected = None;
+        self.group.clear();
         self.marks = (None, None);
         self.looping = None;
         self.playhead = 0;
@@ -2683,7 +2685,12 @@ impl Studio {
                 self.selected = Some(clip);
                 self.scene = None;
             }
+            Gesture::Toggle(at) => self.toggle_clip(at),
+            Gesture::Choose(clips, false) => self.choose(clips),
+            Gesture::Choose(clips, true) => self.add_clips(clips),
+            Gesture::Shift { clips, by_us, copy } => self.shift_clips(clips, by_us, copy),
             Gesture::Background(at) => {
+                self.group.clear();
                 self.drawing = None;
                 self.selected = None;
                 self.scene = None;
@@ -3565,6 +3572,7 @@ impl Studio {
                     draft,
                     after: true,
                     selected: self.selected.take(),
+                    group: std::mem::take(&mut self.group),
                     scene: self.scene.take(),
                     playhead: self.playhead,
                 });
@@ -3617,6 +3625,7 @@ impl Studio {
     fn end_review(&mut self) {
         if let Some(review) = self.review.take() {
             self.selected = review.selected;
+            self.group = review.group;
             self.scene = review.scene;
             self.preview_until = None;
             self.seek(review.playhead.min(self.session.project().duration_us()));
@@ -3856,6 +3865,7 @@ impl Studio {
                 }
             }
             Message::Deselect => {
+                self.group.clear();
                 self.selected = None;
                 self.scene = None;
                 self.story_pick = None;
@@ -5063,6 +5073,7 @@ impl Studio {
             snapping: self.snapping,
             playhead: self.playhead,
             selected: self.selected,
+            group: &self.group,
             marks: self.marks,
             looped: self.loop_range(),
             thumbs: &self.thumbs,
@@ -5196,7 +5207,7 @@ impl Studio {
         }
         // Always a child here, so the timeline keeps its scroll and clicks as the strip comes and goes.
         let strip = audio.map_or_else(
-            || Space::new().into(),
+            || self.group_strip().unwrap_or_else(|| Space::new().into()),
             |(track, clip)| {
                 audio_strip(
                     track,

@@ -204,6 +204,8 @@ Hover a shortened clip title to read more. The playback controls stay in place w
 
 Drag a panel edge to resize it. Double-click its divider to restore the default width. Media and Narration share the preview area while the timeline stays full width.
 
+Shift-click clips, or drag a rectangle from an empty part of a lane, to choose several. Drag one to move them all and keep their timing; hold **Option/Alt** to leave the originals and drag copies. Linked sound follows once. If anything would collide or start before zero, nothing moves and the clips stay chosen. Controls that edit one clip are hidden while several are chosen.
+
 Press **L** or choose **Loop** beside Play to repeat a stretch while you adjust the sound: the marks set with **I** and **O**, or the selected clip when there are no marks. The ruler shows what repeats. Edits are heard as they are made, playback stays inside the stretch, and exports are never shortened. Moving the marks or trimming the clip moves the loop. Clearing the marks or deleting the clip turns it off.
 
 Hold **Command/Ctrl** and scroll over the timeline to zoom where the pointer is. The zoom buttons, **=** and **-** zoom around the playhead. Press **0**, choose **Fit project** or double-click the ruler to see the whole edit.

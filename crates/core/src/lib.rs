@@ -38,7 +38,7 @@ pub mod transition;
 
 pub use cast::{Speaker, Turn, TurnTiming};
 pub use command::{BatchError, Command, CommandResult};
-pub use link::{ClipAt, FOOTAGE_SOUND};
+pub use link::{ClipAt, ClipMove, FOOTAGE_SOUND};
 pub use performance::Performance;
 pub use picture::{Crop, Picture};
 pub use scene::Scene;

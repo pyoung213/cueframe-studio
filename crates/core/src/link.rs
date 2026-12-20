@@ -12,9 +12,18 @@ pub struct ClipAt {
     pub clip: Uuid,
 }
 
+/// A clip and the lane it goes to, for moving or copying several at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipMove {
+    pub track: Uuid,
+    pub clip: Uuid,
+    pub to: Uuid,
+}
+
 fn shift(at: Micros, by: i128) -> Result<Micros, EditError> {
     Micros::try_from(i128::from(at) + by)
-        .map_err(|_| EditError::Invalid("A linked clip would start before zero.".into()))
+        .map_err(|_| EditError::Invalid("A clip would start before zero.".into()))
 }
 
 /// The lane footage sound goes on when it has none yet.
@@ -251,6 +260,101 @@ impl Project {
         }
         *self = draft;
         Ok(rights)
+    }
+
+    /// The named clips, then everything linked to them, each once. Linked clips stay on their lane.
+    fn together(&self, clips: &[ClipMove]) -> Result<Vec<ClipMove>, EditError> {
+        let mut all: Vec<ClipMove> = Vec::new();
+        for item in clips {
+            if all.iter().any(|seen| seen.clip == item.clip) {
+                return invalid("Name each clip once.");
+            }
+            all.push(*item);
+        }
+        for item in clips {
+            for at in self.linked(item.track, item.clip)? {
+                if all.iter().all(|seen| seen.clip != at.clip) {
+                    all.push(ClipMove {
+                        track: at.track,
+                        clip: at.clip,
+                        to: at.track,
+                    });
+                }
+            }
+        }
+        if all.is_empty() {
+            return invalid("Choose at least one clip.");
+        }
+        Ok(all)
+    }
+
+    /// Moves clips, and what is linked to them, by one amount of time. Every destination is worked
+    /// out before anything is placed, so one clip may take another's old place. With `copy` the
+    /// originals stay and the copies get new IDs and links of their own, returned in order, the
+    /// named clips' first.
+    pub(crate) fn shift_together(
+        &mut self,
+        clips: &[ClipMove],
+        by_us: i64,
+        copy: bool,
+    ) -> Result<Vec<Uuid>, EditError> {
+        let mut draft = self.clone();
+        let mut links = std::collections::BTreeMap::new();
+        let mut placed = Vec::new();
+        for item in self.together(clips)? {
+            let at = ClipAt {
+                track: item.track,
+                clip: item.clip,
+            };
+            let (from, to) = (self.track(item.track)?.kind, self.track(item.to)?.kind);
+            if from.media() != to.media() {
+                return Err(EditError::WrongTrackKind {
+                    expected: from.media(),
+                    found: to,
+                });
+            }
+            let mut clip = self.clip_at(at)?.clone();
+            clip.start_us = shift(clip.start_us, i128::from(by_us))?;
+            if copy {
+                clip.id = Uuid::new_v4();
+                // A script line has one take; the copy is sound that can be used freely.
+                clip.turn_id = None;
+                clip.link = clip
+                    .link
+                    .map(|link| *links.entry(link).or_insert_with(Uuid::new_v4));
+            } else {
+                draft.remove_clip(at.track, at.clip)?;
+            }
+            placed.push((item.to, clip));
+        }
+        let ids = placed.iter().map(|(_, clip)| clip.id).collect();
+        for (to, clip) in placed {
+            draft.track_mut(to)?.place(clip)?;
+        }
+        *self = draft;
+        Ok(if copy { ids } else { Vec::new() })
+    }
+
+    pub(crate) fn delete_together(&mut self, clips: &[ClipAt]) -> Result<(), EditError> {
+        let moves: Vec<ClipMove> = clips
+            .iter()
+            .map(|at| ClipMove {
+                track: at.track,
+                clip: at.clip,
+                to: at.track,
+            })
+            .collect();
+        let all = self.together(&moves)?;
+        for at in &all {
+            self.clip_at(ClipAt {
+                track: at.track,
+                clip: at.clip,
+            })?;
+        }
+        for at in all {
+            self.remove_clip(at.track, at.clip)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn delete_linked(&mut self, track: Uuid, clip: Uuid) -> Result<(), EditError> {

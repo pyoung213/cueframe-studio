@@ -214,6 +214,24 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    /// Moves clips, and what is linked to them, by one amount of time, each to a lane of its
+    /// kind. All of them land or none do.
+    MoveClips {
+        clips: Vec<crate::ClipMove>,
+        by_us: i64,
+    },
+    /// The same, leaving the originals: copies get new IDs and links of their own.
+    DuplicateClips {
+        clips: Vec<crate::ClipMove>,
+        by_us: i64,
+        /// The copies' IDs, in the order they are returned.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ids: Vec<Uuid>,
+    },
+    /// Deletes clips and what is linked to them.
+    DeleteClips {
+        clips: Vec<ClipAt>,
+    },
     AddScene {
         name: String,
         start_us: Micros,
@@ -308,6 +326,11 @@ impl Command {
     /// and later commands that refer to them still apply.
     #[must_use]
     pub fn pinned(mut self, result: &CommandResult) -> Self {
+        if let Self::DuplicateClips { ids, .. } = &mut self
+            && ids.is_empty()
+        {
+            ids.clone_from(&result.created);
+        }
         if let Some(&made) = result.created.first() {
             match &mut self {
                 Self::Split { right, .. } | Self::SplitScene { right, .. } => {
@@ -459,6 +482,15 @@ impl Project {
     }
 
     fn check_chosen_id(&self, command: &Command) -> Result<(), EditError> {
+        if let Command::DuplicateClips { ids, .. } = command {
+            let mut unique = ids.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            let taken = |id: &Uuid| id.is_nil() || self.uses_id(*id);
+            if unique.len() != ids.len() || ids.iter().any(taken) {
+                return invalid("Give each copy an unused ID of its own.");
+            }
+        }
         if let Command::Split {
             right: Some(id), ..
         }
@@ -705,6 +737,20 @@ impl Project {
                 start_us,
             } => self.move_linked(track, clip, to, start_us)?,
             Command::Delete { track, clip } => self.delete_linked(track, clip)?,
+            Command::MoveClips { clips, by_us } => {
+                self.shift_together(&clips, by_us, false)?;
+            }
+            Command::DuplicateClips { clips, by_us, ids } => {
+                let made = self.shift_together(&clips, by_us, true)?;
+                if !ids.is_empty() && ids.len() != made.len() {
+                    return invalid("Give one ID for each copy, linked clips included.");
+                }
+                let mut chosen = ids.into_iter();
+                for id in made {
+                    result.created.push(self.rename_created(id, chosen.next()));
+                }
+            }
+            Command::DeleteClips { clips } => self.delete_together(&clips)?,
             scene => return self.apply_scene(scene),
         }
         Ok(result)

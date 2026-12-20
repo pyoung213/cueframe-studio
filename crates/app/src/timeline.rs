@@ -2,6 +2,7 @@
 //! either edge and snap to other edges and the playhead.
 
 mod fade;
+mod group;
 pub mod scale;
 
 use crate::mixer::Audio;
@@ -86,6 +87,16 @@ pub enum Gesture {
     Fade(ClipRef, Vec<GainPoint>),
     /// Escape dropped the drag under way; nothing changes.
     Dropped,
+    /// Shift-click: adds the clip to the selection or takes it out.
+    Toggle(ClipRef),
+    /// The clips a rectangle touched, added to the selection or replacing it.
+    Choose(Vec<ClipRef>, bool),
+    /// Several clips moved, or copied, by one amount of time.
+    Shift {
+        clips: Vec<cueframe_core::ClipMove>,
+        by_us: i64,
+        copy: bool,
+    },
     /// A click on an empty lane: nothing selected, playhead moved there.
     Background(Micros),
     Seek(Micros),
@@ -128,6 +139,8 @@ pub struct Timeline<'a> {
     pub snapping: bool,
     pub playhead: Micros,
     pub selected: Option<ClipRef>,
+    /// The clips chosen together, when there are two or more.
+    pub group: &'a [ClipRef],
     pub drawing: Option<Uuid>,
     pub parameter: Parameter,
     /// Draw freehand instead of moving points one at a time.
@@ -178,6 +191,7 @@ pub struct State {
     fade: Option<fade::FadeDrag>,
     gain: Option<GainDrag>,
     drag: Option<Drag>,
+    marquee: Option<group::Marquee>,
     scrubbing: bool,
 }
 
@@ -421,7 +435,8 @@ impl Timeline<'_> {
 
     fn press_clip(&self, state: &mut State, at: Point) -> Option<canvas::Action<Gesture>> {
         let Some((lane, clip, grab)) = self.hit(at) else {
-            return Some(canvas::Action::publish(Gesture::Background(self.us(at.x))).and_capture());
+            state.marquee = Some(group::Marquee::from(self.us(at.x), at));
+            return Some(canvas::Action::capture());
         };
         let found = &self.project.tracks[lane]
             .clips
@@ -740,10 +755,10 @@ impl Timeline<'_> {
     }
 
     /// Edges a moving clip or trimmed edge may snap to.
-    fn snap_points(&self, except: Uuid) -> Vec<Micros> {
+    fn snap_points(&self, except: &[Uuid]) -> Vec<Micros> {
         let mut points = vec![0, self.playhead];
         for track in &self.project.tracks {
-            for clip in track.clips.iter().filter(|c| c.id != except) {
+            for clip in track.clips.iter().filter(|c| !except.contains(&c.id)) {
                 points.extend([clip.start_us, clip.end_us()]);
             }
         }
@@ -775,7 +790,7 @@ impl Timeline<'_> {
             return;
         };
         let sticks = self.snapping && !free;
-        let points = self.snap_points(clip.id);
+        let points = self.snap_points(&self.moving(clip.id));
         let pointer = self.us(at.x);
         let source_len = self
             .project
@@ -865,12 +880,26 @@ impl Timeline<'_> {
             return Some(canvas::Action::publish(gesture).and_capture());
         }
         state.scrubbing = false;
+        if let Some(marquee) = state.marquee.take() {
+            let gesture = if marquee.moved {
+                Gesture::Choose(self.touched(&marquee), state.modifiers.shift())
+            } else {
+                Gesture::Background(marquee.anchor_us)
+            };
+            return Some(canvas::Action::publish(gesture).and_capture());
+        }
         let drag = state.drag.take()?;
         if !drag.moved {
+            if state.modifiers.shift() {
+                return Some(canvas::Action::publish(Gesture::Toggle(drag.clip)).and_capture());
+            }
             let time = matches!(drag.grab, Grab::Move { .. }).then(|| self.us(drag.press_x));
             return Some(canvas::Action::publish(Gesture::Select(drag.clip, time)).and_capture());
         }
         let event = match drag.grab {
+            Grab::Move { .. } if state.modifiers.alt() || self.grouped(drag.clip.clip) => {
+                return self.shifted(&drag, state.modifiers.alt());
+            }
             Grab::Move { .. } => Gesture::Move {
                 clip: drag.clip,
                 to: self.project.tracks[drag.lane].id,
@@ -903,10 +932,57 @@ impl Timeline<'_> {
         // A drag lets go of what it is stuck to, or sticks again, without waiting for a move.
         let mut drag = state
             .drag
-            .filter(|drag| drag.moved && before.command() != modifiers.command())?;
+            .filter(|drag| drag.moved && before != modifiers)?;
         self.proposed(&mut drag, at?, modifiers.command());
         state.drag = Some(drag);
         Some(canvas::Action::request_redraw())
+    }
+
+    /// The pointer moved: carries on whatever is being dragged, or notes what it is over.
+    fn pointed(
+        &self,
+        state: &mut State,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Gesture>> {
+        let at = cursor.position_from(bounds.position())?;
+        if let Some(drag) = &mut state.fade {
+            self.move_fade(drag, at, self.snapping && !state.modifiers.command());
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
+        if let Some(drag) = &mut state.gain {
+            let clip = self
+                .project
+                .tracks
+                .get(drag.lane)?
+                .clips
+                .iter()
+                .find(|clip| clip.id == drag.target.clip)?;
+            self.follow(clip, drag, at, state.modifiers.shift());
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
+        if let Some(marquee) = &mut state.marquee {
+            marquee.reach(self.us(at.x), at);
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
+        if state.scrubbing {
+            return Some(canvas::Action::publish(Gesture::Seek(self.us(at.x))).and_capture());
+        }
+        let Some(mut drag) = state.drag else {
+            let over = cursor
+                .position_in(bounds)
+                .and_then(|at| self.hit(at))
+                .map(|(_, target, _)| target.clip);
+            return (std::mem::replace(&mut state.hovered, over) != over)
+                .then(canvas::Action::request_redraw);
+        };
+        if !drag.moved && (at.x - drag.press_x).abs() < DRAG_PX {
+            return None;
+        }
+        drag.moved = true;
+        self.proposed(&mut drag, at, state.modifiers.command());
+        state.drag = Some(drag);
+        Some(canvas::Action::request_redraw().and_capture())
     }
 
     /// Cmd with the wheel zooms where the pointer is. Sideways movement scrolls through time;
@@ -1007,10 +1083,15 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
                 ..
-            }) if state.fade.is_some() || state.gain.is_some() || state.drag.is_some() => {
+            }) if state.fade.is_some()
+                || state.gain.is_some()
+                || state.drag.is_some()
+                || state.marquee.is_some() =>
+            {
                 state.fade = None;
                 state.gain = None;
                 state.drag = None;
+                state.marquee = None;
                 Some(canvas::Action::publish(Gesture::Dropped).and_capture())
             }
             Event::Mouse(mouse::Event::ButtonPressed(
@@ -1048,42 +1129,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 state.window = *position;
-                let at = cursor.position_from(bounds.position())?;
-                if let Some(drag) = &mut state.fade {
-                    self.move_fade(drag, at, self.snapping && !state.modifiers.command());
-                    return Some(canvas::Action::request_redraw().and_capture());
-                }
-                if let Some(drag) = &mut state.gain {
-                    let clip = self
-                        .project
-                        .tracks
-                        .get(drag.lane)?
-                        .clips
-                        .iter()
-                        .find(|clip| clip.id == drag.target.clip)?;
-                    self.follow(clip, drag, at, state.modifiers.shift());
-                    return Some(canvas::Action::request_redraw().and_capture());
-                }
-                if state.scrubbing {
-                    return Some(
-                        canvas::Action::publish(Gesture::Seek(self.us(at.x))).and_capture(),
-                    );
-                }
-                let Some(mut drag) = state.drag else {
-                    let over = cursor
-                        .position_in(bounds)
-                        .and_then(|at| self.hit(at))
-                        .map(|(_, target, _)| target.clip);
-                    return (std::mem::replace(&mut state.hovered, over) != over)
-                        .then(canvas::Action::request_redraw);
-                };
-                if !drag.moved && (at.x - drag.press_x).abs() < DRAG_PX {
-                    return None;
-                }
-                drag.moved = true;
-                self.proposed(&mut drag, at, state.modifiers.command());
-                state.drag = Some(drag);
-                Some(canvas::Action::request_redraw().and_capture())
+                self.pointed(state, bounds, cursor)
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => self.release(state),
             Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
@@ -1118,6 +1164,11 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         for (lane, track) in self.project.tracks.iter().enumerate() {
             for clip in &track.clips {
                 let dragged = state.drag.filter(|d| d.moved && d.clip.clip == clip.id);
+                let together = self.shifting(state);
+                if together.iter().any(|(id, ..)| *id == clip.id) && !state.modifiers.alt() {
+                    continue;
+                }
+                let dragged = dragged.filter(|d| !matches!(d.grab, Grab::Move { .. }));
                 let camera = dragged.and_then(|d| match d.grab {
                     Grab::Camera { index, .. } => Some((index, d.start, d.end)),
                     _ => None,
@@ -1127,7 +1178,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     .map_or((clip.start_us, clip.end_us(), lane), |d| {
                         (d.start, d.end, d.lane)
                     });
-                let selected = self.selected.is_some_and(|s| s.clip == clip.id);
+                let selected = self.chosen(clip.id);
                 self.draw_clip(&mut frame, track.kind, clip, (start, end), lane, selected);
                 if dragged.is_none() && track.kind.media() == cueframe_core::Media::Audio {
                     self.draw_fades(&mut frame, clip, lane, state);
@@ -1142,25 +1193,15 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
         }
 
+        self.draw_shifting(&mut frame, state);
+        if let Some(marquee) = state.marquee.as_ref().filter(|marquee| marquee.moved) {
+            self.draw_marquee(&mut frame, marquee);
+        }
         if let Some(drag) = state.drag.filter(|drag| drag.moved) {
             self.draw_drag(&mut frame, &drag, bounds.height);
         }
         self.draw_marks(&mut frame, bounds.height);
-        let x = self.x(self.playhead);
-        frame.fill_rectangle(
-            Point::new(x - 1.0, 0.0),
-            Size::new(2.0, bounds.height),
-            style::ACCENT,
-        );
-        frame.fill(
-            &Path::new(|b| {
-                b.move_to(Point::new(x - 6.0, 0.0));
-                b.line_to(Point::new(x + 6.0, 0.0));
-                b.line_to(Point::new(x, 9.0));
-                b.close();
-            }),
-            style::ACCENT,
-        );
+        self.draw_playhead(&mut frame, bounds.height);
         if state.drag.is_none()
             && state.gain.is_none()
             && let Some(at) = cursor.position_in(bounds)
@@ -1208,6 +1249,13 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
+        if state
+            .drag
+            .is_some_and(|d| d.moved && matches!(d.grab, Grab::Move { .. }))
+            && state.modifiers.alt()
+        {
+            return mouse::Interaction::Copy;
+        }
         if state.drag.is_some_and(|d| d.moved) {
             return mouse::Interaction::Grabbing;
         }
@@ -1243,6 +1291,24 @@ impl canvas::Program<Gesture> for Timeline<'_> {
 }
 
 impl Timeline<'_> {
+    fn draw_playhead(&self, frame: &mut Frame, height: f32) {
+        let x = self.x(self.playhead);
+        frame.fill_rectangle(
+            Point::new(x - 1.0, 0.0),
+            Size::new(2.0, height),
+            style::ACCENT,
+        );
+        frame.fill(
+            &Path::new(|b| {
+                b.move_to(Point::new(x - 6.0, 0.0));
+                b.line_to(Point::new(x + 6.0, 0.0));
+                b.line_to(Point::new(x, 9.0));
+                b.close();
+            }),
+            style::ACCENT,
+        );
+    }
+
     fn draw_marks(&self, frame: &mut Frame, height: f32) {
         if let Some((start, end)) = self.looped {
             let (left, width) = (self.x(start), self.scale.span(end - start));
@@ -1664,6 +1730,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         snapping: true,
         playhead: 0,
         selected: Some(ClipRef { track, clip: id }),
+        group: &[],
         drawing: Some(id),
         parameter: Parameter::Volume,
         pencil: false,

@@ -208,6 +208,17 @@ fn the_editor_looks_as_reviewed() {
     desk.hover(edge + iced::Vector::new(216.0, 0.0));
     check("trimming", &mut desk, 1.0);
 
+    // Two lines chosen together, being copied later.
+    let mut desk = Desk::new(finished_cut(), laptop);
+    let gap = desk.lane_point(1, 6 * S, 30.0);
+    let end = desk.lane_point(1, 13 * S + S / 2, 50.0);
+    desk.drag(gap, &[gap + iced::Vector::new(30.0, 4.0), end]);
+    let line = desk.lane_point(1, 14 * S, 45.0);
+    desk.press_down(line);
+    desk.hold(iced::keyboard::Modifiers::ALT);
+    desk.hover(line + iced::Vector::new(440.0, 0.0));
+    check("copying-clips", &mut desk, 1.0);
+
     // A marked phrase repeating; exports still run to the end.
     let mut desk = Desk::new(finished_cut(), laptop);
     desk.studio.marks = (Some(7 * S), Some(11 * S));
