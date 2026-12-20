@@ -3,7 +3,7 @@
 
 use crate::{Balance, Chain, ChainError, Stage};
 use cueframe_core::Effects;
-use dsp::{compressor, equalizer, limiter};
+use dsp::{compressor, echo, equalizer, limiter, reverb};
 
 /// Frames between steps towards new settings, and how much of the way each step goes.
 pub(crate) const STEP: usize = 32;
@@ -16,13 +16,17 @@ pub struct Tuning {
     compressor: compressor::Controls,
     limiter: limiter::Controls,
     utility: Balance,
+    reverb: reverb::Controls,
+    delay: echo::Controls,
 }
 
 impl Tuning {
     pub fn new(effects: &Effects) -> Result<Self, ChainError> {
-        // Built from the same chain that plays, with every device present.
+        // Built from the same chain that plays, with every device present. The room and echo have
+        // long buffers, so their settings are read without building them.
         let mut all = effects.clone();
         all.order = cueframe_core::Stage::ALL.to_vec();
+        all.order.retain(|stage| !stage.rings());
         all.bypassed.clear();
         let spec = crate::tone::preset_chain(&all)?;
         let chain = Chain::new(&spec, 48_000.0)?;
@@ -35,10 +39,12 @@ impl Tuning {
                 pan: 0.0,
                 width: 1.0,
             },
+            reverb: crate::room(effects.reverb()),
+            delay: crate::echoes(effects.delay()),
         };
         for stage in &chain.stages {
             match stage {
-                Stage::Cleanup(..) => {}
+                Stage::Cleanup(..) | Stage::Reverb(..) | Stage::Delay(..) => {}
                 Stage::Equalizer(_, bands, gain) => tuning.equalizer = (*bands, *gain),
                 Stage::Compressor(_, controls) => tuning.compressor = *controls,
                 Stage::Limiter(_, controls) => tuning.limiter = *controls,
@@ -115,6 +121,18 @@ impl Chain {
                     moving |= toward(&mut now.pan, target.utility.pan);
                     moving |= toward(&mut now.width, target.utility.width);
                 }
+                Stage::Reverb(_, now) => {
+                    moving |= toward(&mut now.decay_s, target.reverb.decay_s);
+                    moving |= toward(&mut now.damping_hz, target.reverb.damping_hz);
+                    moving |= toward(&mut now.mix, target.reverb.mix);
+                }
+                Stage::Delay(_, now) => {
+                    // The echo glides to a new time by itself.
+                    (now.time_ms, now.ping_pong) = (target.delay.time_ms, target.delay.ping_pong);
+                    moving |= toward(&mut now.feedback, target.delay.feedback);
+                    moving |= toward(&mut now.high_cut_hz, target.delay.high_cut_hz);
+                    moving |= toward(&mut now.mix, target.delay.mix);
+                }
             }
         }
         if !moving {
@@ -127,6 +145,8 @@ impl Chain {
                     Stage::Compressor(_, controls) => *controls = target.compressor,
                     Stage::Limiter(_, controls) => *controls = target.limiter,
                     Stage::Utility(balance) => *balance = target.utility,
+                    Stage::Reverb(_, controls) => *controls = target.reverb,
+                    Stage::Delay(_, controls) => *controls = target.delay,
                 }
             }
         }
@@ -150,7 +170,7 @@ impl Chain {
 mod tests {
     use super::*;
     use crate::tone::{preset_chain, response};
-    use cueframe_core::devices::{Band, Compressor, Limiter, Shape, Utility};
+    use cueframe_core::devices::{Band, Compressor, Delay, Limiter, Reverb, Shape, Utility};
     use cueframe_core::{Preset, Stage as Device};
     const RATE: f32 = 48_000.0;
 
@@ -288,6 +308,123 @@ mod tests {
         fresh.process(&mut again);
         let (live, fresh) = (level_db(&frames[40_000..]), level_db(&again[40_000..]));
         assert!((live - fresh).abs() < 0.1, "{live} {fresh}");
+    }
+
+    #[test]
+    fn echoes_arrive_on_time_quieter_and_on_alternate_sides() {
+        let mut effects = only(Device::Delay);
+        let delay = Delay {
+            time_ms: 100.0,
+            feedback: 0.5,
+            damping_hz: 20_000.0,
+            mix: 0.5,
+            ping_pong: true,
+        };
+        effects.devices.delay = Some(delay);
+        let mut frames = vec![[0.0; 2]; RATE as usize];
+        frames[0] = [0.8, 0.8];
+        chain(&effects).process(&mut frames);
+        assert!((frames[0][0] - 0.4).abs() < 1e-3, "the sound itself");
+        let gap = (RATE * 0.1) as usize;
+        let peak = |from: usize, channel: usize| {
+            let near = &frames[from - 40..from + 40];
+            let loudest = near.iter().enumerate().max_by(|a, b| {
+                let size = |f: &[f32; 2]| f[channel].abs();
+                size(a.1).total_cmp(&size(b.1))
+            });
+            let (at, frame) = loudest.unwrap();
+            (at.abs_diff(40), frame[channel].abs())
+        };
+        let mut last = f32::MAX;
+        for echo in 1..=4 {
+            let (side, other) = (usize::from(echo % 2 == 0), usize::from(echo % 2 == 1));
+            let (off, loud) = peak(echo * gap, side);
+            assert!(off <= 4, "echo {echo} is {off} frames off");
+            assert!(
+                loud > 0.01 && loud < last,
+                "echo {echo}: {loud} after {last}"
+            );
+            assert!(peak(echo * gap, other).1 < loud / 10.0);
+            last = loud;
+        }
+        // Dry, it changes nothing.
+        effects.devices.delay = Some(Delay { mix: 0.0, ..delay });
+        effects.toggle(Device::Reverb);
+        effects.devices.reverb = Some(Reverb {
+            mix: 0.0,
+            ..Reverb::USUAL
+        });
+        let sound = tone(330.0, 0.5, 9_600);
+        let mut frames = sound.clone();
+        chain(&effects).process(&mut frames);
+        let moved = frames.iter().flatten().zip(sound.iter().flatten());
+        assert!(moved.map(|(a, b)| (a - b).abs()).fold(0.0, f32::max) < 1e-6);
+    }
+
+    #[test]
+    fn a_room_decays_over_its_set_time_in_stereo() {
+        let mut effects = only(Device::Reverb);
+        effects.devices.reverb = Some(Reverb {
+            decay_s: 1.0,
+            damping_hz: 20_000.0,
+            mix: 1.0,
+        });
+        let mut frames = vec![[0.0; 2]; 2 * RATE as usize];
+        frames[0] = [1.0, 1.0];
+        chain(&effects).process(&mut frames);
+        let level = |from: f32| level_db(&frames[(from * RATE) as usize..][..4_800]);
+        let fell = level(0.2) - level(0.7);
+        assert!((24.0..36.0).contains(&fell), "30 dB in half of it: {fell}");
+        let wide = frames.iter().any(|f| (f[0] - f[1]).abs() > 1e-3);
+        assert!(wide);
+        assert!(frames.iter().flatten().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn the_longest_tails_stay_bounded_and_a_turned_knob_does_not_click() {
+        let mut effects = only(Device::Delay);
+        effects.toggle(Device::Reverb);
+        effects.devices.delay = Some(Delay {
+            feedback: 0.9,
+            mix: 1.0,
+            ..Delay::USUAL
+        });
+        effects.devices.reverb = Some(Reverb {
+            decay_s: 10.0,
+            damping_hz: 20_000.0,
+            mix: 1.0,
+        });
+        let mut loud = chain(&effects);
+        let mut frames = tone(220.0, 1.0, 20 * RATE as usize);
+        loud.process(&mut frames);
+        let peak = frames.iter().flatten().fold(0.0_f32, |p, v| p.max(v.abs()));
+        assert!(peak < 60.0, "{peak}");
+        let mut silence = vec![[0.0; 2]; 60 * RATE as usize];
+        loud.process(&mut silence);
+        let rest = &silence[silence.len() - 4_800..];
+        assert!(rest.iter().flatten().all(|v| v.abs() < 1e-2), "dies away");
+
+        let mut effects = only(Device::Reverb);
+        effects.toggle(Device::Delay);
+        let mut live = chain(&effects);
+        let mut frames = tone(220.0, 0.2, 48_000);
+        live.process(&mut frames[..24_000]);
+        effects.devices.reverb = Some(Reverb {
+            decay_s: 4.0,
+            damping_hz: 2_000.0,
+            mix: 0.6,
+        });
+        effects.devices.delay = Some(Delay {
+            feedback: 0.7,
+            mix: 0.5,
+            ..Delay::USUAL
+        });
+        live.tune(Tuning::new(&effects).unwrap());
+        live.process(&mut frames[24_000..]);
+        let after = frames[20_000..].windows(2);
+        let jump = after.map(|p| (p[1][0] - p[0][0]).abs()).fold(0.0, f32::max);
+        assert!(jump < 0.04, "{jump}");
+        assert!(live.target.is_none());
     }
 
     #[test]

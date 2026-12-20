@@ -231,6 +231,8 @@ struct TrackMix {
     gain_to: f32,
     tone_chain: Option<Chain>,
     preset: Option<Chain>,
+    /// Its room or echo would still sound when the mix ends.
+    rings: bool,
     clips: Vec<ClipMix>,
     /// Audible dialogue in this mix: it decides when music ducks.
     keys: bool,
@@ -238,6 +240,9 @@ struct TrackMix {
     /// One gain per `DUCK_HOP` frames from the project's start, when this track ducks.
     duck: Vec<f32>,
 }
+
+/// A room or echo still ringing where the mix ends fades over its last 20 ms, without a click.
+const TAIL_FADE: u64 = RATE as u64 / 50;
 
 /// Ducking reads dialogue levels and sets music gain every 10 ms.
 const DUCK_HOP: u64 = RATE as u64 / 100;
@@ -302,6 +307,31 @@ impl TrackMix {
             self.gain = self.gain_to;
         } else {
             self.gain += gap * 0.005;
+        }
+    }
+
+    /// Turns the track down under dialogue.
+    fn dip(&self, looped: Option<Seam>, from: u64, scratch: &mut [Frame]) {
+        if self.duck.is_empty() {
+            return;
+        }
+        for (at, frame) in (from..).zip(scratch) {
+            let mut g = self.duck_at(at);
+            if let Some((other, part)) = looped.and_then(|seam| seam.crossing(at)) {
+                g += (self.duck_at(other) - g) * part;
+            }
+            *frame = frame.map(|v| v * g);
+        }
+    }
+
+    /// Fades a room or echo that would still sound at `end`, where the mix stops.
+    fn fade_tail(&self, from: u64, end: u64, scratch: &mut [Frame]) {
+        if !self.rings || from + scratch.len() as u64 + TAIL_FADE <= end {
+            return;
+        }
+        for (at, frame) in (from..end).zip(scratch) {
+            let left = (end - at).min(TAIL_FADE) as f32 / TAIL_FADE as f32;
+            *frame = frame.map(|v| v * left);
         }
     }
 
@@ -495,6 +525,11 @@ impl Mix {
                         None
                     },
                     preset: if wet { preset } else { None },
+                    rings: wet
+                        && track
+                            .effects
+                            .as_ref()
+                            .is_some_and(cueframe_core::Effects::rings),
                     clips,
                     keys: track.keys_ducking(),
                     duck_db: track.duck_db,
@@ -637,16 +672,9 @@ impl Mix {
                     reduced.post(preset.reduction_db());
                 }
             }
-            if !track.duck.is_empty() {
-                for (i, frame) in scratch.iter_mut().enumerate() {
-                    let at = from + i as u64;
-                    let mut g = track.duck_at(at);
-                    if let Some((other, part)) = self.looped.and_then(|seam| seam.crossing(at)) {
-                        g += (track.duck_at(other) - g) * part;
-                    }
-                    frame[0] *= g;
-                    frame[1] *= g;
-                }
+            track.dip(self.looped, from, scratch);
+            if self.looped.is_none() {
+                track.fade_tail(from, self.end, scratch);
             }
             let mut peak = [0_f32; 2];
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
@@ -1498,11 +1526,77 @@ mod tests {
         let n = monitor.next_block(&mut samples);
         assert_eq!(&samples[..n], &dry[..n]);
         assert_eq!(render(&project, &audio, 0), wet);
-        for stage in Stage::ALL {
+        for stage in Stage::ALL.into_iter().filter(|stage| !stage.added()) {
             settings.toggle(stage);
         }
         project.tracks[2].effects = Some(settings);
         assert_eq!(render(&project, &audio, 0), dry);
+    }
+
+    #[test]
+    fn a_tail_crosses_clips_stops_with_the_cut_and_never_leaks() {
+        use cueframe_core::devices::Delay;
+        use cueframe_core::{Effects, Preset, Stage};
+        // Half a second of sound, a second of nothing, then a silent clip that ends the cut.
+        let mut project = Project::new("Space");
+        let music = project.tracks[2].id;
+        let (loud, quiet) = (Uuid::new_v4(), Uuid::new_v4());
+        let pcm = |level: f32| {
+            let wave = |i| level * (i as f32 * 0.06).sin();
+            Arc::new(Pcm::new((0..RATE).map(|i| [wave(i); 2]).collect()))
+        };
+        let audio = HashMap::from([(loud, pcm(0.4)), (quiet, pcm(0.0))]);
+        for clip in [
+            Clip::new(loud, 0, 0, S / 2),
+            Clip::new(quiet, 3 * S / 2, 0, S / 2),
+        ] {
+            project.insert_clip(music, Media::Audio, clip).unwrap();
+        }
+        let mut effects = Effects::new(Preset::MusicBed);
+        for stage in Stage::ALL {
+            effects.toggle(stage);
+        }
+        effects.remove(Stage::Utility);
+        effects.remove(Stage::Reverb);
+        project.tracks[2].effects = Some(effects.clone());
+        let time_ms = 700.0;
+        effects.devices.delay = Some(Delay {
+            time_ms,
+            feedback: 0.8,
+            damping_hz: 20_000.0,
+            mix: 0.5,
+            ping_pong: false,
+        });
+        project.tracks[2].effects = Some(effects.clone());
+        let out = render(&project, &audio, 0);
+        assert_eq!(
+            out.len() as u64,
+            to_frames(project.duration_us()),
+            "no longer"
+        );
+        let loudest = |from: f32, to: f32| {
+            let range = (from * RATE as f32) as usize..(to * RATE as f32) as usize;
+            out[range].iter().fold(0.0_f32, |m, f| m.max(f[0].abs()))
+        };
+        assert!(loudest(0.55, 0.65) < 1e-3, "between the sound and its echo");
+        assert!(loudest(0.71, 1.15) > 0.05, "over the gap");
+        assert!(loudest(1.55, 1.9) > 0.03, "into the next clip");
+        assert!(out.last().unwrap()[0].abs() < 1e-3, "ends without a click");
+        let progress = crate::jobs::Progress::default();
+        let whole = (0, project.duration_us());
+        assert_eq!(
+            mix_frames(&project, &audio, None, whole, &progress).unwrap(),
+            out
+        );
+        // Starting anywhere, any number of times, starts with nothing ringing.
+        let from = render(&project, &audio, S);
+        assert_eq!(from[0], [0.0; 2]);
+        assert_eq!(render(&project, &audio, S), from);
+        effects.toggle(Stage::Delay);
+        project.tracks[2].effects = Some(effects);
+        let bypassed = render(&project, &audio, 0);
+        let silent = vec![[0.0; 2]; RATE as usize];
+        assert_eq!(bypassed[RATE as usize..], silent);
     }
 
     #[test]

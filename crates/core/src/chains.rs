@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 /// The newest chain this build reads. Raise it with every device, or setting of one, that an
 /// older build would not know.
-pub const VERSION: u32 = 1;
+/// Version 2 added the reverb and delay.
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -3,7 +3,7 @@
 //! A chain is described by a versioned JSON [`ChainSpec`] and run by a [`Chain`]
 //! on 32-bit float stereo frames. Processing allocates nothing.
 
-use dsp::{compressor, equalizer, limiter, utility};
+use dsp::{compressor, echo, equalizer, limiter, reverb, utility};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -16,8 +16,8 @@ mod tuning;
 
 pub use tuning::Tuning;
 
-/// Version 2 added the utility effect.
-pub const CHAIN_SCHEMA_VERSION: u32 = 2;
+/// Version 2 added the utility effect, 3 the reverb and delay.
+pub const CHAIN_SCHEMA_VERSION: u32 = 3;
 pub const MAX_SLOTS: usize = 16;
 pub type Frame = [f32; 2];
 
@@ -137,6 +137,19 @@ pub enum Effect {
         pan: f32,
         #[serde(default = "unity")]
         width: f32,
+    },
+    Reverb {
+        decay_s: f32,
+        damping_hz: f32,
+        mix: f32,
+    },
+    Delay {
+        time_ms: f32,
+        feedback: f32,
+        damping_hz: f32,
+        mix: f32,
+        #[serde(default)]
+        ping_pong: bool,
     },
 }
 
@@ -264,6 +277,38 @@ impl Effect {
                     Err("Utility settings are out of range.")
                 }
             }
+            Self::Reverb {
+                decay_s,
+                damping_hz,
+                mix,
+            } => {
+                if within(decay_s, 0.1, 10.0)
+                    && within(damping_hz, 500.0, 20_000.0)
+                    && within(mix, 0.0, 1.0)
+                {
+                    Ok(())
+                } else {
+                    Err("Reverb settings are out of range.")
+                }
+            }
+            // Feedback stays under 1, so echoes always die away.
+            Self::Delay {
+                time_ms,
+                feedback,
+                damping_hz,
+                mix,
+                ..
+            } => {
+                if within(time_ms, 20.0, 2_000.0)
+                    && within(feedback, 0.0, 0.9)
+                    && within(damping_hz, 500.0, 20_000.0)
+                    && within(mix, 0.0, 1.0)
+                {
+                    Ok(())
+                } else {
+                    Err("Delay settings are out of range.")
+                }
+            }
         }
     }
 }
@@ -278,6 +323,30 @@ enum Stage {
     Compressor(Box<compressor::Compressor>, compressor::Controls),
     Limiter(Box<limiter::Limiter>, limiter::Controls),
     Utility(Balance),
+    Reverb(Box<reverb::Reverb>, reverb::Controls),
+    Delay(Box<echo::Echo>, echo::Controls),
+}
+
+fn room(value: cueframe_core::devices::Reverb) -> reverb::Controls {
+    reverb::Controls {
+        predelay_ms: 20.0,
+        decay_s: value.decay_s,
+        damping_hz: value.damping_hz,
+        mix: value.mix,
+        ..reverb::Controls::NEUTRAL
+    }
+}
+
+fn echoes(value: cueframe_core::devices::Delay) -> echo::Controls {
+    echo::Controls {
+        time_ms: value.time_ms,
+        feedback: value.feedback,
+        low_cut_hz: 100.0,
+        high_cut_hz: value.damping_hz,
+        ping_pong: value.ping_pong,
+        mix: value.mix,
+        ..echo::Controls::NEUTRAL
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -398,6 +467,45 @@ impl Stage {
                 pan,
                 width,
             }),
+            Effect::Reverb { .. } | Effect::Delay { .. } => {
+                return Self::space(effect, sample_rate_hz);
+            }
+        })
+    }
+
+    fn space(effect: &Effect, sample_rate_hz: f32) -> Option<Self> {
+        Some(match *effect {
+            Effect::Reverb {
+                decay_s,
+                damping_hz,
+                mix,
+            } => {
+                let controls = room(cueframe_core::devices::Reverb {
+                    decay_s,
+                    damping_hz,
+                    mix,
+                });
+                let dsp = reverb::Reverb::new(controls, sample_rate_hz)?;
+                Self::Reverb(Box::new(dsp), controls)
+            }
+            Effect::Delay {
+                time_ms,
+                feedback,
+                damping_hz,
+                mix,
+                ping_pong,
+            } => {
+                let controls = echoes(cueframe_core::devices::Delay {
+                    time_ms,
+                    feedback,
+                    damping_hz,
+                    mix,
+                    ping_pong,
+                });
+                let dsp = echo::Echo::new(controls, sample_rate_hz)?;
+                Self::Delay(Box::new(dsp), controls)
+            }
+            _ => return None,
         })
     }
 
@@ -408,6 +516,8 @@ impl Stage {
             Self::Compressor(dsp, controls) => dsp.process(frame, *controls),
             Self::Limiter(dsp, controls) => dsp.process(frame, *controls),
             Self::Utility(balance) => balance.process(frame),
+            Self::Reverb(dsp, controls) => dsp.process(frame, *controls),
+            Self::Delay(dsp, controls) => dsp.process(frame, *controls),
         }
     }
 

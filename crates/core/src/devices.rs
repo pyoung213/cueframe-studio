@@ -147,6 +147,60 @@ impl Utility {
     };
 }
 
+/// The sound of a room. It rings for `decay_s` and never builds up.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reverb {
+    /// How long the room takes to fade by 60 dB.
+    pub decay_s: f32,
+    /// Highs above this fade sooner, as they do in a furnished room.
+    pub damping_hz: f32,
+    /// 0 only the sound itself, 1 only the room.
+    pub mix: f32,
+}
+
+impl Reverb {
+    pub const DECAY_S: Range = 0.1..=10.0;
+    pub const DAMPING_HZ: Range = 500.0..=20_000.0;
+    pub const MIX: Range = 0.0..=1.0;
+    /// A small room, quiet enough to keep words clear.
+    pub const USUAL: Self = Self {
+        decay_s: 1.2,
+        damping_hz: 6_000.0,
+        mix: 0.15,
+    };
+}
+
+/// Echoes, each quieter than the one before.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delay {
+    pub time_ms: f32,
+    /// How much of each echo comes back as the next. Below 1, so echoes always die away.
+    pub feedback: f32,
+    /// Highs above this fade from each echo to the next.
+    pub damping_hz: f32,
+    /// 0 only the sound itself, 1 only its echoes.
+    pub mix: f32,
+    /// Echoes alternate left and right.
+    #[serde(default)]
+    pub ping_pong: bool,
+}
+
+impl Delay {
+    pub const TIME_MS: Range = 20.0..=2_000.0;
+    pub const FEEDBACK: Range = 0.0..=0.9;
+    pub const DAMPING_HZ: Range = 500.0..=20_000.0;
+    pub const MIX: Range = 0.0..=1.0;
+    pub const USUAL: Self = Self {
+        time_ms: 300.0,
+        feedback: 0.3,
+        damping_hz: 5_000.0,
+        mix: 0.2,
+        ping_pong: false,
+    };
+}
+
 /// Devices with settings of their own. An absent one plays the preset's.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -159,6 +213,10 @@ pub struct Devices {
     pub limiter: Option<Limiter>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub utility: Option<Utility>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reverb: Option<Reverb>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delay: Option<Delay>,
 }
 
 impl Devices {
@@ -220,6 +278,31 @@ impl Devices {
             ])
         {
             return invalid("Utility takes gain of ±24 dB, pan −1 to 1 and width 0 to 2.");
+        }
+        self.check_space()
+    }
+}
+
+impl Devices {
+    fn check_space(&self) -> Result<(), EditError> {
+        if let Some(value) = self.reverb
+            && !(Reverb::DECAY_S.contains(&value.decay_s)
+                && Reverb::DAMPING_HZ.contains(&value.damping_hz)
+                && Reverb::MIX.contains(&value.mix))
+        {
+            return invalid(
+                "Reverb takes a decay of 0.1 to 10 s, damping 500 Hz to 20 kHz and mix 0 to 1.",
+            );
+        }
+        if let Some(value) = self.delay
+            && !(Delay::TIME_MS.contains(&value.time_ms)
+                && Delay::FEEDBACK.contains(&value.feedback)
+                && Delay::DAMPING_HZ.contains(&value.damping_hz)
+                && Delay::MIX.contains(&value.mix))
+        {
+            return invalid(
+                "Delay takes a time of 20 to 2000 ms, feedback 0 to 0.9, damping 500 Hz to 20 kHz and mix 0 to 1.",
+            );
         }
         Ok(())
     }
@@ -298,6 +381,14 @@ impl Effects {
         self.devices.utility.unwrap_or(Utility::NEUTRAL)
     }
 
+    pub fn reverb(&self) -> Reverb {
+        self.devices.reverb.unwrap_or(Reverb::USUAL)
+    }
+
+    pub fn delay(&self) -> Delay {
+        self.devices.delay.unwrap_or(Delay::USUAL)
+    }
+
     /// Whether a device has settings of its own, different from the preset's.
     pub fn edited(&self, stage: Stage) -> bool {
         match stage {
@@ -306,6 +397,8 @@ impl Effects {
             Stage::Compressor => self.devices.compressor.is_some(),
             Stage::Limiter => self.devices.limiter.is_some(),
             Stage::Utility => self.devices.utility.is_some(),
+            Stage::Reverb => self.devices.reverb.is_some(),
+            Stage::Delay => self.devices.delay.is_some(),
         }
     }
 
@@ -317,6 +410,8 @@ impl Effects {
             Stage::Compressor => self.devices.compressor = None,
             Stage::Limiter => self.devices.limiter = None,
             Stage::Utility => self.devices.utility = None,
+            Stage::Reverb => self.devices.reverb = None,
+            Stage::Delay => self.devices.delay = None,
         }
     }
 
@@ -354,6 +449,24 @@ mod tests {
     }
 
     #[test]
+    fn a_room_goes_before_the_limiter_and_leaves_without_a_trace() {
+        let plain = Effects::new(Preset::Podcast);
+        let mut effects = plain.clone();
+        assert!(!effects.rings(), "presets stay dry");
+        effects.toggle(Stage::Reverb);
+        effects.toggle(Stage::Delay);
+        effects.devices.delay = Some(Delay::USUAL);
+        effects.validate().unwrap();
+        assert_eq!(effects.order.last(), Some(&Stage::Limiter));
+        effects.toggle(Stage::Delay);
+        effects.toggle(Stage::Reverb);
+        assert!(!effects.rings(), "bypassed");
+        effects.remove(Stage::Reverb);
+        effects.remove(Stage::Delay);
+        assert_eq!(effects, plain);
+    }
+
+    #[test]
     fn settings_outside_their_range_are_refused() {
         let effects = Effects::new(Preset::Clean);
         for frequency_hz in [0.0, 19.0, 24_000.0, f32::NAN, f32::INFINITY] {
@@ -375,6 +488,22 @@ mod tests {
             ..effects.limiter()
         });
         assert!(bad.validate().is_err());
+        for feedback in [1.0, -0.1, f32::NAN] {
+            let mut bad = effects.clone();
+            bad.devices.delay = Some(Delay {
+                feedback,
+                ..Delay::USUAL
+            });
+            assert!(bad.validate().is_err(), "{feedback}");
+        }
+        for decay_s in [0.0, 60.0, f32::INFINITY] {
+            let mut bad = effects.clone();
+            bad.devices.reverb = Some(Reverb {
+                decay_s,
+                ..Reverb::USUAL
+            });
+            assert!(bad.validate().is_err(), "{decay_s}");
+        }
         let mut bad = effects;
         bad.devices.utility = Some(Utility {
             width: -1.0,

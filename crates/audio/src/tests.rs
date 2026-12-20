@@ -111,10 +111,10 @@ fn bad_chain_files_name_the_problem() {
         "{err}"
     );
 
-    spec["schema_version"] = 3.into();
+    spec["schema_version"] = (CHAIN_SCHEMA_VERSION + 1).into();
     assert_eq!(
         ChainSpec::from_json(&serde_json::to_vec(&spec).unwrap()),
-        Err(ChainError::UnsupportedSchema(3))
+        Err(ChainError::UnsupportedSchema(CHAIN_SCHEMA_VERSION + 1))
     );
     assert!(matches!(
         ChainSpec::from_json(

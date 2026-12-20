@@ -79,15 +79,21 @@ pub enum Stage {
     Limiter,
     /// Level, balance and width. Off until someone adds it.
     Utility,
+    /// A room around the sound. Off until someone adds it. Schema 30.
+    Reverb,
+    /// Echoes. Off until someone adds it. Schema 30.
+    Delay,
 }
 
 impl Stage {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Cleanup,
         Self::Equalizer,
         Self::Compressor,
         Self::Limiter,
         Self::Utility,
+        Self::Reverb,
+        Self::Delay,
     ];
     /// What a new preset runs.
     const USUAL: [Self; 4] = [
@@ -104,7 +110,19 @@ impl Stage {
             Self::Compressor => "Compressor",
             Self::Limiter => "Limiter",
             Self::Utility => "Utility",
+            Self::Reverb => "Reverb",
+            Self::Delay => "Delay",
         }
+    }
+
+    /// Whether it is an extra that a preset does not start with.
+    pub fn added(self) -> bool {
+        !Self::USUAL.contains(&self)
+    }
+
+    /// Whether it goes on sounding after its input stops.
+    pub const fn rings(self) -> bool {
+        matches!(self, Self::Reverb | Self::Delay)
     }
 }
 
@@ -131,17 +149,6 @@ impl Effects {
         }
     }
 
-    pub fn all_stages(&self) -> Vec<Stage> {
-        self.order
-            .iter()
-            .copied()
-            .chain(
-                Stage::ALL
-                    .into_iter()
-                    .filter(|stage| !self.order.contains(stage)),
-            )
-            .collect()
-    }
     pub fn enabled(&self, stage: Stage) -> bool {
         self.order.contains(&stage) && !self.bypassed.contains(&stage)
     }
@@ -151,8 +158,25 @@ impl Effects {
         } else if self.order.contains(&stage) {
             self.bypassed.retain(|item| *item != stage);
         } else {
-            self.order.push(stage);
+            // A room or echo goes before the limiter, which then still holds the ceiling.
+            let limiter = self.order.iter().position(|item| *item == Stage::Limiter);
+            let at = limiter.filter(|_| stage.rings());
+            self.order.insert(at.unwrap_or(self.order.len()), stage);
         }
+    }
+
+    /// Takes an added device out, with its settings.
+    pub fn remove(&mut self, stage: Stage) {
+        self.order.retain(|item| *item != stage);
+        self.bypassed.retain(|item| *item != stage);
+        self.reset(stage);
+    }
+
+    /// Whether sound goes on after its input stops.
+    pub fn rings(&self) -> bool {
+        Stage::ALL
+            .into_iter()
+            .any(|stage| stage.rings() && self.enabled(stage))
     }
     pub fn move_stage(&mut self, stage: Stage, to: usize) {
         if let Some(index) = self.order.iter().position(|item| *item == stage)
@@ -178,7 +202,7 @@ impl Effects {
             .all(|(i, stage)| !self.order[..i].contains(stage));
         if self.order.is_empty() || !unique {
             return Err(EditError::Invalid(
-                "An effect chain needs one to five different stages.".into(),
+                "An effect chain needs one to seven different stages.".into(),
             ));
         }
         self.check_devices()

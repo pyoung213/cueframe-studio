@@ -843,8 +843,8 @@ and delivery marks. Reordering changes script order and leaves timeline clips in
 
 ## Effect chains
 
-A chain is a list of up to 16 effects: `cleanup`, `equalizer` (up to 8 bands), `compressor` and
-`limiter`. It runs on 32-bit float stereo frames. `Chain::process` keeps state across calls and is
+A chain is a list of up to 16 effects: `cleanup`, `equalizer` (up to 8 bands), `compressor`,
+`limiter`, `utility`, `reverb` and `delay`. It runs on 32-bit float stereo frames. `Chain::process` keeps state across calls and is
 safe on the audio thread. `Chain::render` processes a whole clip and removes the chain's latency.
 `crates/audio/chains/voice-clean.json` is the built-in narration cleanup. Its structure follows
 audio-platform's `plugins/chains`, but each slot holds its settings inline instead of a plug-in preset.
@@ -989,6 +989,14 @@ are a separate stage and never rewrite a device.
 value) to the running mix over a bounded channel; `Chain::tune` moves there over a few milliseconds
 with filters, envelopes and delays intact and nothing allocated. Changing which devices run, or
 their order, needs a new chain, so playback restarts at the playhead on release.
+
+**Reverb and delay (schema 30).** `Stage::Reverb` and `Stage::Delay` wrap `dsp::reverb` and
+`dsp::echo`. They are off until added and go in before the limiter. `core/devices.rs` holds their
+ranges and usual settings; feedback is at most 0.9. Their buffers are allocated with the chain, off
+the audio thread. Every play, seek, bypass, project switch and render builds a new `Mix`, so nothing
+rings from before; a loop keeps the same chain, so a tail runs on over the seam. The lane's chain
+runs on silence between clips, which carries a tail over a clip's edge. `TrackMix::fade_tail` ends
+it over 20 ms where the mix ends, for preview and export alike, and the length never changes.
 
 **Saved chains.** `core/chains.rs` has `SavedChain`: a version, a name, the rack's `Effects` and, from
 a voice track, the active tone and de-esser amount. Level, ducking, curves, media and speakers stay

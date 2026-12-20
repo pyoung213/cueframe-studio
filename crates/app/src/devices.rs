@@ -2,7 +2,7 @@
 //! with typed values for the others. Every control reads and writes the same units.
 
 use crate::{Adjust, Message, Studio, knob, media, style, timeline};
-use cueframe_core::devices::{Band, Compressor, Equalizer, Limiter, Shape, Utility};
+use cueframe_core::devices::{Band, Compressor, Delay, Equalizer, Limiter, Reverb, Shape, Utility};
 use cueframe_core::{Effects, Stage, Track};
 use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
@@ -30,6 +30,13 @@ pub enum Field {
     Level,
     Pan,
     Width,
+    Decay,
+    RoomDamping,
+    RoomMix,
+    Time,
+    Feedback,
+    EchoDamping,
+    EchoMix,
 }
 
 #[derive(Clone, Debug)]
@@ -47,6 +54,9 @@ pub enum Action {
     Remove(usize),
     Toggle,
     Reset,
+    PingPong,
+    /// Takes an added device out of the rack.
+    TakeOut,
 }
 
 const fn fields(stage: Stage) -> &'static [Field] {
@@ -63,6 +73,13 @@ const fn fields(stage: Stage) -> &'static [Field] {
         ],
         Stage::Limiter => &[Field::Drive, Field::Ceiling, Field::Recovery],
         Stage::Utility => &[Field::Level, Field::Pan, Field::Width],
+        Stage::Reverb => &[Field::Decay, Field::RoomDamping, Field::RoomMix],
+        Stage::Delay => &[
+            Field::Time,
+            Field::Feedback,
+            Field::EchoDamping,
+            Field::EchoMix,
+        ],
     }
 }
 
@@ -83,6 +100,11 @@ impl Field {
             Self::Drive => "Input",
             Self::Pan => "Pan",
             Self::Width => "Width",
+            Self::Decay => "Decay",
+            Self::RoomDamping | Self::EchoDamping => "Damping",
+            Self::RoomMix | Self::EchoMix => "Mix",
+            Self::Time => "Time",
+            Self::Feedback => "Feedback",
         }
     }
 
@@ -106,6 +128,13 @@ impl Field {
             Self::Level => ("dB", Utility::GAIN_DB, 1.0, 1),
             Self::Pan => ("L / R", Utility::PAN, 100.0, 0),
             Self::Width => ("%", Utility::WIDTH, 100.0, 0),
+            Self::Decay => ("s", Reverb::DECAY_S, 1.0, 1),
+            Self::RoomDamping => ("Hz", Reverb::DAMPING_HZ, 1.0, 0),
+            Self::RoomMix => ("%", Reverb::MIX, 100.0, 0),
+            Self::Time => ("ms", Delay::TIME_MS, 1.0, 0),
+            Self::Feedback => ("%", Delay::FEEDBACK, 100.0, 0),
+            Self::EchoDamping => ("Hz", Delay::DAMPING_HZ, 1.0, 0),
+            Self::EchoMix => ("%", Delay::MIX, 100.0, 0),
         }
     }
 
@@ -113,7 +142,16 @@ impl Field {
     const fn proportional(self) -> bool {
         matches!(
             self,
-            Self::Frequency | Self::Q | Self::Ratio | Self::Attack | Self::Release | Self::Recovery
+            Self::Frequency
+                | Self::Q
+                | Self::Ratio
+                | Self::Attack
+                | Self::Release
+                | Self::Recovery
+                | Self::Decay
+                | Self::RoomDamping
+                | Self::Time
+                | Self::EchoDamping
         )
     }
 
@@ -164,7 +202,9 @@ impl Field {
         let typed = typed.replace('−', "-");
         let (number, thousand) = match (self, typed.trim_end_matches("hz").trim().strip_suffix('k'))
         {
-            (Self::Frequency, Some(number)) => (number.to_owned(), 1_000.0),
+            (Self::Frequency | Self::RoomDamping | Self::EchoDamping, Some(number)) => {
+                (number.to_owned(), 1_000.0)
+            }
             _ => (
                 typed
                     .trim_end_matches(&unit.to_lowercase())
@@ -192,7 +232,7 @@ impl Field {
         let band = equalizer.bands.get(band).copied();
         let band = band.unwrap_or(Band::new(Shape::Bell, 1_000.0, 0.0, 1.0));
         let (compressor, limiter) = (effects.compressor(), effects.limiter());
-        let utility = effects.utility();
+        let (utility, room, echo) = (effects.utility(), effects.reverb(), effects.delay());
         match self {
             Self::Frequency => band.frequency_hz,
             Self::Gain => band.gain_db,
@@ -210,6 +250,13 @@ impl Field {
             Self::Level => utility.gain_db,
             Self::Pan => utility.pan,
             Self::Width => utility.width,
+            Self::Decay => room.decay_s,
+            Self::RoomDamping => room.damping_hz,
+            Self::RoomMix => room.mix,
+            Self::Time => echo.time_ms,
+            Self::Feedback => echo.feedback,
+            Self::EchoDamping => echo.damping_hz,
+            Self::EchoMix => echo.mix,
         }
     }
 
@@ -217,6 +264,7 @@ impl Field {
         let mut equalizer = effects.equalizer();
         let (mut compressor, mut limiter) = (effects.compressor(), effects.limiter());
         let mut utility = effects.utility();
+        let (mut room, mut echo) = (effects.reverb(), effects.delay());
         let mut unused = 0.0;
         let band = equalizer.bands.get_mut(index);
         let place = match self {
@@ -236,6 +284,13 @@ impl Field {
             Self::Level => &mut utility.gain_db,
             Self::Pan => &mut utility.pan,
             Self::Width => &mut utility.width,
+            Self::Decay => &mut room.decay_s,
+            Self::RoomDamping => &mut room.damping_hz,
+            Self::RoomMix => &mut room.mix,
+            Self::Time => &mut echo.time_ms,
+            Self::Feedback => &mut echo.feedback,
+            Self::EchoDamping => &mut echo.damping_hz,
+            Self::EchoMix => &mut echo.mix,
         };
         *place = value;
         match self {
@@ -244,6 +299,10 @@ impl Field {
             }
             Self::Ceiling | Self::Drive | Self::Recovery => effects.devices.limiter = Some(limiter),
             Self::Level | Self::Pan | Self::Width => effects.devices.utility = Some(utility),
+            Self::Decay | Self::RoomDamping | Self::RoomMix => effects.devices.reverb = Some(room),
+            Self::Time | Self::Feedback | Self::EchoDamping | Self::EchoMix => {
+                effects.devices.delay = Some(echo);
+            }
             _ => effects.devices.compressor = Some(compressor),
         }
     }
@@ -343,6 +402,17 @@ impl Studio {
                 effects.devices.equalizer = Some(equalizer);
             }
             Action::Toggle => effects.toggle(stage),
+            Action::PingPong => {
+                let delay = effects.delay();
+                effects.devices.delay = Some(Delay {
+                    ping_pong: !delay.ping_pong,
+                    ..delay
+                });
+            }
+            Action::TakeOut => {
+                effects.remove(stage);
+                self.rack.open = None;
+            }
             Action::Reset => {
                 effects.reset(stage);
                 self.rack.band = 0;
@@ -391,6 +461,21 @@ impl Studio {
                 button(text(format!("Reset to {}", effects.preset.name())).size(12))
                     .style(style::ghost)
                     .on_press(send(Action::Reset)),
+            );
+        }
+        if stage == Stage::Delay {
+            let on = effects.delay().ping_pong;
+            header = header.push(
+                button(text("Ping-pong").size(11))
+                    .style(style::chip(on))
+                    .on_press(send(Action::PingPong)),
+            );
+        }
+        if stage.added() {
+            header = header.push(
+                button(text("Take out").size(12))
+                    .style(style::ghost)
+                    .on_press(send(Action::TakeOut)),
             );
         }
         header = header.push(Space::new().width(Length::Fill));
@@ -917,12 +1002,29 @@ mod tests {
 
         // Utility joins the rack when it is first set.
         desk.click("‹ Rack");
-        desk.apply(vec![Message::Device(Action::Open(Some(Stage::Utility)))]);
+        desk.click("+ Utility");
         let field = desk.at("device-Width").center();
         desk.double_click(field);
         desk.typed("50");
         desk.key(iced::keyboard::key::Named::Enter);
         assert!(effects(&desk).enabled(Stage::Utility));
         assert_eq!(effects(&desk).utility().width, 0.5);
+
+        // A room comes in before the limiter, with its settings open, and leaves in one step.
+        desk.click("‹ Rack");
+        let before = effects(&desk);
+        desk.click("+ Delay");
+        desk.click("Ping-pong");
+        let field = desk.at("device-Time").center();
+        desk.double_click(field);
+        desk.typed("450");
+        desk.key(iced::keyboard::key::Named::Enter);
+        let delay = effects(&desk).delay();
+        assert!(delay.ping_pong && (delay.time_ms - 450.0).abs() < 1e-3);
+        let order = effects(&desk).order;
+        let place = |stage| order.iter().position(|item| *item == stage);
+        assert!(place(Stage::Delay) < place(Stage::Limiter));
+        desk.click("Take out");
+        assert_eq!(effects(&desk), before);
     }
 }

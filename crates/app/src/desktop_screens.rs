@@ -133,6 +133,12 @@ fn track_at(desk: &Desk, index: usize) -> uuid::Uuid {
     desk.studio.session.project().tracks[index].id
 }
 
+const DEVICES: [(&str, cueframe_core::Stage); 3] = [
+    ("device-eq", cueframe_core::Stage::Equalizer),
+    ("device-compressor", cueframe_core::Stage::Compressor),
+    ("device-delay", cueframe_core::Stage::Delay),
+];
+
 /// A saved sound being heard on the track whose rack is open.
 fn open_saved_chains(desk: &mut Desk) {
     desk.apply(vec![
@@ -274,10 +280,8 @@ fn the_editor_looks_as_reviewed() {
     desk.hover(line + iced::Vector::new(440.0, 0.0));
     check("copying-clips", &mut desk, 1.0);
 
-    for (name, stage) in [
-        ("device-eq", cueframe_core::Stage::Equalizer),
-        ("device-compressor", cueframe_core::Stage::Compressor),
-    ] {
+    for (name, stage) in DEVICES {
+        mixing.apply(vec![Message::Rack(rack::Action::Add(stage))]);
         mixing.apply(vec![Message::Device(devices::Action::Open(Some(stage)))]);
         check(name, &mut mixing, 1.0);
     }

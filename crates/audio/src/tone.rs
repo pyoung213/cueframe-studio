@@ -174,6 +174,24 @@ pub fn preset_chain(effects: &Effects) -> Result<ChainSpec, ChainError> {
                     width: value.width,
                 }
             }
+            Stage::Reverb => {
+                let value = effects.reverb();
+                Effect::Reverb {
+                    decay_s: value.decay_s,
+                    damping_hz: value.damping_hz,
+                    mix: value.mix,
+                }
+            }
+            Stage::Delay => {
+                let value = effects.delay();
+                Effect::Delay {
+                    time_ms: value.time_ms,
+                    feedback: value.feedback,
+                    damping_hz: value.damping_hz,
+                    mix: value.mix,
+                    ping_pong: value.ping_pong,
+                }
+            }
         })
         .collect();
     let spec = ChainSpec {

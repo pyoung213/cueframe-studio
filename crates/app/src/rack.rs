@@ -12,6 +12,8 @@ pub enum Action {
     Hover(Stage),
     Release,
     Shift(bool),
+    /// Puts a device in the rack and opens its settings.
+    Add(Stage),
 }
 
 #[derive(Default)]
@@ -100,6 +102,15 @@ impl Studio {
                     self.set_effects(id, settings);
                 }
             }
+            Action::Add(stage) => {
+                if let Some(value) = &mut settings
+                    && !value.order.contains(&stage)
+                {
+                    value.toggle(stage);
+                    self.set_effects(id, settings);
+                    self.device_action(crate::devices::Action::Open(Some(stage)));
+                }
+            }
             Action::Dry(_) => {}
         }
     }
@@ -160,13 +171,9 @@ impl Studio {
         } else {
             style::label("Choose a preset to add devices.")
         };
-        let rack = row![
-            channel,
-            container(controls).width(320),
-            container(stages).width(560)
-        ]
-        .spacing(18)
-        .align_y(Alignment::Center);
+        let rack = row![channel, container(controls).width(320), stages]
+            .spacing(18)
+            .align_y(Alignment::Center);
         Some(
             container(iced::widget::scrollable(rack).direction(
                 iced::widget::scrollable::Direction::Horizontal(
@@ -183,7 +190,7 @@ impl Studio {
     fn stages<'a>(&self, track: &Track, effects: &Effects) -> Element<'a, Message> {
         let mut devices = row![].spacing(4);
         let id = track.id;
-        for stage in effects.all_stages() {
+        for &stage in &effects.order {
             let enabled = effects.enabled(stage);
             let highlighted = self
                 .rack
@@ -200,11 +207,7 @@ impl Studio {
             .on_press(Message::Rack(Action::Grab(stage)));
             let mut toggled = effects.clone();
             toggled.toggle(stage);
-            let state = match (enabled, effects.order.contains(&stage)) {
-                (true, _) => "On",
-                (false, true) => "Bypassed",
-                (false, false) => "Off",
-            };
+            let state = if enabled { "On" } else { "Bypassed" };
             let toggle = button(text(state).size(11))
                 .style(style::chip(enabled))
                 .on_press(Message::TrackEffects(id, Some(toggled)));
@@ -239,8 +242,23 @@ impl Studio {
                     .on_release(Message::Rack(Action::Release)),
             );
         }
+        let mut heading = row![style::label(
+            "Signal flow · drag device titles or use Alt + ← / →"
+        )]
+        .spacing(6)
+        .align_y(Alignment::Center);
+        for stage in Stage::ALL {
+            if !effects.order.contains(&stage) && stage.added() {
+                heading = heading.push(
+                    button(text(format!("+ {}", stage.name())).size(11))
+                        .padding([2, 6])
+                        .style(style::ghost)
+                        .on_press(Message::Rack(Action::Add(stage))),
+                );
+            }
+        }
         column![
-            style::label("Signal flow · drag device titles or use Alt + ← / →"),
+            heading,
             devices,
             style::label(if track.kind == TrackKind::Music {
                 "Ducking follows the rack."

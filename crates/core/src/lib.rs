@@ -48,7 +48,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 29;
+pub const SCHEMA_VERSION: u32 = 30;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -854,7 +854,7 @@ impl Project {
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
-        // styles, 21 output shapes, 22 script links, 27 crossfades, 28 bypassed curves and 29 device settings; older projects have none of them.
+        // styles, 21 output shapes, 22 script links, 27 crossfades, 28 bypassed curves, 29 device settings and 30 reverb and delay; older projects have none of them.
         if header.schema_version == 25 {
             for track in &mut project.tracks {
                 if track.effects.is_some() {
