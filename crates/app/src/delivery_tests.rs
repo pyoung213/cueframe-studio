@@ -273,6 +273,27 @@ fn failures_say_what_would_help_and_never_claim_a_file() {
 }
 
 #[test]
+fn a_name_for_a_format_studio_does_not_write_never_holds_another() {
+    let dir = folder();
+    let mut studio = studio(&dir);
+    let usual = Choices::usual(studio.session.project());
+    for (format, real) in [
+        (Format::Video, "cut.mp4.webm"),
+        (Format::Sound, "cut.mp4.wav"),
+    ] {
+        pick(
+            &mut studio,
+            Choices { format, ..usual },
+            &dir.join("cut.mp4"),
+        );
+        finish(&mut studio);
+        assert!(matches!(state(&studio), State::Done));
+        assert!(dir.join(real).exists() && !dir.join("cut.mp4").exists());
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn files_the_dialog_did_not_ask_about_are_asked_about_here() {
     let dir = folder();
     let mut studio = studio(&dir);

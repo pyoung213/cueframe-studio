@@ -93,6 +93,34 @@ overrides both), and include FFmpeg's LGPL notice and source offer. H.264/HEVC d
 need patent review per market. MPL-2.0 crates
 (symphonia, cssparser) are acceptable with their notices.
 
+## MP4 export (H.264 and AAC): not cleared
+
+Studio doesn't write MP4. WebM and WAV need no patent licence that we know of. This records what was
+found on 2026-12-19 for #135 and what the owner has to decide; it is not legal advice.
+
+| Encoder | Where | Code licence | Patents |
+|---|---|---|---|
+| VideoToolbox H.264 and AudioToolbox AAC, through FFmpeg's `h264_videotoolbox` and `aac_at` | macOS | System frameworks; both work in an LGPL FFmpeg | macOS licenses AVC for a consumer's personal, non-commercial use only and says commercial use needs additional licensing (macOS licence agreement, H.264/AVC notice) |
+| Media Foundation H.264 and AAC, through FFmpeg's `h264_mf` and `aac_mf` | Windows | System frameworks; LGPL FFmpeg | Windows terms not reviewed; nothing tested |
+| libx264 | Any | GPL: must not ship | Same patents |
+| libopenh264 | Any | BSD | Cisco's royalty cover applies to the binary Cisco distributes, not to one we build; terms not reviewed |
+| FFmpeg's own `aac` | Any | LGPL | Same AAC patents |
+
+- **H.264 pool (Via LA).** Its [briefing](https://via-la.com/wp-content/uploads/2025/09/avcweb.pdf)
+  charges encoder and decoder products nothing for the first 100,000 units a year, then $0.20 each,
+  and free internet video nothing. That term ended on 2025-12-31, so the current one must be checked.
+- **AAC pool (Via LA).** Its [programme page](https://www.via-la.com/licensing-programs/aac/) charges
+  nothing for distributing AAC, but makers of encoders need a licence, charged per unit. No free
+  allowance was found.
+
+**Proposed route:** macOS first, with the system encoders only, bundling no new component. Before it
+is built, the owner decides, with counsel, (1) whether Studio needs its own H.264 and AAC pool licences
+when the system encodes, and (2) whether customers making commercial videos are covered or must be told
+they need a licence. Windows and Linux stay WebM and WAV until reviewed the same way.
+
+**Platform matrix:** none approved, none tested. The development FFmpeg on an Apple silicon Mac lists
+`h264_videotoolbox` and `aac_at`; no sample was made with them.
+
 ## Model weights
 
 Each TTS/STT/LLM model has its own licence, separate from the code. Before a model is offered in
