@@ -8,6 +8,8 @@ mod capture;
 mod compose;
 mod cuts;
 mod dialogue;
+#[cfg(test)]
+mod editor_tests;
 mod engine;
 mod handles;
 mod icon;
@@ -442,20 +444,9 @@ enum Message {
 }
 
 impl Studio {
-    fn new() -> (Self, Task<Message>) {
-        let (dir, project, notice) = match store::last() {
-            Some((dir, project)) => (dir, project, None),
-            None => match store::create("Untitled project") {
-                Ok((dir, project)) => (dir, project, None),
-                Err(error) => (
-                    std::env::temp_dir(),
-                    Project::new("Untitled project"),
-                    Some(error),
-                ),
-            },
-        };
-        let mut studio = Self {
-            session: session::Session::new(dir, project),
+    fn with_session(session: session::Session) -> Self {
+        Self {
+            session,
             agents: mcp::Agents::default(),
             videos: HashMap::new(),
             frame: None,
@@ -485,7 +476,7 @@ impl Studio {
             px_per_s: 40.0,
             playing: None,
             speaker: None,
-            notice,
+            notice: None,
             exporting: false,
             projects: Vec::new(),
             new_title: String::new(),
@@ -508,7 +499,7 @@ impl Studio {
             revise_note: String::new(),
             edit_check: None,
             capture: Capture::Idle,
-            styles: store::styles(),
+            styles: Vec::new(),
             style_name: String::new(),
             font_typed: None,
             cut_suggestions: None,
@@ -519,14 +510,30 @@ impl Studio {
             fingerprints: HashMap::new(),
             timing_words: None,
             stop_words: std::sync::Arc::default(),
-            speech: if speech::installed() {
-                SpeechModel::Installed
-            } else {
-                SpeechModel::Missing
-            },
+            speech: SpeechModel::Missing,
             words_problem: None,
             timeline_view: (0.0, 1600.0),
+        }
+    }
+
+    fn new() -> (Self, Task<Message>) {
+        let (dir, project, notice) = match store::last() {
+            Some((dir, project)) => (dir, project, None),
+            None => match store::create("Untitled project") {
+                Ok((dir, project)) => (dir, project, None),
+                Err(error) => (
+                    std::env::temp_dir(),
+                    Project::new("Untitled project"),
+                    Some(error),
+                ),
+            },
         };
+        let mut studio = Self::with_session(session::Session::new(dir, project));
+        studio.notice = notice;
+        studio.styles = store::styles();
+        if speech::installed() {
+            studio.speech = SpeechModel::Installed;
+        }
         let load = studio.load_audio();
         let words = studio.check_words();
         (
@@ -4074,15 +4081,17 @@ impl Studio {
 
     /// The open drawer, if any, at a fixed width beside the canvas.
     fn drawer(&self) -> Option<(f32, Element<'_, Message>)> {
+        let narration_width = layout::narration_width(self.window_width);
         let (width, content) = match self.page {
             Page::Media => (layout::MEDIA, self.media()),
             Page::Narration => (
-                layout::NARRATION,
+                narration_width,
                 self.narration
                     .view(
                         &self.voices.profiles,
                         self.session.project(),
                         &self.dialogue,
+                        narration_width < layout::NARRATION,
                     )
                     .map(Message::Narration),
             ),
@@ -5494,28 +5503,26 @@ impl Studio {
     }
 
     fn media(&self) -> Element<'_, Message> {
-        let header = row![
-            column![
-                text("Media").size(22).font(style::BOLD),
-                style::label(
-                    "Sound and pictures in this project. Files are copied in and never changed."
-                ),
+        let header = column![
+            text("Media").size(22).font(style::BOLD),
+            style::label("Imported files are copied into this project."),
+            row![
+                button(text("Import…").size(13))
+                    .padding([8, 16])
+                    .style(style::primary)
+                    .on_press(Message::Import),
+                button(text("Capture window…").size(13))
+                    .padding([8, 16])
+                    .style(style::ghost)
+                    .on_press_maybe(
+                        matches!(self.capture, Capture::Idle)
+                            .then_some(Message::Capture(Capturing::List))
+                    ),
             ]
-            .spacing(2),
-            Space::new().width(Length::Fill),
-            button(text("Capture window…").size(13))
-                .padding([8, 16])
-                .style(style::ghost)
-                .on_press_maybe(
-                    matches!(self.capture, Capture::Idle)
-                        .then_some(Message::Capture(Capturing::List)),
-                ),
-            button(text("Import…").size(13))
-                .padding([8, 16])
-                .style(style::primary)
-                .on_press(Message::Import),
+            .spacing(8)
+            .wrap()
         ]
-        .align_y(Alignment::Center);
+        .spacing(8);
         let cards = self
             .session
             .project()

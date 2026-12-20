@@ -6,6 +6,14 @@
 pub const MEDIA: f32 = 460.0;
 
 pub const NARRATION: f32 = 720.0;
+pub fn narration_width(window: f32) -> f32 {
+    if window >= NARRATION + MIN_CANVAS {
+        NARRATION
+    } else {
+        window.min(400.0)
+    }
+}
+
 pub const STORY: f32 = 300.0;
 pub const INSPECTOR: f32 = 380.0;
 pub const MIN_CANVAS: f32 = 480.0;

@@ -188,3 +188,7 @@ Opening another project resets agent access to Suggest.
 Settings groups project format and access, captions, tools and the local engine. Select a clip or track for its inspector and press Escape to dismiss it.
 
 Story shows scene thumbnails and clickable transcript text. Split and Delete appear when a clip is selected. Playback holds the last frame at the end.
+
+### Narration shortcuts
+
+In the script editor, use Command/Ctrl+1 to write and Command/Ctrl+2 to direct. On smaller windows scroll below the script for the take controls. Media keeps Import and Capture together below its title.

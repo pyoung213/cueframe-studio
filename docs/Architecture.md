@@ -885,3 +885,7 @@ Session::open resets agent permissions to the default before announcing the new 
 The editor allocates inspector width only during selection, review or recording. Settings uses a separate workspace and the existing project command handlers.
 
 Story reuses cached thumbnails and renders timed words as links. The preview clamps its frame lookup to the last in-range microsecond without changing the timeline or export duration.
+
+### Drawer layout
+
+The narration drawer stacks its script and take below 1200 logical pixels. The voice picker shares a row only with Browse. Headless Iced pointer tests exercise drawer actions with the engine offline.

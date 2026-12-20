@@ -260,6 +260,7 @@ impl Narration {
                 self.voice = Some(voice);
                 self.check()
             }
+            Message::Mode(mode) if self.mode == mode => Task::none(),
             Message::Mode(Mode::Write) => {
                 self.mode = Mode::Write;
                 Task::none()
@@ -547,24 +548,31 @@ impl Narration {
         )
     }
 
+    fn modes(&self) -> Element<'_, Message> {
+        row![
+            button(text("Write").size(13).width(Length::Fill).center())
+                .width(Length::Fill)
+                .padding([6, 14])
+                .style(style::chip(self.mode == Mode::Write))
+                .on_press(Message::Mode(Mode::Write)),
+            button(text("Direct").size(13).width(Length::Fill).center())
+                .width(Length::Fill)
+                .padding([6, 14])
+                .style(style::chip(self.mode == Mode::Direct))
+                .on_press(Message::Mode(Mode::Direct)),
+        ]
+        .spacing(4)
+        .into()
+    }
+
     pub fn view<'a>(
         &'a self,
         voices: &'a [Profile],
         project: &'a Project,
         queue: &'a crate::dialogue::Queue,
+        stacked: bool,
     ) -> Element<'a, Message> {
         let cast = &project.cast;
-        let tabs = row![
-            button(text("Write").size(13))
-                .padding([6, 14])
-                .style(style::chip(self.mode == Mode::Write))
-                .on_press(Message::Mode(Mode::Write)),
-            button(text("Direct").size(13))
-                .padding([6, 14])
-                .style(style::chip(self.mode == Mode::Direct))
-                .on_press(Message::Mode(Mode::Direct)),
-        ]
-        .spacing(4);
         let subtitle = if self.sentence.is_some() {
             "Retaking one sentence"
         } else if self.target.is_some() {
@@ -597,12 +605,10 @@ impl Narration {
                 } else {
                     "Add a voice under Voices"
                 })
-                .width(180),
+                .width(Length::Fill),
             button("Browse")
                 .style(style::nav(false))
                 .on_press(Message::BrowseVoices),
-            Space::new().width(Length::Fill),
-            tabs,
         ]
         .spacing(10)
         .align_y(Alignment::Center);
@@ -640,18 +646,25 @@ impl Narration {
         if self.target.is_none() {
             main = main.push(self.speaker_picker(voices, cast));
         }
-        main = main.push(voice).push(editor).push(style::label(hint));
+        main = main
+            .push(voice)
+            .push(self.modes())
+            .push(editor)
+            .push(style::label(hint));
         if self.mode == Mode::Direct {
             main = main.push(self.direction());
         }
         if let Some(notice) = &self.notice {
             main = main.push(text(notice).size(13).color(style::WARNING));
         }
-        row![
-            container(main).padding(28).width(Length::Fill),
-            self.take_panel(project, queue)
-        ]
-        .into()
+        let script = container(main).padding(18).width(Length::Fill);
+        let take = self.take_panel(project, queue);
+        if stacked {
+            iced::widget::scrollable(column![script.height(650), container(take).height(460)])
+                .into()
+        } else {
+            row![iced::widget::scrollable(script.height(660)), take].into()
+        }
     }
 
     pub fn save_turn(&mut self, project: &mut Project) -> Result<(), cueframe_core::EditError> {
@@ -830,7 +843,7 @@ impl Narration {
                     Message::Role(role, profile)
                 })
                 .placeholder("Choose speaker")
-                .width(180),
+                .width(Length::Fill),
             );
         }
         roles = if self.role.is_some() {
@@ -866,7 +879,7 @@ impl Narration {
             slider(-6.0..=6.0, self.style.pitch_semitones, Message::Pitch)
                 .step(0.5_f32)
                 .on_release(Message::PitchDone)
-                .width(130),
+                .width(Length::Fill),
             text(format!("{:+.1} semitones", self.style.pitch_semitones)).size(12),
         ]
         .spacing(10)
@@ -916,6 +929,9 @@ impl Narration {
 
     fn take_status(&self) -> Element<'_, Message> {
         match &self.take {
+            Take::Empty if !self.ready => {
+                style::label("Voice engine unavailable. Check Settings to generate audio.")
+            }
             Take::Empty => style::label("No take yet."),
             Take::Queuing | Take::Generating(_) => style::label("Generating…"),
             Take::Ready(_) => text("Take ready.").size(12).color(style::ACCENT).into(),
@@ -1057,6 +1073,15 @@ fn mark_format(mark: &Mark, _theme: &Theme) -> Format<Font> {
 }
 
 fn turn_shortcut(press: text_editor::KeyPress) -> Option<text_editor::Binding<Message>> {
+    if press.modifiers.command()
+        && let iced::keyboard::Key::Character(key) = &press.key
+    {
+        match key.as_str() {
+            "1" => return Some(text_editor::Binding::Custom(Message::Mode(Mode::Write))),
+            "2" => return Some(text_editor::Binding::Custom(Message::Mode(Mode::Direct))),
+            _ => {}
+        }
+    }
     if matches!(press.status, text_editor::Status::Focused { .. })
         && press.modifiers.command()
         && press.key == iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter)

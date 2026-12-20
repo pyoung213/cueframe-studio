@@ -29,3 +29,7 @@ workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5.19"
 rustix = { version = "1.1", features = ["process"] }
+
+[dev-dependencies]
+# Drive real pointer events through the widget tree without a desktop window.
+iced_runtime = "0.14"
