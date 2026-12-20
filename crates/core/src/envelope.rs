@@ -107,6 +107,28 @@ impl GainPoint {
     }
 }
 
+/// Adds a point on the curve at a time inside it, leaving what is heard unchanged. Returns the
+/// point's index, or the existing point already there.
+pub fn insert_on_curve(points: &mut Vec<GainPoint>, source_us: Micros) -> usize {
+    let index = points.partition_point(|point| point.source_us < source_us);
+    if index == 0 || index == points.len() || points[index].source_us == source_us {
+        return index.min(points.len().saturating_sub(1));
+    }
+    let (left, right) = (points[index - 1], points[index]);
+    let level = gain_at(points, source_us);
+    let after = left.restricted_bend(right, source_us, right.source_us);
+    points[index - 1].bend = left.restricted_bend(right, left.source_us, source_us);
+    points.insert(
+        index,
+        GainPoint {
+            source_us,
+            level,
+            bend: after,
+        },
+    );
+    index
+}
+
 pub(crate) fn validate_points(points: &[GainPoint]) -> Result<(), EditError> {
     if points.iter().any(|point| {
         !(0.0..=1.0).contains(&point.level)
@@ -201,5 +223,29 @@ impl Clip {
             points.dedup_by_key(|point| point.source_us);
         }
         points
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_point_added_on_a_bent_curve_changes_nothing_heard() {
+        let point = |source_us, level, bend| GainPoint {
+            source_us,
+            level,
+            bend,
+        };
+        let before = vec![point(0, 0.0, 0.7), point(1_000_000, 1.0, 0.0)];
+        let mut after = before.clone();
+        assert_eq!(insert_on_curve(&mut after, 300_000), 1);
+        assert_eq!(after.len(), 3);
+        for at in (0..=1_000_000).step_by(50_000) {
+            assert!((gain_at(&before, at) - gain_at(&after, at)).abs() < 1e-4);
+        }
+        assert_eq!(insert_on_curve(&mut after, 300_000), 1, "already there");
+        assert_eq!(insert_on_curve(&mut after, 2_000_000), 2, "past the end");
+        assert_eq!(after.len(), 3);
     }
 }

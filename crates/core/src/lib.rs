@@ -33,7 +33,7 @@ mod scene;
 pub mod spoken;
 pub mod suggest;
 mod tone;
-pub use envelope::{GainPoint, Parameter, gain_at};
+pub use envelope::{GainPoint, Parameter, gain_at, insert_on_curve};
 pub mod transition;
 
 pub use cast::{Speaker, Turn, TurnTiming};

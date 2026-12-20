@@ -16,6 +16,9 @@ pub enum Act {
     TrimEnd,
     FadeIn,
     FadeOut,
+    Automation,
+    Pencil,
+    RenameClip,
     MarkIn,
     MarkOut,
     ClearMarks,
@@ -147,6 +150,24 @@ pub const ACTIONS: &[Entry] = &[
         keys: Some(plain("]")),
     },
     Entry {
+        act: Act::Automation,
+        name: "Show or hide automation",
+        also: "curve volume pan envelope points",
+        keys: Some(plain("a")),
+    },
+    Entry {
+        act: Act::Pencil,
+        name: "Draw automation with the pencil",
+        also: "freehand curve brush",
+        keys: Some(plain("b")),
+    },
+    Entry {
+        act: Act::RenameClip,
+        name: "Rename clip",
+        also: "label title",
+        keys: None,
+    },
+    Entry {
         act: Act::MarkIn,
         name: "Mark in",
         also: "range start set",
@@ -273,6 +294,11 @@ pub const ACTIONS: &[Entry] = &[
         keys: None,
     },
 ];
+
+/// How an action is listed, with its shortcut.
+pub fn entry(act: Act) -> Option<&'static Entry> {
+    ACTIONS.iter().find(|entry| entry.act == act)
+}
 
 /// The action a key press runs, if any.
 pub fn bound(key: &Key, modifiers: Modifiers) -> Option<Act> {

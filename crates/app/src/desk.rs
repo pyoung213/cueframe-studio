@@ -295,25 +295,51 @@ impl Desk {
         self.apply(messages);
     }
 
+    /// Clicks the topmost of several controls with one name, such as a menu's.
+    #[track_caller]
+    pub fn click_top(&mut self, name: &str) {
+        let found = self.survey().into_iter().rev();
+        let top = found.into_iter().find(|f| f.name == name && f.whole());
+        let center = top.expect("a control with this name").bounds.center();
+        self.click_at(center);
+    }
+
     pub fn click_at(&mut self, at: Point) {
         let messages = self.press(at);
         self.apply(messages);
     }
 
-    /// Press, move through each point, and release, acting on messages as they come.
-    pub fn drag(&mut self, from: Point, through: &[Point]) {
-        self.hover(from);
+    pub fn press_down(&mut self, at: Point) {
+        self.hover(at);
         let down = self.send(&[Event::Mouse(mouse::Event::ButtonPressed(
             mouse::Button::Left,
         ))]);
         self.apply(down);
-        for point in through {
-            self.hover(*point);
-        }
+    }
+
+    pub fn let_go(&mut self) {
         let up = self.send(&[Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,
         ))]);
         self.apply(up);
+    }
+
+    /// Press, move through each point, and release, acting on messages as they come.
+    pub fn drag(&mut self, from: Point, through: &[Point]) {
+        self.press_down(from);
+        for point in through {
+            self.hover(*point);
+        }
+        self.let_go();
+    }
+
+    pub fn right_click(&mut self, at: Point) {
+        self.hover(at);
+        let messages = self.send(&[
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Right)),
+        ]);
+        self.apply(messages);
     }
 
     pub fn double_click(&mut self, at: Point) {
@@ -354,6 +380,13 @@ impl Desk {
             let letter = letter.to_string();
             self.strike(Key::Character(letter.as_str().into()), Some(&letter));
         }
+    }
+
+    /// How far an area has been scrolled sideways past its container's left edge.
+    pub fn scrolled_x(&mut self, name: &str) -> f32 {
+        let area = self.survey().into_iter().find(|f| f.name == name);
+        let area = area.expect("an area with this name");
+        area.visible.map_or(0.0, |seen| seen.x) - area.bounds.x
     }
 
     pub fn focused(&mut self) -> Option<String> {

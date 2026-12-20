@@ -725,6 +725,15 @@ clear of the trim edges, and a clip under 60 px wide shows none. The clip panelâ
 **Fade in to playhead** (`[`) and **Fade out from playhead** (`]`) always work. A drag commits once,
 on release. Escape drops it and keeps the selection.
 
+**Automation tools.** In the points tool, a press changes the curve only on a point, a bend diamond
+or within 8 px of the line. `insert_on_curve` adds a point without changing what is heard. Anywhere
+else on the waveform seeks. Dragging follows the pointer relative to the point, at a tenth of its
+travel with Shift. The pencil replaces what it passes over, in either direction. A press that
+changes nothing picks the point for `points.rs`, which reads and writes the units shown. Each clip
+remembers its last control. The clip menu (`clip_menu.rs`) lists registered palette actions, so
+eligibility and shortcuts cannot differ. The editor keeps its tree shape as panels come and go:
+removing a sibling above the timeline would reset its scroll and break double-clicks.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

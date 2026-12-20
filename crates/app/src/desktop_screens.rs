@@ -184,6 +184,16 @@ fn the_editor_looks_as_reviewed() {
     check("fades", &mut desk, 1.0);
 
     let mut desk = Desk::new(finished_cut(), laptop);
+    let line = desk.lane_point(1, 14 * S, 30.0);
+    desk.right_click(line);
+    check("clip-menu", &mut desk, 1.0);
+    desk.click("Show automation");
+    desk.click("Pan");
+    let middle = desk.lane_point(1, 15 * S, 29.0 + 49.5);
+    desk.drag(middle, &[middle - iced::Vector::new(0.0, 25.0)]);
+    check("automation-point", &mut desk, 1.0);
+
+    let mut desk = Desk::new(finished_cut(), laptop);
     desk.click("Media");
     check("media", &mut desk, 1.0);
     desk.click("Narration");

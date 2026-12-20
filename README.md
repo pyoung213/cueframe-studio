@@ -93,8 +93,9 @@ On first use, voice sample transcription waits up to ten minutes for the local e
 Drag the left track header to reorder tracks. Double-click a name or use **⌘R** (**Ctrl+R** on other platforms) to rename it. Enter saves and Escape cancels.
 
 Click the waveform and press **S** to split. Drag either piece by its middle to move it, or drag an edge to trim.
-Use **Gain** and **Speed** above the timeline. Select **Automation**, choose a control and draw directly across the waveform.
-Click to add a point, drag a point to reshape the curve or right-click to remove it. Fades need no automation: point at a sound clip and drag the gold grip in either upper corner inward, then drag the diamond to bend it. `[` fades in up to the playhead and `]` fades out from it. The clip panel takes exact seconds.
+Use **Gain** and **Speed** above the timeline. Press **A** or choose **Automation**, then pick a control. Click the line to add a point, drag a point to move just that one, double-click it to reset it or right-click to remove it. Hold **Shift** for fine moves. The selected point shows its exact time and value above the timeline, where you can type new ones.
+Press **B** or choose **Pencil** to draw freehand across the waveform. Escape drops the stroke under way, then leaves automation, then clears the selection.
+Right-click a clip for splitting, trimming, renaming, coloring and deleting. Fades need no automation: point at a sound clip and drag the gold grip in either upper corner inward, then drag the diamond to bend it. `[` fades in up to the playhead and `]` fades out from it. The clip panel takes exact seconds.
 Drag a hollow diamond up or down to bend a sloped segment. **Option-drag** (**Alt-drag** on other platforms) works between points even when a segment is too short for a handle. Right-click the diamond to straighten the segment.
 **Reset curve** clears just the selected control. **Done** returns to moving and trimming.
 All audio clips offer volume and pan. Voice clips also offer de-essing. Warmth, clarity, air and evenness are available in **Track mix** with any voice preset. Custom keeps its own knob settings and tone curves. The presets share a separate set of adjustments. Click a knob label to draw its curve on the selected clip.

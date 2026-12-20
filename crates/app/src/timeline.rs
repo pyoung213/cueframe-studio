@@ -11,6 +11,7 @@ use cueframe_core::{
 use iced::mouse;
 use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, color};
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 pub fn speaker_color(project: &Project, id: Option<Uuid>) -> Option<Color> {
@@ -70,7 +71,12 @@ pub struct ClipRef {
 pub enum Gesture {
     PlaceAsset(Uuid, Uuid, Micros),
     Select(ClipRef, Option<Micros>),
-    Gain(ClipRef, Vec<GainPoint>),
+    /// The shown control's new curve, and the point that was edited, by source time.
+    Gain(ClipRef, Vec<GainPoint>, Option<Micros>),
+    /// A click on an automation point, to edit it by number.
+    Pick(Micros),
+    /// A right click on a clip, at this point of the window.
+    Menu(ClipRef, Point),
     /// A fade dragged by its handles: the clip's whole new volume curve.
     Fade(ClipRef, Vec<GainPoint>),
     /// Escape dropped the drag under way; nothing changes.
@@ -110,6 +116,10 @@ pub struct Timeline<'a> {
     pub selected: Option<ClipRef>,
     pub drawing: Option<Uuid>,
     pub parameter: Parameter,
+    /// Draw freehand instead of moving points one at a time.
+    pub pencil: bool,
+    /// The automation point being edited by number, by source time.
+    pub picked: Option<Micros>,
     /// The marked range's in and out points, drawn on the ruler and across the lanes.
     pub marks: (Option<Micros>, Option<Micros>),
 }
@@ -142,6 +152,10 @@ struct Drag {
 #[derive(Default)]
 pub struct State {
     alt: bool,
+    shift: bool,
+    /// The pointer in the window, where a menu opens.
+    window: Point,
+    clicked: Option<(Point, Instant)>,
     /// The audio clip under the pointer, which shows its fade handles.
     hovered: Option<Uuid>,
     fade: Option<fade::FadeDrag>,
@@ -160,7 +174,20 @@ struct GainDrag {
     original_level: f32,
     index: usize,
     lane: usize,
+    /// The curve before the drag, to tell a click from an edit.
+    before: Vec<GainPoint>,
+    /// Where the point is held, and the pointer it follows: slower with Shift.
+    held: Point,
+    pointer: Point,
 }
+
+/// How much of the pointer's travel counts while Shift is held.
+const FINE: f32 = 0.1;
+/// Two presses this close together are a double-click. Tests press as fast as a busy machine
+/// allows, which can be slower than a hand.
+const TWICE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 300 });
+/// How near the line a click must be to add a point on it.
+const ON_LINE_PX: f32 = 8.0;
 
 impl Timeline<'_> {
     fn expanded(&self) -> Option<usize> {
@@ -211,6 +238,42 @@ impl Timeline<'_> {
         ))
     }
 
+    /// The point under the pointer, and the segment whose bend it would drag.
+    fn grabbed(
+        &self,
+        clip: &Clip,
+        lane: usize,
+        points: &[GainPoint],
+        at: Point,
+        alt: bool,
+    ) -> (Option<usize>, Option<usize>) {
+        let near = points
+            .iter()
+            .enumerate()
+            .filter(|(_, point)| {
+                let position = self.point_position(clip, lane, **point);
+                (position.x - at.x).abs() <= 6.0 && (position.y - at.y).abs() <= 7.0
+            })
+            .min_by(|a, b| {
+                let far = |point| self.point_position(clip, lane, point).distance(at);
+                far(*a.1).total_cmp(&far(*b.1))
+            })
+            .map(|(index, _)| index);
+        let segment = points.windows(2).position(|pair| {
+            let [left, right] = [pair[0], pair[1]];
+            if alt {
+                return (left.level - right.level).abs() >= f32::EPSILON
+                    && at.x >= self.point_position(clip, lane, left).x
+                    && at.x < self.point_position(clip, lane, right).x;
+            }
+            near.is_none()
+                && self
+                    .bend_handle(clip, lane, left, right)
+                    .is_some_and(|handle| handle.distance(at) <= 7.0)
+        });
+        (near, segment)
+    }
+
     fn press_gain(
         &self,
         state: &mut State,
@@ -224,59 +287,75 @@ impl Timeline<'_> {
             .find(|clip| clip.id == target.clip)?;
         let baseline = self.project.tracks[lane].baseline(self.parameter);
         let mut points = clip.visible_curve(self.parameter, baseline);
-        let near = points.iter().position(|point| {
-            let position = self.point_position(clip, lane, *point);
-            (position.x - at.x).abs() <= 6.0 && (position.y - at.y).abs() <= 7.0
-        });
-        let segment = points.windows(2).position(|pair| {
-            let [left, right] = [pair[0], pair[1]];
-            if state.alt {
-                return (left.level - right.level).abs() >= f32::EPSILON
-                    && at.x >= self.point_position(clip, lane, left).x
-                    && at.x < self.point_position(clip, lane, right).x;
-            }
-            near.is_none()
-                && self
-                    .bend_handle(clip, lane, left, right)
-                    .is_some_and(|handle| handle.distance(at) <= 7.0)
-        });
+        let before = points.clone();
+        let (near, segment) = self.grabbed(clip, lane, &points, at, state.alt);
+        let edited = |points| {
+            Some(canvas::Action::publish(Gesture::Gain(target, points, None)).and_capture())
+        };
         if button == mouse::Button::Right {
             if let Some(index) = segment {
                 points[index].bend = 0.0;
-                return Some(canvas::Action::publish(Gesture::Gain(target, points)).and_capture());
+                return edited(points);
             }
-            let index = near?;
+            let Some(index) = near else {
+                return Some(
+                    canvas::Action::publish(Gesture::Menu(target, state.window)).and_capture(),
+                );
+            };
             if index == 0 || index + 1 == points.len() {
                 points[index].level = baseline;
             } else {
                 points.remove(index);
             }
-            return Some(canvas::Action::publish(Gesture::Gain(target, points)).and_capture());
+            return edited(points);
         }
-        let index = segment.or(near).unwrap_or_else(|| {
-            let source_us = clip
-                .source_at(self.us(at.x))
-                .clamp(clip.source_in_us, clip.source_in_us + clip.source_len());
-            let index = points.partition_point(|point| point.source_us < source_us);
-            if points[index].source_us != source_us {
-                points.insert(
-                    index,
-                    GainPoint {
-                        bend: 0.0,
-                        source_us,
-                        level: 1.0,
-                    },
-                );
-            }
+        let again = state
+            .clicked
+            .is_some_and(|(place, when)| place.distance(at) < 6.0 && when.elapsed() <= TWICE);
+        // A point just added by the first click is left alone by the second.
+        state.clicked = (segment.is_some() || near.is_some()).then(|| (at, Instant::now()));
+        if again && let Some(index) = segment {
+            points[index].bend = 0.0;
+            return edited(points);
+        }
+        if again && let Some(index) = near {
+            points[index].level = baseline;
+            return edited(points);
+        }
+        let source_us = clip
+            .source_at(self.us(at.x))
+            .clamp(clip.source_in_us, clip.source_in_us + clip.source_len());
+        let freehand = self.pencil && segment.is_none();
+        let index = if let Some(index) = segment {
             index
-        });
+        } else if let Some(index) = near.filter(|_| !freehand) {
+            index
+        } else if freehand {
+            cueframe_core::insert_on_curve(&mut points, source_us)
+        } else {
+            let curve_y = self.gain_top(lane)
+                + (1.0 - cueframe_core::gain_at(&points, source_us)) * self.gain_height(lane);
+            if (curve_y - at.y).abs() > ON_LINE_PX {
+                // Away from the curve: choose this place, change nothing.
+                let gesture = Gesture::Select(target, Some(self.us(at.x)));
+                return Some(canvas::Action::publish(gesture).and_capture());
+            }
+            cueframe_core::insert_on_curve(&mut points, source_us)
+        };
         let mut drag = GainDrag {
             target,
             bending: segment.map(|index| (at.y, points[index].bend)),
             original_level: points[index].level,
+            held: if segment.is_some() || freehand {
+                at
+            } else {
+                self.point_position(clip, lane, points[index])
+            },
+            pointer: at,
+            before,
             points,
             fading: false,
-            freehand: segment.is_none() && near.is_none(),
+            freehand,
             parameter: self.parameter,
             index,
             lane,
@@ -311,6 +390,14 @@ impl Timeline<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Follows the pointer, at a tenth of its travel while Shift is held.
+    fn follow(&self, clip: &Clip, drag: &mut GainDrag, at: Point, fine: bool) {
+        let travel = at - drag.pointer;
+        drag.pointer = at;
+        drag.held += travel * if fine { FINE } else { 1.0 };
+        self.move_point(clip, drag, drag.held);
     }
 
     fn press_clip(&self, state: &mut State, at: Point) -> Option<canvas::Action<Gesture>> {
@@ -549,7 +636,9 @@ impl Timeline<'_> {
             });
         }
         for (index, position) in positions.enumerate() {
-            if index > 0
+            if self.picked == Some(points[index].source_us) {
+                frame.fill(&Path::circle(position, 7.0), style::TEXT);
+            } else if index > 0
                 && index + 1 < points.len()
                 && (position.x - self.point_position(clip, lane, points[index - 1]).x) < 8.0
             {
@@ -721,9 +810,12 @@ impl Timeline<'_> {
             if self.drawing != Some(drag.target.clip) || self.parameter != drag.parameter {
                 return None;
             }
-            return Some(
-                canvas::Action::publish(Gesture::Gain(drag.target, drag.points)).and_capture(),
-            );
+            let point = drag.points.get(drag.index).map(|point| point.source_us);
+            let gesture = match point {
+                Some(point) if drag.points == drag.before => Gesture::Pick(point),
+                point => Gesture::Gain(drag.target, drag.points, point.filter(|_| !drag.freehand)),
+            };
+            return Some(canvas::Action::publish(gesture).and_capture());
         }
         state.scrubbing = false;
         let drag = state.drag.take()?;
@@ -769,6 +861,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         match event {
             Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
                 state.alt = modifiers.alt();
+                state.shift = modifiers.shift();
                 None
             }
             Event::Window(iced::window::Event::Unfocused) => {
@@ -799,7 +892,10 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     return Some(action);
                 }
                 if *button == mouse::Button::Right {
-                    return None;
+                    let (_, target, _) = self.hit(at)?;
+                    return Some(
+                        canvas::Action::publish(Gesture::Menu(target, state.window)).and_capture(),
+                    );
                 }
                 if at.y < RULER_H {
                     state.scrubbing = true;
@@ -809,7 +905,8 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 }
                 self.press_clip(state, at)
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) => {
+            Event::Mouse(mouse::Event::CursorMoved { position }) => {
+                state.window = *position;
                 let at = cursor.position_from(bounds.position())?;
                 if let Some(drag) = &mut state.fade {
                     self.move_fade(drag, at);
@@ -823,7 +920,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                         .clips
                         .iter()
                         .find(|clip| clip.id == drag.target.clip)?;
-                    self.move_point(clip, drag, at);
+                    self.follow(clip, drag, at, state.shift);
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if state.scrubbing {
@@ -980,8 +1077,10 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                         .is_some_and(|drag| drag.bending.is_some())
                 {
                     mouse::Interaction::ResizingVertically
-                } else {
+                } else if self.pencil {
                     mouse::Interaction::Crosshair
+                } else {
+                    mouse::Interaction::Pointer
                 }
             }
             Some((_, _, Grab::Start | Grab::End)) => mouse::Interaction::ResizingHorizontally,
@@ -1312,6 +1411,8 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         selected: Some(ClipRef { track, clip: id }),
         drawing: Some(id),
         parameter: Parameter::Volume,
+        pencil: false,
+        picked: None,
         marks: (None, None),
     };
     let clip = &project.tracks[1].clips[0];
@@ -1333,6 +1434,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
     let timeline = Timeline {
         dragging_asset: None,
         parameter: Parameter::Pan,
+        pencil: true,
         ..timeline
     };
     let mut state = State::default();

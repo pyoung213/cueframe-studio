@@ -5,6 +5,7 @@
 mod audition;
 mod burn;
 mod capture;
+mod clip_menu;
 mod compose;
 mod cuts;
 mod delivery;
@@ -35,6 +36,7 @@ mod narration;
 mod new_voice;
 mod palette;
 mod peaks;
+mod points;
 mod rack;
 mod record;
 mod render;
@@ -259,6 +261,15 @@ struct Studio {
     selected: Option<ClipRef>,
     drawing: Option<Uuid>,
     parameter: Parameter,
+    /// The control each clip's automation last showed.
+    last_parameter: HashMap<Uuid, Parameter>,
+    /// Automation draws freehand instead of moving one point.
+    pencil: bool,
+    /// The automation point being edited by number, and what is being typed for it.
+    picked: Option<Micros>,
+    point_typed: Option<(points::Field, String)>,
+    /// The clip menu's place in the window, while it is open.
+    menu: Option<iced::Point>,
     clip_visible: Option<bool>,
     clip_details: bool,
     timing_open: bool,
@@ -356,6 +367,9 @@ enum Message {
     Page(Page),
     DrawGain(Option<Uuid>),
     Automate(Parameter),
+    PointTyped(points::Field, String),
+    PointSet(points::Field),
+    CloseMenu,
     ShowClip(bool),
     ClipDetails,
     ToggleTiming,
@@ -516,6 +530,11 @@ impl Studio {
             selected: None,
             drawing: None,
             parameter: Parameter::Volume,
+            last_parameter: HashMap::new(),
+            pencil: false,
+            picked: None,
+            point_typed: None,
+            menu: None,
             clip_visible: None,
             clip_details: false,
             timing_open: false,
@@ -738,6 +757,8 @@ impl Studio {
             self.clip_details = false;
             self.timing_open = false;
             self.drawing = None;
+            self.picked = None;
+            self.point_typed = None;
             if self
                 .story_pick
                 .is_some_and(|(at, _)| Some(at) == self.selected)
@@ -928,6 +949,9 @@ impl Studio {
                 }
             }
             Message::Adjust(adjust) => self.adjust(adjust),
+            Message::PointTyped(field, typed) => self.point_typed = Some((field, typed)),
+            Message::PointSet(field) => self.set_point(field),
+            Message::CloseMenu => self.menu = None,
             Message::FadeTyped(edge, typed) => self.fade_typed = Some((edge, typed)),
             Message::FadeSet(edge) => self.set_typed_fade(edge),
             Message::AdjustDone => {
@@ -1705,7 +1729,7 @@ impl Studio {
             };
         }
         if matches!(key.as_ref(), Key::Named(Named::Escape))
-            && std::mem::take(&mut self.drag_dropped)
+            && (std::mem::take(&mut self.drag_dropped) || self.menu.take().is_some())
         {
             return Task::none();
         }
@@ -1748,6 +1772,11 @@ impl Studio {
             return Task::none();
         }
         if self.page == Page::Projects {
+            return Task::none();
+        }
+        if matches!(key.as_ref(), Key::Named(Named::Escape)) && self.drawing.take().is_some() {
+            // Leave automation first; a second Escape clears the selection.
+            self.picked = None;
             return Task::none();
         }
         if self.page == Page::Editor
@@ -1803,6 +1832,14 @@ impl Studio {
                 self.selected.and_then(|s| self.clip(s)).is_some()
             }
             Act::FadeIn | Act::FadeOut => self.fade_to_playhead(act == Act::FadeIn).is_some(),
+            Act::Automation | Act::Pencil => {
+                self.review.is_none()
+                    && self
+                        .selected
+                        .and_then(|at| self.clip(at))
+                        .is_some_and(|(track, _)| !track.parameters().is_empty())
+            }
+            Act::RenameClip => self.selected.is_some() && self.review.is_none(),
             Act::ClearMarks => self.marks != (None, None),
             Act::LiftMarked => self.marked_range().is_some(),
             Act::PreviousMark | Act::NextMark => self.jump_target(act == Act::NextMark).is_some(),
@@ -1819,8 +1856,10 @@ impl Studio {
     }
 
     /// Run a registered action through the same messages its buttons and keys send.
+    #[allow(clippy::too_many_lines, reason = "one arm for each action")]
     fn act(&mut self, act: palette::Act) -> Task<Message> {
         use palette::Act;
+        self.menu = None;
         let message = match act {
             Act::PlayPause => Message::PlayPause,
             Act::ToStart => Message::ToStart,
@@ -1865,6 +1904,17 @@ impl Studio {
                 }
                 return Task::none();
             }
+            Act::Automation => {
+                let shown = self.drawing.is_some();
+                let clip = self.selected.map(|at| at.clip).filter(|_| !shown);
+                self.pencil = false;
+                Message::DrawGain(clip)
+            }
+            Act::Pencil => {
+                self.pencil = self.drawing.is_none() || !self.pencil;
+                Message::DrawGain(self.selected.map(|at| at.clip))
+            }
+            Act::RenameClip => return self.rename_clip(),
             Act::FadeIn | Act::FadeOut => {
                 if let Some((edge, length_us)) = self.fade_to_playhead(act == Act::FadeIn) {
                     self.set_fade(edge, length_us);
@@ -2450,6 +2500,7 @@ impl Studio {
         });
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm for each gesture")]
     fn gesture(&mut self, gesture: Gesture) {
         if self.review.is_some()
             && matches!(
@@ -2478,8 +2529,21 @@ impl Studio {
                 self.scene = None;
                 self.set_curve(target, Parameter::Volume, points);
             }
-            Gesture::Gain(target, points) => self.set_curve(target, self.parameter, points),
             Gesture::PlaceAsset(id, lane, start) => self.drop_asset(id, lane, start),
+            Gesture::Gain(target, points, point) => {
+                self.set_curve(target, self.parameter, points);
+                self.picked = point;
+                self.point_typed = None;
+            }
+            Gesture::Pick(point) => {
+                self.picked = Some(point);
+                self.point_typed = None;
+            }
+            Gesture::Menu(target, at) => {
+                self.selected = Some(target);
+                self.scene = None;
+                self.menu = Some(at);
+            }
             Gesture::Select(clip, time) => {
                 if let Some(at) = time {
                     self.seek(at);
@@ -3596,6 +3660,7 @@ impl Studio {
                 }
             }
             Message::ClipColor(color) => {
+                self.menu = None;
                 self.command(command(label, color));
             }
             _ => {}
@@ -3626,12 +3691,16 @@ impl Studio {
                         .clip(at)
                         .is_some_and(|(track, _)| track.parameters().contains(&parameter))
                 {
+                    self.last_parameter.insert(at.clip, parameter);
                     self.selection(Message::DrawGain(Some(at.clip)));
-                    self.parameter = parameter;
                 }
             }
             Message::DrawGain(clip) => {
-                self.parameter = Parameter::Volume;
+                self.parameter = clip
+                    .and_then(|clip| self.last_parameter.get(&clip).copied())
+                    .unwrap_or_default();
+                self.picked = None;
+                self.point_typed = None;
                 self.drawing = clip;
                 self.track_editor = None;
                 self.story_pick = None;
@@ -4254,10 +4323,11 @@ impl Studio {
             .into(),
             _ => self.editor(),
         };
-        let page: Element<'_, Message> = match self.palette_view() {
-            Some(palette) => iced::widget::stack![page, palette].into(),
-            None => page,
-        };
+        // Always a stack, so opening the palette or a menu keeps scroll positions.
+        let page = [self.palette_view()]
+            .into_iter()
+            .flatten()
+            .fold(iced::widget::stack![page], iced::widget::Stack::push);
         let mut body = column![self.top_bar()];
         if let Some(scope) = self.delivery {
             body = body.push(self.delivery_view(scope));
@@ -4279,11 +4349,13 @@ impl Studio {
                 .style(style::panel),
             );
         }
-        container(body)
-            .style(|_| container::Style {
-                background: Some(Background::Color(style::BACKGROUND)),
-                ..container::Style::default()
-            })
+        let body = container(body).style(|_| container::Style {
+            background: Some(Background::Color(style::BACKGROUND)),
+            ..container::Style::default()
+        });
+        self.clip_menu()
+            .into_iter()
+            .fold(iced::widget::stack![body], iced::widget::Stack::push)
             .into()
     }
 
@@ -4641,9 +4713,14 @@ impl Studio {
                     .spacing(9),
                 )
                 .push(
-                    text(timeline::display_value(self.parameter, level))
-                        .size(14)
-                        .font(style::BOLD),
+                    row![
+                        text(timeline::display_value(self.parameter, level))
+                            .size(14)
+                            .font(style::BOLD)
+                            .width(Length::Fill),
+                        style::label(if self.pencil { "Pencil" } else { "Points" }),
+                    ]
+                    .align_y(Alignment::Center),
                 );
         }
         let stripe = container(Space::new())
@@ -4777,6 +4854,8 @@ impl Studio {
         let program = Timeline {
             dragging_asset: self.library.dragging,
             parameter: self.parameter,
+            pencil: self.pencil,
+            picked: self.picked,
             drawing: self.drawing.filter(|id| {
                 self.review.is_none() && self.selected.is_some_and(|selected| selected.clip == *id)
             }),
@@ -4913,18 +4992,25 @@ impl Studio {
                 .push(layout::Side::Inspector.divider())
                 .push(self.inspector());
         }
-        let mut main = column![top].width(Length::Fill);
-        if let Some((track, clip)) = audio {
-            main = main.push(audio_strip(
-                track,
-                clip,
-                self.drawing
-                    .filter(|id| *id == clip.id)
-                    .map(|_| self.parameter),
-                shown.inspector && inspecting_clip && self.track_editor.is_none(),
-                self.track_editor == Some(track.id),
-            ));
-        }
+        // Always a child here, so the timeline keeps its scroll and clicks as the strip comes and goes.
+        let strip = audio.map_or_else(
+            || Space::new().into(),
+            |(track, clip)| {
+                audio_strip(
+                    track,
+                    clip,
+                    self.drawing
+                        .filter(|id| *id == clip.id)
+                        .map(|_| self.parameter),
+                    self.drawing
+                        .filter(|id| *id == clip.id)
+                        .map(|_| (self.pencil_button(), self.point_tools(track, clip))),
+                    shown.inspector && inspecting_clip && self.track_editor.is_none(),
+                    self.track_editor == Some(track.id),
+                )
+            },
+        );
+        let main = column![top, strip].width(Length::Fill);
         let main = main
             .push(container(self.transport()).padding([8, 16]))
             .push(self.timeline());
@@ -5739,35 +5825,13 @@ impl Studio {
             .map_or(clip.label.as_deref().unwrap_or_default(), |(_, t)| {
                 t.as_str()
             });
-        let swatch = |color: Option<cueframe_core::ClipColor>| {
-            let fill = color.map_or(style::PANEL, style::clip_color);
-            let chosen = clip.color == color;
-            button(text(if color.is_none() { "–" } else { "" }).size(11))
-                .width(22)
-                .height(22)
-                .padding(0)
-                .style(move |_, _| button::Style {
-                    background: Some(Background::Color(fill)),
-                    text_color: style::MUTED,
-                    border: iced::Border {
-                        color: if chosen { style::TEXT } else { style::LINE },
-                        width: if chosen { 2.0 } else { 1.0 },
-                        radius: 11.0.into(),
-                    },
-                    ..button::Style::default()
-                })
-                .on_press(Message::ClipColor(color))
-        };
         column![
             text_input("Label (Enter to save)", typed)
+                .id("clip-label")
                 .on_input(Message::ClipLabelTyped)
                 .on_submit(Message::ClipLabelSave)
                 .padding(8),
-            cueframe_core::ClipColor::ALL
-                .into_iter()
-                .fold(row![swatch(None)].spacing(6), |row, color| {
-                    row.push(swatch(Some(color)))
-                }),
+            clip_menu::swatches(clip.color),
         ]
         .spacing(8)
         .into()
@@ -6168,15 +6232,11 @@ fn tone_controls(track: &cueframe_core::Track, selected: bool) -> Element<'_, Me
         .spacing(4),
     )
 }
-#[cfg(target_os = "macos")]
-const BEND_HINT: &str = "Option-drag to bend";
-#[cfg(not(target_os = "macos"))]
-const BEND_HINT: &str = "Alt-drag to bend";
-
 fn audio_strip<'a>(
     track: &cueframe_core::Track,
     clip: &'a Clip,
     drawing: Option<Parameter>,
+    point_tools: Option<(Element<'a, Message>, Element<'a, Message>)>,
     clip_open: bool,
     mixing: bool,
 ) -> Element<'a, Message> {
@@ -6203,8 +6263,10 @@ fn audio_strip<'a>(
         )
         .padding([6, 10])
         .style(style::switch(active, timeline::CURVE))
-        .on_press(Message::DrawGain((!active).then_some(clip.id))),
+        .on_press(Message::Act(palette::Act::Automation)),
     );
+    let (pencil, fields) = point_tools.unzip();
+    tools = tools.extend(pencil);
     if let Some(parameter) = drawing {
         for &option in track.parameters() {
             let has_curve = !clip.curve(option).is_empty()
@@ -6223,10 +6285,10 @@ fn audio_strip<'a>(
             tools = tools.push(
                 button(text("Reset curve").size(12))
                     .style(style::ghost)
-                    .on_press(Message::Timeline(Gesture::Gain(target, Vec::new()))),
+                    .on_press(Message::Timeline(Gesture::Gain(target, Vec::new(), None))),
             );
         }
-        tools = tools.push(style::label(BEND_HINT));
+        tools = tools.extend(fields);
     } else {
         tools = tools
             .push(

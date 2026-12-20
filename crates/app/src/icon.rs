@@ -17,6 +17,7 @@ pub enum Icon {
     Cut,
     Trash,
     Curve,
+    Pencil,
     Story,
     Plus,
     Minus,
@@ -62,6 +63,7 @@ impl Glyph {
             }
         }
     }
+    #[allow(clippy::too_many_lines, reason = "one arm for each icon")]
     fn paint(&self, frame: &mut Frame) {
         let color = self.1;
         let stroke = Stroke::default()
@@ -141,6 +143,20 @@ impl Glyph {
                 for (x, y) in nodes {
                     dot(frame, x, y, 2.);
                 }
+            }
+            Icon::Pencil => {
+                line(
+                    frame,
+                    &[
+                        (3., 17.),
+                        (4., 13.),
+                        (14., 3.),
+                        (17., 6.),
+                        (7., 16.),
+                        (3., 17.),
+                    ],
+                );
+                line(frame, &[(12., 5.), (15., 8.)]);
             }
             Icon::Story => {
                 frame.stroke(&rect(2., 3., 16., 14.), stroke);
