@@ -290,3 +290,52 @@ fn the_list_opens_from_the_top_bar_and_never_offers_a_file_that_is_gone() {
     assert!(!desk.studio.activity.open);
     assert!(desk.studio.selected.is_some());
 }
+
+#[test]
+fn a_placed_take_is_not_still_offered() {
+    let dir = folder();
+    let (project, turns) = saved(&dir, "Night");
+    let mut studio = studio(&dir, project);
+    act(&mut studio, Message::Page(Page::Narration));
+    let voice = studio.voices.profiles[0].clone();
+    let take = |studio: &mut Studio, message| act(studio, Message::Narration(message));
+    take(&mut studio, narration::Message::OpenTurn(turns[0]));
+    take(&mut studio, narration::Message::PickVoice(voice));
+    take(&mut studio, narration::Message::Generate);
+    // Looked at from elsewhere, so nothing is played.
+    act(&mut studio, Message::Page(Page::Editor));
+    take(&mut studio, narration::Message::Audio(Ok(wav(1))));
+    assert_eq!(studio.activity_rows()[0].status, Status::Ready);
+    take(&mut studio, narration::Message::Place);
+    assert_eq!(studio.session.project().tracks[1].clips.len(), 1);
+    assert!(studio.activity_rows().is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_script_can_be_generated_without_scrolling() {
+    for size in [iced::Size::new(1280.0, 800.0), crate::layout::SMALLEST] {
+        let mut project = finished_cut();
+        script(&mut project);
+        let mut desk = Desk::new(project, size);
+        voices(&mut desk.studio);
+        desk.studio.narration.ready = true;
+        desk.apply(vec![
+            Message::Page(Page::Narration),
+            Message::Narration(narration::Message::ToggleScript),
+        ]);
+        let asked = desk.asks("Generate script");
+        assert!(!asked.is_empty(), "at {size:?}");
+        desk.at("Place");
+    }
+}
+
+#[test]
+fn an_unreadable_file_is_named_once() {
+    let dir = folder();
+    let file = dir.join("broken.webm");
+    std::fs::write(&file, b"not a film").unwrap();
+    let error = store::import(&dir, &file).unwrap_err();
+    assert!(!error.contains("broken.webm"), "{error}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -98,6 +98,10 @@ A project speaker is a role with a reusable voice assignment. Two roles may shar
 
 Show pending, generating, failed and ready status per turn. Keep playable takes until their replacements succeed. A failed or missing profile should leave existing sound available. Do not regenerate unaffected dialogue.
 
+## Release walkthrough, 2026-12-20
+
+After Dark rebuilt with made-up footage and music and real Ryan takes, driven through the editor's own controls: [the script just spoken at 1280 × 800](walkthrough-laptop.png) and [the delivered cut at 1920 × 1080](walkthrough-desktop.png).
+
 ## Earlier references
 
 The [original concept prompts](concept-prompts.md) and accompanying PNGs remain historical visual references. Prefer the linked issue's acceptance criteria when it differs from a study.

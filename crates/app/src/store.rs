@@ -613,7 +613,7 @@ pub fn import(dir: &Path, source: &Path) -> Result<Vec<(Asset, Option<Pcm>)>, St
                 let length = pcm.duration_us();
                 (AssetKind::Audio, Some(pcm), Some(length))
             }
-            Err(error) => return Err(format!("{}: {error}", source.display())),
+            Err(error) => return Err(error),
         }
     } else if AUDIO.contains(&ext_str) {
         let pcm = media::decode(source)?;

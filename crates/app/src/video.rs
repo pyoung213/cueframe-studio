@@ -122,6 +122,11 @@ fn run(name: &str, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr);
         let reason = reason.lines().last().unwrap_or("unknown error").trim();
+        // The tools start with the file, which whoever asked already names.
+        let mut named = args.iter().filter_map(|arg| arg.to_str());
+        let reason = named
+            .find_map(|arg| reason.strip_prefix(arg)?.strip_prefix(": "))
+            .unwrap_or(reason);
         return Err(format!("This video can't be read: {reason}"));
     }
     Ok(output.stdout)

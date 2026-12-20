@@ -4854,14 +4854,14 @@ impl Studio {
         if editor && self.window_width >= 900.0 {
             if self.session.can_undo() {
                 actions = actions.push(
-                    button("Undo")
+                    button(text("Undo").size(13))
                         .style(style::nav(false))
                         .on_press(Message::Undo),
                 );
             }
             if self.session.can_redo() {
                 actions = actions.push(
-                    button("Redo")
+                    button(text("Redo").size(13))
                         .style(style::nav(false))
                         .on_press(Message::Redo),
                 );

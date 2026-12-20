@@ -64,6 +64,7 @@ enum Writing {
     Script,
 }
 
+#[allow(clippy::struct_excessive_bools)]
 pub struct Narration {
     pub ready: bool,
     writing: Writing,
@@ -96,6 +97,8 @@ pub struct Narration {
     unsupported: Vec<String>,
     take: Take,
     notice: Option<String>,
+    /// The take is on the timeline, so there is nothing left to do with it.
+    settled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -222,6 +225,7 @@ impl Narration {
             style: Style::default(),
             unsupported: Vec::new(),
             take: Take::Empty,
+            settled: false,
             notice: None,
         }
     }
@@ -276,6 +280,7 @@ impl Narration {
         let cancel = crate::Message::Narration(Message::Cancel);
         let row = match &self.take {
             Take::Empty | Take::Canceled => return None,
+            Take::Ready(_) if self.settled => return None,
             Take::Queuing | Take::Generating(_) | Take::Fetching => {
                 Row::new(Status::Running, what, self.stage).offer("Cancel", cancel)
             }
@@ -574,6 +579,7 @@ impl Narration {
     }
     pub fn placed(&mut self, target: ClipRef) {
         self.target = Some(target);
+        self.settled = true;
         self.notice = Some("On the timeline. Select the speaker lane to adjust its sound.".into());
     }
 
@@ -704,6 +710,7 @@ impl Narration {
             return Task::none();
         }
         self.notice = None;
+        self.settled = false;
         self.take_voice = Some(voice.clone());
         self.request = Uuid::new_v4();
         if let Take::Ready(audio) = &self.take {
@@ -909,6 +916,7 @@ impl Narration {
             let turns = container(self.script_panel(project, queue)).padding(12);
             if stacked {
                 iced::widget::scrollable(column![container(script).height(410), turns.height(320)])
+                    .height(Length::Fill)
                     .into()
             } else {
                 row![script, turns.width(320)].into()
@@ -916,10 +924,10 @@ impl Narration {
         } else {
             script.into()
         };
-        column![body, self.compact_actions()].into()
+        column![body, self.compact_actions(project)].into()
     }
 
-    fn compact_actions(&self) -> Element<'_, Message> {
+    fn compact_actions(&self, project: &Project) -> Element<'_, Message> {
         let ready = matches!(self.take, Take::Ready(_));
         let generate = if matches!(self.take, Take::Failed(_) | Take::Canceled) {
             "Retry"
@@ -953,6 +961,17 @@ impl Narration {
                         .style(if ready { style::primary } else { style::ghost })
                         .on_press_maybe(ready.then_some(Message::Place)),
                 ]
+                .push(
+                    (self.writing == Writing::Script && self.target.is_none()).then(|| {
+                        let start = crate::dialogue::Message::Generate;
+                        button(text("Generate script").size(13))
+                            .style(style::ghost)
+                            .on_press_maybe(
+                                (self.ready && !project.turns.is_empty())
+                                    .then_some(Message::Dialogue(start)),
+                            )
+                    })
+                )
                 .spacing(8)
             ]
             .spacing(6),
@@ -1110,12 +1129,6 @@ impl Narration {
                 .on_press(Message::SaveTurn)
             ],
             style::label("⌘/Ctrl + Enter to save · Select a name to edit"),
-            button("Generate script")
-                .style(style::ghost)
-                .on_press_maybe(
-                    (self.ready && !project.turns.is_empty())
-                        .then_some(Message::Dialogue(crate::dialogue::Message::Generate))
-                ),
             iced::widget::scrollable(lines).height(Length::Fill)
         ]
         .spacing(8)
