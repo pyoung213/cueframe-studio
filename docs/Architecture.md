@@ -937,3 +937,5 @@ Preset order and bypass are independent. Absent bypass lists preserve older proj
 Live playback attaches one preallocated stereo peak tap per audible lane and one before the master clamp. The mixer posts per-block maxima through relaxed atomics. The UI drains them at 20 Hz and clears the display when playback ends. Offline renders omit the taps.
 
 Replacement candidates live in .takes/<cut> as request records referencing a single project WAV and a snapshot of the target clip. A/B renders a temporary project through the timeline mixer. Commit validates the snapshot through the core retake operation and writes one session edit. Unplaced takes never enter delivery.
+
+Story phrases use timeline positions from the source alignment after trim and speed. Pause edits split the lane inside a verified gap and skip or insert silence while retaining source time for the remaining words. Fitted retakes use the same replacement path for preview and commit, rescale visible automation into the new recording and reject speeds outside 0.90–1.10×.

@@ -213,3 +213,5 @@ Select an audio track header or Track mix to open the lower rack. Compare dry af
 Track and master meters show live stereo peaks. Hover for held dBFS and click the bars to reset clipping. Click the master dBFS value to analyze loudness in LUFS and seek to findings. A mix finding selects the loudest estimated contributing clip at that instant.
 
 Edit a narration clip and generate alternate readings. A and B loop the line with one second of context and the rest of the mix. Keep timing leaves later clips in place. Ripple shifts later lines on that track. Discard removes the take from the list and retains the recording for history.
+
+Click an aligned Story word, drag Selection end to the last word, then choose Retake selection. Preview the join at natural speed or fit to the selection or remaining scene. Fit changes speed and pitch within 0.90–1.10×. Adjust a pause by dragging or entering milliseconds and press Apply to ripple that voice lane.

@@ -74,6 +74,7 @@ pub struct Narration {
     duration: f32,
     /// The narration clip being edited, if it was opened from the timeline.
     pub target: Option<ClipRef>,
+    pub fit_target: Option<u64>,
     pub sentence: Option<cueframe_core::retake::Sentence>,
     pub request: Uuid,
     voice: Option<Profile>,
@@ -116,7 +117,7 @@ pub enum Message {
     Pitch(f32),
     PitchDone,
     Emphasize,
-    SentenceTake(bool, cueframe_core::TurnTiming),
+    SentenceTake(bool, cueframe_core::TurnTiming, Option<u64>),
     InsertCue(Cue),
     RemoveCue,
     Unsupported(Result<Vec<String>, String>),
@@ -180,6 +181,7 @@ impl Narration {
             duration: 0.,
             target: None,
             sentence: None,
+            fit_target: None,
             request: Uuid::new_v4(),
             voice: None,
             role: None,
@@ -255,7 +257,8 @@ impl Narration {
             self.polling = false;
         }
         let task = match message {
-            Message::SentenceTake(preview, timing) => {
+            Message::SentenceTake(preview, timing, fit) => {
+                self.fit_target = fit;
                 if let (Take::Ready(audio), Some(voice)) = (&self.take, &self.take_voice) {
                     return (
                         Task::none(),
@@ -1253,14 +1256,24 @@ impl Narration {
         let status = self.take_status();
         if let Some(sentence) = &self.sentence {
             use cueframe_core::TurnTiming;
+            let target = sentence.end_us - sentence.start_us;
+            let fit = |label, preview, duration| {
+                button(text(label).size(12))
+                    .style(style::ghost)
+                    .on_press_maybe(ready.then_some(Message::SentenceTake(
+                        preview,
+                        TurnTiming::Keep,
+                        Some(duration),
+                    )))
+            };
             let action = |label, preview, timing| {
                 button(text(label).size(12))
                     .style(style::ghost)
-                    .on_press_maybe(ready.then_some(Message::SentenceTake(preview, timing)))
+                    .on_press_maybe(ready.then_some(Message::SentenceTake(preview, timing, None)))
             };
             return container(
                 column![
-                    style::heading("Sentence"),
+                    style::heading("Retake"),
                     style::label(format!(
                         "{} – {}",
                         style::time(sentence.start_us),
@@ -1270,6 +1283,23 @@ impl Narration {
                         .style(style::primary)
                         .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
                     status,
+                    style::label(format!(
+                        "Target {:.2} s · Fit 0.90–1.10×",
+                        target as f64 / 1e6
+                    )),
+                    row![
+                        fit("Preview fit", true, target),
+                        fit("Fit selection", false, target)
+                    ]
+                    .spacing(4),
+                    project.scene_at(sentence.start_us).map(|scene| {
+                        let remaining = scene.end_us - sentence.start_us;
+                        row![
+                            fit("Preview scene", true, remaining),
+                            fit("Fit scene", false, remaining)
+                        ]
+                        .spacing(4)
+                    }),
                     style::label("Keep later clips in place. Longer takes need enough room."),
                     row![
                         action("Listen in context", true, TurnTiming::Keep),

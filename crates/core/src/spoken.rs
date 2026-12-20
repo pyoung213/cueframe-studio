@@ -156,21 +156,44 @@ impl Project {
         while last + 1 < words.len() && !ends(last) {
             last += 1;
         }
+        let (start, end) = self.phrase_range(clip, first, last)?;
+        Ok((first, last, start, end))
+    }
+
+    pub fn phrase_range(
+        &self,
+        clip: &Clip,
+        first: usize,
+        last: usize,
+    ) -> Result<(Micros, Micros), crate::EditError> {
+        let ambiguous = || {
+            crate::EditError::Invalid(
+                "Estimated boundaries. Time the words again before cutting.".into(),
+            )
+        };
+        let spoken = self.spoken(clip).ok_or_else(ambiguous)?;
+        let words = &spoken.words;
+        if first > last || last >= words.len() {
+            return Err(ambiguous());
+        }
         let around = first.saturating_sub(1)..=(last + 1).min(words.len() - 1);
         if words[around].iter().any(|w| !w.heard) {
             return Err(ambiguous());
         }
         let start = match first.checked_sub(1) {
             Some(before) => {
-                words[before].end_us + (words[first].start_us - words[before].end_us) / 2
+                words[before].end_us
+                    + (words[first].start_us.saturating_sub(words[before].end_us)) / 2
             }
             None => clip.start_us,
         };
         let end = match words.get(last + 1) {
-            Some(after) => words[last].end_us + (after.start_us - words[last].end_us) / 2,
+            Some(after) => {
+                words[last].end_us + (after.start_us.saturating_sub(words[last].end_us)) / 2
+            }
             None => clip.end_us(),
         };
-        Ok((first, last, start, end))
+        Ok((start, end))
     }
 
     /// What every clip cut from `asset` says, in timeline order.
@@ -481,6 +504,78 @@ mod tests {
         assert_eq!(clips[1].start_us, 2 * S);
         assert_eq!(cues(&project, asset), 1);
         assert!(replace(&mut project, TurnTiming::Ripple).is_err());
+    }
+
+    #[test]
+    fn aligned_phrase_on_a_split_fast_source_preserves_timing_and_curves() {
+        use crate::{ClipAt, GainPoint, TurnTiming};
+        let (mut project, asset, track, clip) = two_sentences();
+        let right = project.split_clip(track, clip, 750 * MS).unwrap();
+        let line = &mut project.track_mut(track).unwrap().clips[1];
+        line.speed = 2.;
+        line.duration_us /= 2;
+        line.automation = vec![
+            GainPoint {
+                source_us: 0,
+                level: 0.,
+                bend: 0.4,
+            },
+            GainPoint {
+                source_us: 4 * S,
+                level: 1.,
+                bend: 0.,
+            },
+        ];
+        let at = ClipAt { track, clip: right };
+        let phrase = project.phrase(at, 1, 1).unwrap();
+        assert_eq!(phrase.script.plain_text(), "Second");
+        let duration = phrase.end_us - phrase.start_us;
+        assert_eq!(duration, 500 * MS);
+        let replacement = Asset {
+            id: Uuid::new_v4(),
+            kind: AssetKind::Audio,
+            name: "New".into(),
+            file: "next.wav".into(),
+            duration_us: Some(525 * MS),
+            sound: None,
+        };
+        let before = project.clone();
+        let apply = |project: &mut Project, fit| {
+            project.replace_sentence(
+                &phrase.fit(fit),
+                replacement.clone(),
+                phrase.script.clone(),
+                "Ryan".into(),
+                TurnTiming::Keep,
+            )
+        };
+        assert!(apply(&mut project, 100 * MS).is_err());
+        assert_eq!(project, before);
+        apply(&mut project, duration).unwrap();
+        let clips = &project.track(track).unwrap().clips;
+        assert_eq!(clips[2].speed, 1.05);
+        assert_eq!(clips[2].automation.last().unwrap().source_us, 525 * MS);
+        assert_eq!(clips[3].start_us, phrase.end_us);
+        assert_eq!(clips[3].asset_id, asset);
+        assert_eq!(
+            project.spoken(&clips[3]).unwrap().words[0].start_us,
+            1_875 * MS
+        );
+        assert_eq!(project.tracks[0], before.tracks[0]);
+    }
+
+    #[test]
+    fn pause_moves_only_later_words_on_the_voice_lane() {
+        let (mut project, asset, track, clip) = two_sentences();
+        let at = crate::ClipAt { track, clip };
+        let before = project.clone();
+        assert!(project.change_pause(at, 0, 6 * S).is_err());
+        assert_eq!(project, before);
+        project.change_pause(at, 0, 200 * MS).unwrap();
+        let said = project.spoken_by_asset(asset);
+        assert_eq!(said[1].1.words[0].start_us, 700 * MS);
+        assert_eq!(said[1].1.words[2].end_us, 3_200 * MS);
+        assert_eq!(project.tracks[0], before.tracks[0]);
     }
 
     #[test]

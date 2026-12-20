@@ -5,7 +5,12 @@ use rodio::Source;
 use std::{sync::Arc, time::Duration};
 
 impl Studio {
-    pub(super) fn open_sentence(&mut self, at: ClipRef, word: usize) -> Task<Message> {
+    pub(super) fn open_sentence(
+        &mut self,
+        at: ClipRef,
+        word: usize,
+        last: Option<usize>,
+    ) -> Task<Message> {
         if self.reviewing() {
             return Task::none();
         }
@@ -13,7 +18,12 @@ impl Studio {
             track: at.track,
             clip: at.clip,
         };
-        let sentence = match self.session.project().sentence(id, word) {
+        let project = self.session.project();
+        let range = match last {
+            Some(last) => project.phrase(id, word, last),
+            None => project.sentence(id, word),
+        };
+        let sentence = match range {
             Ok(selection) => selection,
             Err(error) => {
                 self.notice = Some(error.to_string());
@@ -49,7 +59,13 @@ impl Studio {
         let path = store::media_path(self.session.dir(), &asset);
         let id = asset.id;
         let start = selection.start_us.saturating_sub(1_000_000);
-        let end = selection.start_us + pcm.duration_us() + 1_000_000;
+        let fitted = self
+            .narration
+            .fit_target
+            .map(|duration| selection.fit(duration));
+        let selection = fitted.as_ref().unwrap_or(selection);
+        let end =
+            selection.start_us + self.narration.fit_target.unwrap_or(pcm.duration_us()) + 1_000_000;
         let mut project = self.session.project().clone();
         let placed = project.replace_sentence(selection, asset, script, voice, timing);
         if preview || placed.is_err() {

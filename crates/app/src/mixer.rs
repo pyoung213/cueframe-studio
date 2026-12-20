@@ -1070,6 +1070,61 @@ mod tests {
     }
 
     #[test]
+    fn retake_with_music_matches_the_preview_sample_for_sample() {
+        let mut project = crate::desk::finished_cut();
+        let track = &project.tracks[1];
+        let original = track.clips[0].clone();
+        let mut selection = cueframe_core::retake::Sentence::whole(
+            cueframe_core::ClipAt {
+                track: track.id,
+                clip: original.id,
+            },
+            original,
+        );
+        selection.start_us = 2 * S;
+        selection.end_us = 3 * S;
+        let mut asset = project
+            .asset(project.tracks[1].clips[0].asset_id)
+            .unwrap()
+            .clone();
+        asset.id = Uuid::new_v4();
+        asset.file = "alternate.wav".into();
+        asset.duration_us = Some(1_050_000);
+        let audio = HashMap::from([
+            (
+                asset.id,
+                Arc::new(Pcm::new(vec![[0.25, -0.25]; RATE as usize * 2])),
+            ),
+            (
+                project.tracks[2].clips[0].asset_id,
+                Arc::new(Pcm::new(vec![[0.05, 0.05]; RATE as usize * 6])),
+            ),
+        ]);
+        project
+            .replace_sentence(
+                &selection.fit(S),
+                asset,
+                cueframe_core::Performance::from_text("Look north."),
+                "Ryan".into(),
+                cueframe_core::TurnTiming::Keep,
+            )
+            .unwrap();
+        let preview: Vec<_> = Playback::new(Mix::new(&project, &audio, S, None), Clock::default())
+            .take(6 * RATE as usize)
+            .collect();
+        let exported = mix_frames(
+            &project,
+            &audio,
+            None,
+            (S, 4 * S),
+            &crate::jobs::Progress::default(),
+        )
+        .unwrap();
+        assert!(preview.iter().any(|&sample| sample > 0.1));
+        assert_eq!(preview, exported.into_iter().flatten().collect::<Vec<_>>());
+    }
+
+    #[test]
     fn exports_are_float_wavs() {
         let header = wav_header(800);
         assert_eq!(&header[..4], b"RIFF");

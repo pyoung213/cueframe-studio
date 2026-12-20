@@ -138,6 +138,11 @@ pub enum Action {
     /// Play a range with a second of context before it.
     Preview(Micros, Micros),
     Retake(ClipRef, usize),
+    Last(usize),
+    Phrase(ClipRef, usize, usize),
+    Pause(String),
+    ApplyPause(cueframe_core::ClipAt, usize, u32),
+    Align(Uuid),
     /// Apply a shared timeline command as one undo step.
     Edit(Command),
     /// Select a scene and seek to its start.
@@ -328,6 +333,96 @@ fn said_view<'a>(
 }
 
 /// Edits for the picked word's sentence and its whole line, for the inspector.
+pub fn phrase_controls<'a>(
+    project: &Project,
+    at: ClipRef,
+    first: usize,
+    last: Option<usize>,
+    typed: &str,
+) -> Option<Element<'a, Action>> {
+    use iced::widget::{slider, text_input};
+    let track = project.track(at.track).ok()?;
+    let clip = track.clips.iter().find(|clip| clip.id == at.clip)?;
+    if track.kind != TrackKind::Narration || clip.link.is_some() {
+        return None;
+    }
+    let spoken = project.spoken(clip)?;
+    let limit = spoken.words.len().checked_sub(1)?;
+    if first > limit {
+        return None;
+    }
+    let last = last.unwrap_or(first).clamp(first, limit);
+    let target = cueframe_core::ClipAt {
+        track: at.track,
+        clip: at.clip,
+    };
+    let mut controls = column![].spacing(6);
+    if first < limit {
+        controls = controls.push(style::label("Selection end")).push(slider(
+            first as u32..=limit as u32,
+            last as u32,
+            |index| Action::Last(index as usize),
+        ));
+    }
+    let selected = spoken
+        .text
+        .get(spoken.words.get(first)?.start..spoken.words.get(last)?.end)?;
+    controls = controls.push(text(format!("“{selected}”")).size(13));
+    if let Ok((start, end)) = project.phrase_range(clip, first, last) {
+        controls = controls.push(
+            row![
+                button(text("Retake selection").size(12))
+                    .style(style::primary)
+                    .on_press(Action::Phrase(at, first, last)),
+                button(text(style::time(end - start)).size(12))
+                    .style(style::ghost)
+                    .on_press(Action::Preview(start, end))
+            ]
+            .spacing(5),
+        );
+    } else {
+        controls = controls.push(
+            button("Estimated · Time words")
+                .style(style::ghost)
+                .on_press(Action::Align(clip.asset_id)),
+        );
+    }
+    if let Ok((start, end)) = project.pause_after(target, first) {
+        let original = ((end - start) / 1000) as u32;
+        let value = if typed.is_empty() {
+            original.to_string()
+        } else {
+            typed.to_owned()
+        };
+        let parsed = value
+            .parse::<u32>()
+            .ok()
+            .filter(|ms| *ms <= 5000 && *ms != original);
+        let apply = parsed.map(|ms| Action::ApplyPause(target, first, ms));
+        controls = controls
+            .push(style::label("Pause after first word · ms"))
+            .push(
+                row![
+                    slider(0..=5000u32, parsed.unwrap_or(original).min(5000), |ms| {
+                        Action::Pause(ms.to_string())
+                    })
+                    .step(10u32),
+                    text_input("ms", &value)
+                        .size(12)
+                        .width(54)
+                        .on_input(Action::Pause)
+                        .on_submit_maybe(apply.clone()),
+                    button(text("Apply").size(12))
+                        .style(style::ghost)
+                        .on_press_maybe(apply)
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            );
+    }
+    Some(controls.into())
+}
+
 pub fn picked<'a>(project: &Project, clip: ClipRef, word: usize) -> Option<Element<'a, Action>> {
     let sections = outline(project);
     let order: Vec<&Line> = sections.iter().flat_map(|s| &s.lines).collect();

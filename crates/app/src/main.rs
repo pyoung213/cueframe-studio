@@ -335,6 +335,8 @@ struct Studio {
     /// The selected scene and the name being typed for it; a clip selection takes precedence.
     scene: Option<(Uuid, String)>,
     /// The word last picked in the story panel.
+    phrase_end: Option<usize>,
+    pause_ms: String,
     story_pick: Option<(ClipRef, usize)>,
     /// Where a range preview stops playing.
     preview_until: Option<Micros>,
@@ -568,6 +570,8 @@ impl Studio {
             sound_check: None,
             checking_sound: false,
             story_pick: None,
+            phrase_end: None,
+            pause_ms: String::new(),
             scene: None,
             palette: None,
             marks: (None, None),
@@ -3785,6 +3789,8 @@ impl Studio {
                 self.selected = Some(clip);
                 self.scene = None;
                 self.story_pick = Some((clip, word));
+                self.phrase_end = None;
+                self.pause_ms.clear();
                 self.seek(at);
             }
             story::Action::Scene(id, at) => {
@@ -3801,7 +3807,21 @@ impl Studio {
                 self.scene = Some((id, name));
                 self.seek(at);
             }
-            story::Action::Retake(at, word) => return self.open_sentence(at, word),
+            story::Action::Retake(at, word) => return self.open_sentence(at, word, None),
+            story::Action::Phrase(at, first, last) => {
+                return self.open_sentence(at, first, Some(last));
+            }
+            story::Action::Last(last) => self.phrase_end = Some(last),
+            story::Action::Pause(value) => self.pause_ms = value,
+            story::Action::ApplyPause(at, word, ms) => {
+                if self
+                    .edit(|project| project.change_pause(at, word, u64::from(ms) * 1000))
+                    .is_some()
+                {
+                    self.story_pick = None;
+                }
+            }
+            story::Action::Align(asset) => return self.handle(Message::TimeWords(asset)),
             story::Action::Preview(start, end) => {
                 self.seek(start.saturating_sub(1_000_000));
                 if self.playing.is_none() {
@@ -5311,6 +5331,15 @@ impl Studio {
             if let Some((at, word)) = self.story_pick.filter(|p| self.selected == Some(p.0))
                 && let Some(words) = story::picked(self.session.project(), at, word)
             {
+                if let Some(phrase) = story::phrase_controls(
+                    self.session.project(),
+                    at,
+                    word,
+                    self.phrase_end,
+                    &self.pause_ms,
+                ) {
+                    parts = parts.push(phrase.map(Message::Story));
+                }
                 parts = parts.push(words.map(Message::Story));
             }
             parts.push(self.clip_panel(track, clip))

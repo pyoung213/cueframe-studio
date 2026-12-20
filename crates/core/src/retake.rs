@@ -11,10 +11,17 @@ pub struct Sentence {
     pub end_us: Micros,
     pub script: Performance,
     original: Clip,
+    fit_us: Option<Micros>,
     splits: [uuid::Uuid; 2],
 }
 
 impl Sentence {
+    pub fn fit(&self, target: Micros) -> Self {
+        let mut fitted = self.clone();
+        fitted.fit_us = Some(target);
+        fitted
+    }
+
     pub fn whole(at: ClipAt, original: Clip) -> Self {
         Self {
             at,
@@ -22,6 +29,7 @@ impl Sentence {
             end_us: original.end_us(),
             script: original.performance.clone().unwrap_or_default(),
             original,
+            fit_us: None,
             splits: [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()],
         }
     }
@@ -34,7 +42,17 @@ impl Project {
         if lane.kind != TrackKind::Narration || clip.link.is_some() {
             return invalid("Choose an unlinked narration clip.");
         }
-        let (first, last, start_us, end_us) = self.sentence_range(clip, word)?;
+        let (first, last, _, _) = self.sentence_range(clip, word)?;
+        self.phrase(at, first, last)
+    }
+
+    pub fn phrase(&self, at: ClipAt, first: usize, last: usize) -> Result<Sentence, EditError> {
+        let lane = self.track(at.track)?;
+        let clip = &lane.clips[lane.clip_index(at.clip)?];
+        if lane.kind != TrackKind::Narration || clip.link.is_some() {
+            return invalid("Choose an unlinked narration clip.");
+        }
+        let (start_us, end_us) = self.phrase_range(clip, first, last)?;
         let spoken = self
             .spoken(clip)
             .ok_or_else(|| EditError::Invalid("Time this take first.".into()))?;
@@ -80,6 +98,7 @@ impl Project {
             end_us,
             script,
             original: clip.clone(),
+            fit_us: None,
             splits: [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()],
         })
     }
@@ -106,7 +125,12 @@ impl Project {
         if asset.kind != AssetKind::Audio {
             return invalid("A sentence needs audio.");
         }
-        let duration = asset.duration_us.unwrap_or_default();
+        let source = asset.duration_us.unwrap_or_default();
+        let duration = selection.fit_us.unwrap_or(source);
+        let speed = source as f64 / duration as f64;
+        if !(0.9..=1.1).contains(&speed) {
+            return invalid("Fit allows 0.90–1.10×. Regenerate or ripple the lane.");
+        }
         let delta = i128::from(duration) - i128::from(end_us - start_us);
         let mut next = self.clone();
         let mut target = at.clip;
@@ -140,6 +164,8 @@ impl Project {
             }
         }
         let mut take = Clip::new(asset.id, *start_us, 0, duration);
+        take.speed = speed;
+        transfer_curves(&old, &mut take);
         take.id = target;
         take.speaker_id = old.speaker_id;
         take.turn_id = old.turn_id;
@@ -158,5 +184,82 @@ impl Project {
             track: at.track,
             clip: target,
         })
+    }
+}
+
+fn transfer_curves(old: &Clip, take: &mut Clip) {
+    let length = take.source_len();
+    let remap = |parameter| {
+        let mut points = old.visible_curve(parameter, 1.);
+        for point in &mut points {
+            point.source_us = (((point.source_us - old.source_in_us) as f64
+                / old.source_len() as f64)
+                * length as f64)
+                .round() as Micros;
+        }
+        points.dedup_by_key(|point| point.source_us);
+        points
+    };
+    if !old.automation.is_empty() {
+        take.automation = remap(crate::Parameter::Volume);
+    }
+    for &parameter in old.curves.keys() {
+        take.curves.insert(parameter, remap(parameter));
+    }
+}
+
+impl Project {
+    pub fn pause_after(&self, at: ClipAt, word: usize) -> Result<(Micros, Micros), EditError> {
+        let lane = self.track(at.track)?;
+        let clip = &lane.clips[lane.clip_index(at.clip)?];
+        if lane.kind != TrackKind::Narration || clip.link.is_some() {
+            return invalid("Choose an unlinked narration clip.");
+        }
+        let spoken = self
+            .spoken(clip)
+            .ok_or_else(|| EditError::Invalid("Time these words first.".into()))?;
+        let Some([left, right, ..]) = spoken.words.get(word..) else {
+            return invalid("Select a gap between two words.");
+        };
+        if !left.heard || !right.heard || left.end_us > right.start_us {
+            return invalid("Time these words again.");
+        }
+        Ok((left.end_us, right.start_us))
+    }
+
+    pub fn change_pause(
+        &mut self,
+        at: ClipAt,
+        word: usize,
+        duration: Micros,
+    ) -> Result<(), EditError> {
+        if duration > 5_000_000 {
+            return invalid("Enter a pause from 0 to 5000 ms.");
+        }
+        let (start, end) = self.pause_after(at, word)?;
+        let current = end - start;
+        if duration == current {
+            return Ok(());
+        }
+        let mut next = self.clone();
+        let split = start + current.min(duration) / 2;
+        let right = next.split_clip(at.track, at.clip, split)?;
+        let lane = next.track_mut(at.track)?;
+        let index = lane.clip_index(right)?;
+        let removed = current.saturating_sub(duration);
+        let tail = &mut lane.clips[index];
+        tail.source_in_us += tail.scaled(removed);
+        tail.duration_us -= removed;
+        tail.fade_out_us = tail.fade_out_us.min(tail.duration_us);
+        tail.start_us += removed;
+        for clip in &mut lane.clips[index..] {
+            if clip.link.is_some() {
+                return invalid("Unlink later clips before changing a pause.");
+            }
+            clip.start_us = clip.start_us + duration - current;
+        }
+        next.validate()?;
+        *self = next;
+        Ok(())
     }
 }
