@@ -791,6 +791,36 @@ mod tests {
     }
 
     #[test]
+    fn a_bent_fade_out_changes_only_the_end_of_the_exported_sound() {
+        use cueframe_core::fade::{Edge, Fade};
+        let (mut project, audio) = project_with_music(0.0, 0);
+        let lane = &project.tracks[2];
+        let (track, clip) = (lane.id, lane.clips[0].id);
+        let plain = render(&project, &audio, 0);
+        let fade = Fade {
+            length_us: S / 4,
+            bend: 0.5,
+        };
+        let points = lane.clips[0].with_fade(Edge::Out, fade).unwrap();
+        project
+            .apply(cueframe_core::Command::Automation {
+                parameter: cueframe_core::Parameter::Volume,
+                track,
+                clip,
+                points,
+            })
+            .unwrap();
+        let faded = render(&project, &audio, 0);
+        // The clip plays from 0.5 to 1.5 s.
+        let start = to_frames(5 * S / 4) as usize;
+        assert_eq!(faded[..start], plain[..start]);
+        let middle = to_frames(11 * S / 8) as usize;
+        let level = faded[middle][0] / plain[middle][0];
+        assert!((level - 0.25).abs() < 2e-3, "{level}");
+        assert!(faded[to_frames(3 * S / 2) as usize - 1][0].abs() < 1e-3);
+    }
+
+    #[test]
     fn fades_ramp_and_muted_tracks_are_silent() {
         let (mut project, audio) = project_with_music(0.0, S / 2);
         let out = render(&project, &audio, 0);

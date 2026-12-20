@@ -716,6 +716,15 @@ draws a box over the preview (mapped back to the picture with `compose::picture_
 it for the whole clip, and **Move here…** adds a position at the playhead for one area. Agents use
 the `redact` and `set_masks` commands and read them in `get_camera`.
 
+**Fades.** A fade is the first or last segment of a clip’s volume curve, from silence to the next
+point (`core/fade.rs`). Setting one changes only that edge: interior points keep their place and
+shape, and a fade stops just before the next point. On an audio clip, hovering or selecting shows a
+round grip in each upper corner for the length and a diamond for the bend. Option/Alt-drag anywhere
+under the fade also bends it, and right-click straightens it. The grips start 15 px inside the clip,
+clear of the trim edges, and a clip under 60 px wide shows none. The clip panel’s exact fields and
+**Fade in to playhead** (`[`) and **Fade out from playhead** (`]`) always work. A drag commits once,
+on release. Escape drops it and keeps the selection.
+
 ## Timeline model
 
 Time is in microseconds (`u64`), so cuts can land between video frames and at sample accuracy.

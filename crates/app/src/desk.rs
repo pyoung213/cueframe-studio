@@ -266,7 +266,7 @@ impl Desk {
         }
     }
 
-    fn move_to(&mut self, to: Point) {
+    pub fn hover(&mut self, to: Point) {
         self.cursor = to;
         let messages = self.send(&[Event::Mouse(mouse::Event::CursorMoved { position: to })]);
         self.apply(messages);
@@ -274,7 +274,7 @@ impl Desk {
 
     /// A real click at a point; returns what it asked for without doing it.
     pub fn press(&mut self, at: Point) -> Vec<Message> {
-        self.move_to(at);
+        self.hover(at);
         self.send(&[
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
@@ -302,13 +302,13 @@ impl Desk {
 
     /// Press, move through each point, and release, acting on messages as they come.
     pub fn drag(&mut self, from: Point, through: &[Point]) {
-        self.move_to(from);
+        self.hover(from);
         let down = self.send(&[Event::Mouse(mouse::Event::ButtonPressed(
             mouse::Button::Left,
         ))]);
         self.apply(down);
         for point in through {
-            self.move_to(*point);
+            self.hover(*point);
         }
         let up = self.send(&[Event::Mouse(mouse::Event::ButtonReleased(
             mouse::Button::Left,

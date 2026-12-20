@@ -14,6 +14,8 @@ pub enum Act {
     Delete,
     TrimStart,
     TrimEnd,
+    FadeIn,
+    FadeOut,
     MarkIn,
     MarkOut,
     ClearMarks,
@@ -131,6 +133,18 @@ pub const ACTIONS: &[Entry] = &[
         name: "Trim clip end to playhead",
         also: "edge out shorten",
         keys: Some(plain("w")),
+    },
+    Entry {
+        act: Act::FadeIn,
+        name: "Fade in to playhead",
+        also: "start volume ramp",
+        keys: Some(plain("[")),
+    },
+    Entry {
+        act: Act::FadeOut,
+        name: "Fade out from playhead",
+        also: "end volume ramp",
+        keys: Some(plain("]")),
     },
     Entry {
         act: Act::MarkIn,

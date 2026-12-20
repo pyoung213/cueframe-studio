@@ -98,7 +98,7 @@ impl GainPoint {
     }
 
     // Restrict the rational easing function to a trimmed interval without changing its shape.
-    fn restricted_bend(self, right: Self, start: Micros, end: Micros) -> f32 {
+    pub(crate) fn restricted_bend(self, right: Self, start: Micros, end: Micros) -> f32 {
         let fraction =
             |time| (time - self.source_us) as f32 / (right.source_us - self.source_us) as f32;
         let from = fraction(start);

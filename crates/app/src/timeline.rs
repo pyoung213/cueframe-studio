@@ -1,6 +1,8 @@
 //! The timeline: a ruler to scrub, one lane per track, clips you can select, move, trim at
 //! either edge and snap to other edges and the playhead.
 
+mod fade;
+
 use crate::mixer::Audio;
 use crate::style;
 use cueframe_core::{
@@ -68,6 +70,10 @@ pub struct ClipRef {
 pub enum Gesture {
     Select(ClipRef, Option<Micros>),
     Gain(ClipRef, Vec<GainPoint>),
+    /// A fade dragged by its handles: the clip's whole new volume curve.
+    Fade(ClipRef, Vec<GainPoint>),
+    /// Escape dropped the drag under way; nothing changes.
+    Dropped,
     /// A click on an empty lane: nothing selected, playhead moved there.
     Background(Micros),
     Seek(Micros),
@@ -134,6 +140,9 @@ struct Drag {
 #[derive(Default)]
 pub struct State {
     alt: bool,
+    /// The audio clip under the pointer, which shows its fade handles.
+    hovered: Option<Uuid>,
+    fade: Option<fade::FadeDrag>,
     gain: Option<GainDrag>,
     drag: Option<Drag>,
     scrubbing: bool,
@@ -440,29 +449,13 @@ impl Timeline<'_> {
     fn draw_bend_handles(&self, frame: &mut Frame, clip: &Clip, lane: usize, points: &[GainPoint]) {
         for pair in points.windows(2) {
             if let Some(center) = self.bend_handle(clip, lane, pair[0], pair[1]) {
-                let diamond = Path::new(|path| {
-                    path.move_to(Point::new(center.x, center.y - 4.5));
-                    path.line_to(Point::new(center.x + 4.5, center.y));
-                    path.line_to(Point::new(center.x, center.y + 4.5));
-                    path.line_to(Point::new(center.x - 4.5, center.y));
-                    path.close();
-                });
-                frame.fill(&diamond, style::BACKGROUND);
-                frame.stroke(
-                    &diamond,
-                    Stroke::default().with_color(CURVE).with_width(1.5),
-                );
+                Self::draw_diamond(frame, center);
             }
         }
     }
 
     fn draw_gain(&self, frame: &mut Frame, clip: &Clip, lane: usize, state: &State) {
-        let active = self.drawing == Some(clip.id);
-        let parameter = if active {
-            self.parameter
-        } else {
-            Parameter::Volume
-        };
+        let parameter = self.parameter;
         let baseline = self.project.tracks[lane].baseline(parameter);
         let visible;
         let points = if let Some(drag) = state
@@ -476,72 +469,68 @@ impl Timeline<'_> {
             &visible
         };
         let color = CURVE;
-        if active {
-            for division in 1..4 {
-                let y = self.gain_top(lane) + self.gain_height(lane) * division as f32 / 4.0;
-                frame.fill_rectangle(
-                    Point::new(self.x(clip.start_us), y),
-                    Size::new(self.x(clip.duration_us), 1.0),
-                    Color {
-                        a: if division == 2 { 0.24 } else { 0.09 },
-                        ..style::TEXT
-                    },
-                );
-            }
+        for division in 1..4 {
+            let y = self.gain_top(lane) + self.gain_height(lane) * division as f32 / 4.0;
+            frame.fill_rectangle(
+                Point::new(self.x(clip.start_us), y),
+                Size::new(self.x(clip.duration_us), 1.0),
+                Color {
+                    a: if division == 2 { 0.24 } else { 0.09 },
+                    ..style::TEXT
+                },
+            );
         }
         let positions = points
             .iter()
             .map(|point| self.point_position(clip, lane, *point));
-        self.stroke_curve(frame, clip, lane, points, active);
-        if active {
-            self.draw_bend_handles(frame, clip, lane, points);
-            if let Some(drag) = state
-                .gain
-                .as_ref()
-                .filter(|drag| drag.target.clip == clip.id)
-            {
-                let point = points[drag.index];
-                let (pos, value) = if drag.bending.is_some() {
-                    let right = points[drag.index + 1];
-                    let middle = GainPoint {
-                        source_us: point.source_us.midpoint(right.source_us),
-                        level: point.interpolate(right, 0.5),
-                        bend: 0.0,
-                    };
-                    (
-                        self.point_position(clip, lane, middle),
-                        format!("{:+.0}% bend", point.bend * 100.0),
-                    )
-                } else {
-                    (
-                        self.point_position(clip, lane, point),
-                        display_value(parameter, point.level),
-                    )
+        self.stroke_curve(frame, clip, lane, points, true);
+        self.draw_bend_handles(frame, clip, lane, points);
+        if let Some(drag) = state
+            .gain
+            .as_ref()
+            .filter(|drag| drag.target.clip == clip.id)
+        {
+            let point = points[drag.index];
+            let (pos, value) = if drag.bending.is_some() {
+                let right = points[drag.index + 1];
+                let middle = GainPoint {
+                    source_us: point.source_us.midpoint(right.source_us),
+                    level: point.interpolate(right, 0.5),
+                    bend: 0.0,
                 };
-                let label = Point::new((pos.x - 32.0).max(0.0), pos.y - 26.0);
-                frame.fill(
-                    &Path::rounded_rectangle(label, Size::new(68.0, 20.0), 4.0.into()),
-                    style::BACKGROUND,
-                );
-                frame.fill_text(Text {
-                    content: value,
-                    position: Point::new(label.x + 7.0, label.y + 3.0),
-                    color: CURVE,
-                    size: 11.0.into(),
-                    ..Text::default()
-                });
+                (
+                    self.point_position(clip, lane, middle),
+                    format!("{:+.0}% bend", point.bend * 100.0),
+                )
+            } else {
+                (
+                    self.point_position(clip, lane, point),
+                    display_value(parameter, point.level),
+                )
+            };
+            let label = Point::new((pos.x - 32.0).max(0.0), pos.y - 26.0);
+            frame.fill(
+                &Path::rounded_rectangle(label, Size::new(68.0, 20.0), 4.0.into()),
+                style::BACKGROUND,
+            );
+            frame.fill_text(Text {
+                content: value,
+                position: Point::new(label.x + 7.0, label.y + 3.0),
+                color: CURVE,
+                size: 11.0.into(),
+                ..Text::default()
+            });
+        }
+        for (index, position) in positions.enumerate() {
+            if index > 0
+                && index + 1 < points.len()
+                && (position.x - self.point_position(clip, lane, points[index - 1]).x) < 8.0
+            {
+                frame.fill(&Path::circle(position, 1.7), color);
+                continue;
             }
-            for (index, position) in positions.enumerate() {
-                if index > 0
-                    && index + 1 < points.len()
-                    && (position.x - self.point_position(clip, lane, points[index - 1]).x) < 8.0
-                {
-                    frame.fill(&Path::circle(position, 1.7), color);
-                    continue;
-                }
-                frame.fill(&Path::circle(position, 4.5), style::PANEL);
-                frame.fill(&Path::circle(position, 3.0), color);
-            }
+            frame.fill(&Path::circle(position, 4.5), style::PANEL);
+            frame.fill(&Path::circle(position, 3.0), color);
         }
     }
 
@@ -695,6 +684,46 @@ impl Timeline<'_> {
             }
         }
     }
+
+    /// Ends whatever was being dragged, as one edit, or a click where nothing moved.
+    fn release(&self, state: &mut State) -> Option<canvas::Action<Gesture>> {
+        if let Some(drag) = state.fade.take() {
+            return Some(canvas::Action::publish(drag.finish()).and_capture());
+        }
+        if let Some(drag) = state.gain.take() {
+            if self.drawing != Some(drag.target.clip) || self.parameter != drag.parameter {
+                return None;
+            }
+            return Some(
+                canvas::Action::publish(Gesture::Gain(drag.target, drag.points)).and_capture(),
+            );
+        }
+        state.scrubbing = false;
+        let drag = state.drag.take()?;
+        if !drag.moved {
+            let time = matches!(drag.grab, Grab::Move { .. }).then(|| self.us(drag.press_x));
+            return Some(canvas::Action::publish(Gesture::Select(drag.clip, time)).and_capture());
+        }
+        let event = match drag.grab {
+            Grab::Move { .. } => Gesture::Move {
+                clip: drag.clip,
+                to: self.project.tracks[drag.lane].id,
+                start: drag.start,
+            },
+            Grab::Start | Grab::End => Gesture::Trim {
+                clip: drag.clip,
+                start: drag.start,
+                end: drag.end,
+            },
+            Grab::Camera { index, .. } => Gesture::Camera {
+                clip: drag.clip,
+                index,
+                start: drag.start,
+                end: drag.end,
+            },
+        };
+        Some(canvas::Action::publish(event))
+    }
 }
 
 impl canvas::Program<Gesture> for Timeline<'_> {
@@ -716,6 +745,15 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 *state = State::default();
                 Some(canvas::Action::request_redraw())
             }
+            Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
+                ..
+            }) if state.fade.is_some() || state.gain.is_some() || state.drag.is_some() => {
+                state.fade = None;
+                state.gain = None;
+                state.drag = None;
+                Some(canvas::Action::publish(Gesture::Dropped).and_capture())
+            }
             Event::Mouse(mouse::Event::ButtonPressed(
                 button @ (mouse::Button::Left | mouse::Button::Right),
             )) => {
@@ -726,6 +764,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     })
                 {
                     return self.press_gain(state, at, *button);
+                }
+                if let Some(action) = self.press_fade(state, at, *button) {
+                    return Some(action);
                 }
                 if *button == mouse::Button::Right {
                     return None;
@@ -740,6 +781,10 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
                 let at = cursor.position_from(bounds.position())?;
+                if let Some(drag) = &mut state.fade {
+                    self.move_fade(drag, at);
+                    return Some(canvas::Action::request_redraw().and_capture());
+                }
                 if let Some(drag) = &mut state.gain {
                     let clip = self
                         .project
@@ -756,7 +801,14 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                         canvas::Action::publish(Gesture::Seek(self.us(at.x))).and_capture(),
                     );
                 }
-                let mut drag = state.drag?;
+                let Some(mut drag) = state.drag else {
+                    let over = cursor
+                        .position_in(bounds)
+                        .and_then(|at| self.hit(at))
+                        .map(|(_, target, _)| target.clip);
+                    return (std::mem::replace(&mut state.hovered, over) != over)
+                        .then(canvas::Action::request_redraw);
+                };
                 if !drag.moved && (at.x - drag.press_x).abs() < DRAG_PX {
                     return None;
                 }
@@ -765,45 +817,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 state.drag = Some(drag);
                 Some(canvas::Action::request_redraw().and_capture())
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(drag) = state.gain.take() {
-                    if self.drawing != Some(drag.target.clip) || self.parameter != drag.parameter {
-                        return None;
-                    }
-                    return Some(
-                        canvas::Action::publish(Gesture::Gain(drag.target, drag.points))
-                            .and_capture(),
-                    );
-                }
-                state.scrubbing = false;
-                let drag = state.drag.take()?;
-                if !drag.moved {
-                    let time =
-                        matches!(drag.grab, Grab::Move { .. }).then(|| self.us(drag.press_x));
-                    return Some(
-                        canvas::Action::publish(Gesture::Select(drag.clip, time)).and_capture(),
-                    );
-                }
-                let event = match drag.grab {
-                    Grab::Move { .. } => Gesture::Move {
-                        clip: drag.clip,
-                        to: self.project.tracks[drag.lane].id,
-                        start: drag.start,
-                    },
-                    Grab::Start | Grab::End => Gesture::Trim {
-                        clip: drag.clip,
-                        start: drag.start,
-                        end: drag.end,
-                    },
-                    Grab::Camera { index, .. } => Gesture::Camera {
-                        clip: drag.clip,
-                        index,
-                        start: drag.start,
-                        end: drag.end,
-                    },
-                };
-                Some(canvas::Action::publish(event))
-            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => self.release(state),
             _ => None,
         }
     }
@@ -844,12 +858,10 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     });
                 let selected = self.selected.is_some_and(|s| s.clip == clip.id);
                 self.draw_clip(&mut frame, track.kind, clip, (start, end), lane, selected);
-                if selected
-                    && dragged.is_none()
-                    && (self.drawing == Some(clip.id)
-                        || !clip.automation.is_empty()
-                        || clip.fade_in_us + clip.fade_out_us > 0)
-                {
+                if dragged.is_none() && track.kind.media() == cueframe_core::Media::Audio {
+                    self.draw_fades(&mut frame, clip, lane, state);
+                }
+                if selected && dragged.is_none() && self.drawing == Some(clip.id) {
                     self.draw_gain(&mut frame, clip, lane, state);
                 }
                 if !clip.camera.is_empty() {
@@ -902,6 +914,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         let Some(at) = cursor.position_in(bounds) else {
             return mouse::Interaction::default();
         };
+        if let Some(over) = self.fade_cursor(state, at) {
+            return over;
+        }
         match self.hit(at) {
             Some((lane, target, _))
                 if self.drawing == Some(target.clip) && at.y >= self.gain_top(lane) - 5.0 =>

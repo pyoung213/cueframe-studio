@@ -18,6 +18,7 @@ mod dialogue;
 #[cfg(test)]
 mod editor_tests;
 mod engine;
+mod fades;
 mod handles;
 mod icon;
 mod jobs;
@@ -45,11 +46,14 @@ mod style;
 mod take;
 mod thumbs;
 mod timeline;
+#[cfg(test)]
+mod timeline_tests;
 mod video;
 mod visual;
 mod voices;
 mod words;
 
+use cueframe_core::fade::{Edge, Fade};
 use cueframe_core::{
     AssetKind, Clip, Command, CommandResult, EditError, Media, Micros, Project, TrackKind,
 };
@@ -152,6 +156,7 @@ enum Knob {
 /// A live change from a slider or knob; it joins the undo history when let go.
 #[derive(Clone, Debug)]
 enum Adjust {
+    FadeBend(Edge, f32),
     ClipGain(f32),
     DeEss(Uuid, f32),
     TrackGain(Uuid, f32),
@@ -302,6 +307,10 @@ struct Studio {
     revise_note: String,
     /// A clip label being typed, saved on Enter.
     label_draft: Option<(ClipRef, String)>,
+    /// A fade length being typed for the selected clip, until Enter.
+    fade_typed: Option<(Edge, String)>,
+    /// Escape just dropped a timeline drag, so the same press must not also clear the selection.
+    drag_dropped: bool,
     /// The marked range's in and out points, in timeline time.
     marks: (Option<Micros>, Option<Micros>),
     /// The command palette's query and highlighted row, while it is open.
@@ -444,6 +453,8 @@ enum Message {
     ReviewVersion(bool),
     /// Play a change: in the draft or, for something removed, the earlier version.
     ReviewPlay(bool, Micros, Micros),
+    FadeTyped(Edge, String),
+    FadeSet(Edge),
     ClipLabelTyped(String),
     ClipLabelSave,
     ClipColor(Option<cueframe_core::ClipColor>),
@@ -522,6 +533,8 @@ impl Studio {
             palette: None,
             marks: (None, None),
             label_draft: None,
+            fade_typed: None,
+            drag_dropped: false,
             review: None,
             revise_note: String::new(),
             edit_check: None,
@@ -640,6 +653,7 @@ impl Studio {
         }
         if previous != self.selected {
             self.clip_visible = None;
+            self.fade_typed = None;
             self.clip_details = false;
             self.timing_open = false;
             self.drawing = None;
@@ -827,6 +841,8 @@ impl Studio {
                 }
             }
             Message::Adjust(adjust) => self.adjust(adjust),
+            Message::FadeTyped(edge, typed) => self.fade_typed = Some((edge, typed)),
+            Message::FadeSet(edge) => self.set_typed_fade(edge),
             Message::AdjustDone => {
                 self.session.finish_gesture();
                 self.restart();
@@ -1542,6 +1558,11 @@ impl Studio {
             };
         }
         if matches!(key.as_ref(), Key::Named(Named::Escape))
+            && std::mem::take(&mut self.drag_dropped)
+        {
+            return Task::none();
+        }
+        if matches!(key.as_ref(), Key::Named(Named::Escape))
             && (self.rename.is_some() || self.header_drag.is_some())
         {
             self.rename = None;
@@ -1617,6 +1638,8 @@ impl Studio {
                 | Act::Delete
                 | Act::TrimStart
                 | Act::TrimEnd
+                | Act::FadeIn
+                | Act::FadeOut
                 | Act::LiftMarked
                 | Act::NewScene
                 | Act::SplitScene
@@ -1632,6 +1655,7 @@ impl Studio {
             Act::Delete | Act::TrimStart | Act::TrimEnd => {
                 self.selected.and_then(|s| self.clip(s)).is_some()
             }
+            Act::FadeIn | Act::FadeOut => self.fade_to_playhead(act == Act::FadeIn).is_some(),
             Act::ClearMarks => self.marks != (None, None),
             Act::LiftMarked => self.marked_range().is_some(),
             Act::PreviousMark | Act::NextMark => self.jump_target(act == Act::NextMark).is_some(),
@@ -1691,6 +1715,12 @@ impl Studio {
                         }
                         Err(error) => self.notice = Some(error.to_string()),
                     }
+                }
+                return Task::none();
+            }
+            Act::FadeIn | Act::FadeOut => {
+                if let Some((edge, length_us)) = self.fade_to_playhead(act == Act::FadeIn) {
+                    self.set_fade(edge, length_us);
                 }
                 return Task::none();
             }
@@ -2148,6 +2178,26 @@ impl Studio {
                     gain_db,
                 }
             }
+            Adjust::FadeBend(edge, bend) => {
+                let Some((_, clip)) = self.selected.and_then(|at| self.clip(at)) else {
+                    return;
+                };
+                let Some(fade) = clip.fade(edge) else {
+                    return;
+                };
+                let Ok(points) = clip.with_fade(edge, Fade { bend, ..fade }) else {
+                    return;
+                };
+                let Some(ClipRef { track, clip }) = self.selected else {
+                    return;
+                };
+                Command::Automation {
+                    parameter: Parameter::Volume,
+                    track,
+                    clip,
+                    points,
+                }
+            }
             Adjust::DeEss(track, amount) => Command::DeEss { track, amount },
             Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
             Adjust::Picture(picture) => {
@@ -2216,11 +2266,26 @@ impl Studio {
         }
     }
 
+    fn set_curve(
+        &mut self,
+        at: ClipRef,
+        parameter: Parameter,
+        points: Vec<cueframe_core::GainPoint>,
+    ) {
+        self.command(Command::Automation {
+            parameter,
+            track: at.track,
+            clip: at.clip,
+            points,
+        });
+    }
+
     fn gesture(&mut self, gesture: Gesture) {
         if self.review.is_some()
             && matches!(
                 gesture,
                 Gesture::Gain(..)
+                    | Gesture::Fade(..)
                     | Gesture::Move { .. }
                     | Gesture::Trim { .. }
                     | Gesture::Camera { .. }
@@ -2229,17 +2294,21 @@ impl Studio {
             self.notice = Some("Reviewing a draft is read-only. Choose Done to edit.".into());
             return;
         }
+        if matches!(gesture, Gesture::Dropped) {
+            self.drag_dropped = true;
+            return;
+        }
+        self.drag_dropped = false;
         self.track_editor = None;
         self.adding_track = false;
         match gesture {
-            Gesture::Gain(target, points) => {
-                self.command(Command::Automation {
-                    parameter: self.parameter,
-                    track: target.track,
-                    clip: target.clip,
-                    points,
-                });
+            Gesture::Dropped => {}
+            Gesture::Fade(target, points) => {
+                self.selected = Some(target);
+                self.scene = None;
+                self.set_curve(target, Parameter::Volume, points);
             }
+            Gesture::Gain(target, points) => self.set_curve(target, self.parameter, points),
             Gesture::Select(clip, time) => {
                 if let Some(at) = time {
                     self.seek(at);
@@ -5557,6 +5626,9 @@ impl Studio {
         if matches!(track.kind, TrackKind::Narration | TrackKind::Recording) {
             parts = parts.push(self.voice_clip(track.id, clip));
         }
+        if track.kind.media() == Media::Audio {
+            parts = parts.push(self.fades_view(clip));
+        }
         if let Some(turn) = clip.turn_id
             && let Some(gap) = self.shown().turn_gap(turn)
         {
@@ -6057,7 +6129,7 @@ fn audio_strip<'a>(
     if let Some(parameter) = drawing {
         for &option in track.parameters() {
             let has_curve = !clip.curve(option).is_empty()
-                || (option == Parameter::Volume && clip.fade_in_us + clip.fade_out_us > 0);
+                || (option == Parameter::Volume && clip.has_volume_shape());
             let label = format!("{option}{}", if has_curve { " •" } else { "" });
             tools = tools.push(
                 button(text(label).size(12))
@@ -6067,7 +6139,7 @@ fn audio_strip<'a>(
             );
         }
         if !clip.curve(parameter).is_empty()
-            || (parameter == Parameter::Volume && clip.fade_in_us + clip.fade_out_us > 0)
+            || (parameter == Parameter::Volume && clip.has_volume_shape())
         {
             tools = tools.push(
                 button(text("Reset curve").size(12))

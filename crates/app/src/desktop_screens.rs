@@ -153,6 +153,26 @@ fn the_editor_looks_as_reviewed() {
     desk.click("Automation");
     check("automation-2x", &mut desk, 2.0);
 
+    // Fades are set and bent on the waveform; their shape stays after the clip is deselected.
+    let mut desk = Desk::new(finished_cut(), laptop);
+    let track = desk.studio.session.project().tracks[2].id;
+    for (edge, length_us, bend) in [(Edge::In, 2 * S, 0.0), (Edge::Out, 3 * S, -0.6)] {
+        let clip = desk.studio.session.project().tracks[2].clips[0].clone();
+        let points = clip.with_fade(edge, Fade { length_us, bend }).unwrap();
+        desk.studio.set_curve(
+            ClipRef {
+                track,
+                clip: clip.id,
+            },
+            Parameter::Volume,
+            points,
+        );
+    }
+    let voice = desk.lane_point(1, 2 * S, 45.0);
+    desk.click_at(voice);
+    desk.hover(voice + iced::Vector::new(0.0, timeline::LANE_H));
+    check("fades", &mut desk, 1.0);
+
     let mut desk = Desk::new(finished_cut(), laptop);
     desk.click("Media");
     check("media", &mut desk, 1.0);

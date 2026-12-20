@@ -18,6 +18,7 @@ mod cast;
 pub mod changes;
 mod command;
 mod envelope;
+pub mod fade;
 mod highlight;
 pub mod issues;
 mod link;

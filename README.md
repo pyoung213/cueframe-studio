@@ -94,7 +94,7 @@ Drag the left track header to reorder tracks. Double-click a name or use **⌘R*
 
 Click the waveform and press **S** to split. Drag either piece by its middle to move it, or drag an edge to trim.
 Use **Gain** and **Speed** above the timeline. Select **Automation**, choose a control and draw directly across the waveform.
-Click to add a point, drag a point to reshape the curve or right-click to remove it. For fades, choose **Volume** and drag either gold end handle inward.
+Click to add a point, drag a point to reshape the curve or right-click to remove it. Fades need no automation: point at a sound clip and drag the gold grip in either upper corner inward, then drag the diamond to bend it. `[` fades in up to the playhead and `]` fades out from it. The clip panel takes exact seconds.
 Drag a hollow diamond up or down to bend a sloped segment. **Option-drag** (**Alt-drag** on other platforms) works between points even when a segment is too short for a handle. Right-click the diamond to straighten the segment.
 **Reset curve** clears just the selected control. **Done** returns to moving and trimming.
 All audio clips offer volume and pan. Voice clips also offer de-essing. Warmth, clarity, air and evenness are available in **Track mix** with any voice preset. Custom keeps its own knob settings and tone curves. The presets share a separate set of adjustments. Click a knob label to draw its curve on the selected clip.
