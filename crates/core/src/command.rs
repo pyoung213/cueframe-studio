@@ -214,6 +214,13 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    /// Stops or resumes playing a clip's curve for one control, without deleting it.
+    AutomationBypass {
+        track: Uuid,
+        clip: Uuid,
+        parameter: crate::Parameter,
+        bypassed: bool,
+    },
     /// Crosses into a sound clip from the one it touches; `None` cuts straight again.
     Crossfade {
         track: Uuid,
@@ -665,6 +672,8 @@ impl Project {
                     return invalid("This control is unavailable on the selected track.");
                 }
                 let target = self.audio_clip_mut(track, clip)?;
+                // Drawing a curve, or deleting it, is meant to be heard.
+                target.bypassed.remove(&parameter);
                 if parameter == crate::Parameter::Volume {
                     target.automation = points;
                     target.fade_in_us = 0;
@@ -675,6 +684,14 @@ impl Project {
                     target.curves.insert(parameter, points);
                 }
             }
+            Command::AutomationBypass {
+                track,
+                clip,
+                parameter,
+                bypassed,
+            } => self
+                .audio_clip_mut(track, clip)?
+                .bypass(parameter, bypassed)?,
             Command::Fades {
                 track,
                 clip,
@@ -684,6 +701,7 @@ impl Project {
                 let target = self.audio_clip_mut(track, clip)?;
                 target.check_fades(fade_in_us, fade_out_us)?;
                 target.automation.clear();
+                target.bypassed.remove(&crate::Parameter::Volume);
                 target.fade_in_us = fade_in_us;
                 target.fade_out_us = fade_out_us;
             }

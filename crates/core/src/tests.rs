@@ -667,7 +667,7 @@ fn older_projects_open_without_word_timings_or_caption_corrections() {
     assert_eq!(migrated.caption_corrections, vec![]);
     let saved: serde_json::Value = serde_json::from_slice(&migrated.to_json().unwrap()).unwrap();
     assert_eq!(saved["schema_version"], SCHEMA_VERSION);
-    assert_eq!(SCHEMA_VERSION, 27);
+    assert_eq!(SCHEMA_VERSION, 28);
     assert!(
         migrated.brand.is_default(),
         "black canvas, bundled font, smooth moves"
@@ -2058,4 +2058,71 @@ fn replaying_a_duplicate_makes_the_same_clips() {
     let pinned = command.pinned(&made);
     assert_eq!(again.apply(pinned.clone()).unwrap(), made);
     assert!(again.apply(pinned).is_err(), "those IDs are taken now");
+}
+
+#[test]
+fn a_bypassed_curve_is_kept_with_its_own_tone_bank() {
+    let (mut project, track, clip) = project_with_narration_clip();
+    let start = project.track(track).unwrap().clips[0].start_us;
+    let air = |level| Command::Automation {
+        track,
+        clip,
+        parameter: Parameter::Air,
+        points: vec![GainPoint {
+            source_us: 0,
+            level,
+            bend: 0.0,
+        }],
+    };
+    let bypass = |bypassed| Command::AutomationBypass {
+        track,
+        clip,
+        parameter: Parameter::Air,
+        bypassed,
+    };
+    let heard = |project: &Project| {
+        let (level, from_clip) = project
+            .track(track)
+            .unwrap()
+            .heard_at(Parameter::Air, start);
+        from_clip.then_some(level)
+    };
+    assert!(project.apply(bypass(true)).is_err(), "nothing to bypass");
+    project.apply(air(0.9)).unwrap();
+    assert_eq!(heard(&project), Some(0.9));
+    project.apply(bypass(true)).unwrap();
+    assert_eq!(heard(&project), None);
+
+    // The preset has its own curves, on or off, and reordering its devices moves none of them.
+    let mut effects = Effects::new(Preset::Podcast);
+    let switch = |effects| Command::TrackEffects { track, effects };
+    project.apply(switch(Some(effects.clone()))).unwrap();
+    assert!(project.track(track).unwrap().clips[0].bypassed.is_empty());
+    project.apply(air(0.2)).unwrap();
+    effects.move_stage(effects.order[0], 2);
+    effects.toggle(effects.order[0]);
+    project.apply(switch(Some(effects))).unwrap();
+    assert_eq!(heard(&project), Some(0.2));
+    project.apply(switch(None)).unwrap();
+    assert_eq!(heard(&project), None);
+    let saved = Project::from_json(&project.to_json().unwrap()).unwrap();
+    assert_eq!(saved, project);
+
+    // Both halves of a split keep it, and drawing it again is heard.
+    project
+        .apply(Command::Split {
+            track,
+            clip,
+            at_us: start + S,
+            right: None,
+        })
+        .unwrap();
+    let clips = &project.track(track).unwrap().clips;
+    assert!(
+        clips
+            .iter()
+            .all(|clip| clip.bypassed.contains(&Parameter::Air))
+    );
+    project.apply(air(0.7)).unwrap();
+    assert_eq!(heard(&project), Some(0.7));
 }

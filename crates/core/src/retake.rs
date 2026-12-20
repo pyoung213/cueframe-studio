@@ -203,6 +203,7 @@ fn transfer_curves(old: &Clip, take: &mut Clip) {
     if !old.automation.is_empty() {
         take.automation = remap(crate::Parameter::Volume);
     }
+    take.bypassed.clone_from(&old.bypassed);
     for &parameter in old.curves.keys() {
         take.curves.insert(parameter, remap(parameter));
     }

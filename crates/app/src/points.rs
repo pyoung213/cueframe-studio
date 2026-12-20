@@ -17,15 +17,6 @@ const HINT: &str = "Click the line to add a point. Shift-drag is fine, Option-dr
 #[cfg(not(target_os = "macos"))]
 const HINT: &str = "Click the line to add a point. Shift-drag is fine, Alt-drag bends.";
 
-fn unit(parameter: Parameter) -> &'static str {
-    match parameter {
-        Parameter::Volume => "dB",
-        Parameter::Pan => "L / R",
-        Parameter::DeEss | Parameter::Evenness => "%",
-        Parameter::Warmth | Parameter::Clarity | Parameter::Air => "±100",
-    }
-}
-
 /// A typed value as the curve's 0–1 level, in the units [`timeline::display_value`] shows.
 fn level(parameter: Parameter, typed: &str) -> Option<f32> {
     let typed = typed
@@ -200,7 +191,7 @@ impl Studio {
                     .to_owned(),
                 false,
             ))
-            .push(style::label(unit(self.parameter)))
+            .push(style::label(self.parameter.control().unit))
             .into()
     }
 }

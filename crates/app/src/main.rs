@@ -1957,6 +1957,10 @@ impl Studio {
                         .and_then(|at| self.clip(at))
                         .is_some_and(|(track, _)| !track.parameters().is_empty())
             }
+            Act::Automate(parameter) => self
+                .selected
+                .and_then(|at| self.clip(at))
+                .is_some_and(|(track, _)| track.parameters().contains(&parameter)),
             Act::RenameClip => self.selected.is_some() && self.review.is_none(),
             Act::ClearMarks => self.marks != (None, None),
             Act::LiftMarked => self.marked_range().is_some(),
@@ -2035,6 +2039,7 @@ impl Studio {
                 self.pencil = self.drawing.is_none() || !self.pencil;
                 Message::DrawGain(self.selected.map(|at| at.clip))
             }
+            Act::Automate(parameter) => Message::Automate(parameter),
             Act::RenameClip => return self.rename_clip(),
             Act::FadeIn | Act::FadeOut => {
                 if let Some((edge, length_us)) = self.fade_to_playhead(act == Act::FadeIn) {
@@ -2667,7 +2672,23 @@ impl Studio {
             return;
         }
         self.drag_dropped = false;
-        self.track_editor = None;
+        // Drawing a curve, seeking, looking around and choosing a clip on the rack's own track
+        // leave it open.
+        let stays =
+            matches!(&gesture, Gesture::Select(at, _) if Some(at.track) == self.track_editor);
+        if !stays
+            && !matches!(
+                gesture,
+                Gesture::Gain(..)
+                    | Gesture::Pick(_)
+                    | Gesture::Seek(_)
+                    | Gesture::Zoom(..)
+                    | Gesture::Scroll(_)
+                    | Gesture::Fit
+            )
+        {
+            self.track_editor = None;
+        }
         self.adding_track = false;
         match gesture {
             Gesture::Dropped => {}
@@ -6430,73 +6451,52 @@ impl Studio {
     }
 }
 
-fn tone_controls(track: &cueframe_core::Track, selected: bool) -> Element<'_, Message> {
-    let id = track.id;
-    let tone = track.active_tone();
-    let voice = if track.effects.is_some() {
-        cueframe_core::Tone::default()
-    } else {
-        cueframe_core::Tone::VOICE
+/// Which control's curve is shown, and turning that curve off or removing it.
+fn curve_tools<'a>(
+    mut tools: iced::widget::Row<'a, Message>,
+    track: &cueframe_core::Track,
+    clip: &Clip,
+    parameter: Parameter,
+) -> iced::widget::Row<'a, Message> {
+    let target = ClipRef {
+        track: track.id,
+        clip: clip.id,
     };
-    let knob = move |label: &'static str, which: Knob, value: f32, min: f32, reset: f32| {
-        let shown = if min < 0.0 {
-            format!("{:+.0}", value * 100.0)
-        } else {
-            format!("{:.0}%", value * 100.0)
+    for &option in track.parameters() {
+        let mark = match (clip.automates(option), clip.bypassed.contains(&option)) {
+            (true, true) => " ○",
+            (true, false) => " •",
+            _ => "",
         };
-        column![
-            canvas(knob::Knob {
-                value,
-                min,
-                reset,
-                enabled: true,
-                turned: Box::new(move |v| Message::Adjust(Adjust::Tone(id, which, v))),
-                released: Message::AdjustDone,
-            })
-            .width(50)
-            .height(50),
-            if selected {
-                let parameter = match which {
-                    Knob::Warmth => Parameter::Warmth,
-                    Knob::Clarity => Parameter::Clarity,
-                    Knob::Air => Parameter::Air,
-                    Knob::Evenness => Parameter::Evenness,
-                };
-                Element::from(
-                    button(
-                        row![Icon::Curve.view(timeline::CURVE), text(label).size(11)]
-                            .spacing(3)
-                            .align_y(Alignment::Center),
-                    )
-                    .padding(2)
-                    .style(style::nav(false))
-                    .on_press(Message::Automate(parameter)),
-                )
-            } else {
-                Element::from(text(label).size(12))
-            },
-            style::label(shown),
-        ]
-        .spacing(2)
-        .align_x(Alignment::Center)
-        .width(Length::Fill)
-    };
-    Element::from(
-        row![
-            knob("Warmth", Knob::Warmth, tone.warmth, -1.0, voice.warmth),
-            knob("Clarity", Knob::Clarity, tone.clarity, -1.0, voice.clarity),
-            knob("Air", Knob::Air, tone.air, -1.0, voice.air),
-            knob(
-                "Evenness",
-                Knob::Evenness,
-                tone.evenness,
-                0.0,
-                voice.evenness
-            ),
-        ]
-        .spacing(4),
-    )
+        let label = format!("{option}{mark}");
+        tools = tools.push(
+            button(text(label).size(12))
+                .padding([5, 9])
+                .style(style::nav(option == parameter))
+                .on_press(Message::Automate(option)),
+        );
+    }
+    if clip.automates(parameter) {
+        let off = clip.bypassed.contains(&parameter);
+        tools = tools.push(
+            button(text(if off { "Bypassed" } else { "Bypass curve" }).size(12))
+                .style(style::chip(off))
+                .on_press(Message::ClipCommand(Command::AutomationBypass {
+                    track: track.id,
+                    clip: clip.id,
+                    parameter,
+                    bypassed: !off,
+                })),
+        );
+        tools = tools.push(
+            button(text("Reset curve").size(12))
+                .style(style::ghost)
+                .on_press(Message::Timeline(Gesture::Gain(target, Vec::new(), None))),
+        );
+    }
+    tools
 }
+
 fn audio_strip<'a>(
     track: &cueframe_core::Track,
     clip: &'a Clip,
@@ -6505,10 +6505,6 @@ fn audio_strip<'a>(
     clip_open: bool,
     mixing: bool,
 ) -> Element<'a, Message> {
-    let target = ClipRef {
-        track: track.id,
-        clip: clip.id,
-    };
     let mut tools = row![].spacing(10).align_y(Alignment::Center);
     let active = drawing.is_some();
     tools = tools.push(
@@ -6533,26 +6529,7 @@ fn audio_strip<'a>(
     let (pencil, fields) = point_tools.unzip();
     tools = tools.extend(pencil);
     if let Some(parameter) = drawing {
-        for &option in track.parameters() {
-            let has_curve = !clip.curve(option).is_empty()
-                || (option == Parameter::Volume && clip.has_volume_shape());
-            let label = format!("{option}{}", if has_curve { " •" } else { "" });
-            tools = tools.push(
-                button(text(label).size(12))
-                    .padding([5, 9])
-                    .style(style::nav(option == parameter))
-                    .on_press(Message::Automate(option)),
-            );
-        }
-        if !clip.curve(parameter).is_empty()
-            || (parameter == Parameter::Volume && clip.has_volume_shape())
-        {
-            tools = tools.push(
-                button(text("Reset curve").size(12))
-                    .style(style::ghost)
-                    .on_press(Message::Timeline(Gesture::Gain(target, Vec::new(), None))),
-            );
-        }
+        tools = curve_tools(tools, track, clip, parameter);
         tools = tools.extend(fields);
     } else {
         tools = tools

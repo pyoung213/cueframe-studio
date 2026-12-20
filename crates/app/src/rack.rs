@@ -1,12 +1,13 @@
-use crate::{Adjust, Message, Studio, ducking, media, sound_presets, style, tone_controls};
-use cueframe_core::{Effects, Media, Parameter, Stage, Track, TrackKind};
-use iced::widget::{button, column, container, mouse_area, row, slider, text};
+use crate::{Adjust, Knob, Message, Studio, ducking, knob, media, sound_presets, style, timeline};
+use cueframe_core::{Effects, Media, Micros, Parameter, Stage, Tone, Track, TrackKind};
+use iced::widget::{button, canvas, column, container, mouse_area, row, slider, text};
 use iced::{Alignment, Element, Length};
 use uuid::Uuid;
 
 #[derive(Clone, Debug)]
 pub enum Action {
     Dry(Uuid),
+    Automate(Parameter),
     Grab(Stage),
     Hover(Stage),
     Release,
@@ -52,6 +53,18 @@ impl Studio {
                 self.rack.dry = (self.rack.dry != Some(id)).then_some(id);
                 self.restart();
             }
+            Action::Automate(parameter) => {
+                if self.selected.is_some_and(|at| at.track == id) {
+                    self.selection(Message::Automate(parameter));
+                    // Stays open, so the knob can be watched against the curve.
+                    self.track_editor = Some(id);
+                } else {
+                    self.notice = Some(format!(
+                        "Click a clip on {} first. {parameter} is drawn on one clip at a time.",
+                        track.name
+                    ));
+                }
+            }
             Action::Grab(stage) => {
                 self.rack.dragging = Some((stage, stage));
                 self.rack.focused = Some(stage);
@@ -96,7 +109,6 @@ impl Studio {
             return None;
         }
         let dry = self.rack.dry == Some(id);
-        let selected = self.selected.is_some_and(|target| target.track == id);
         let header = row![
             text(style::fit(&track.name, 145., 14.))
                 .font(style::BOLD)
@@ -125,7 +137,7 @@ impl Studio {
         let controls = if track.kind == TrackKind::Music {
             ducking(track)
         } else {
-            voice_controls(track, selected)
+            voice_controls(track, self.playhead)
         };
         let stages = if let Some(effects) = &track.effects {
             self.stages(track, effects)
@@ -202,26 +214,75 @@ impl Studio {
         .into()
     }
 }
-fn voice_controls(track: &Track, selected: bool) -> Element<'_, Message> {
+
+/// A knob for one voice control. It shows the track's setting; while a clip's curve sets the
+/// value at the playhead, a gold bead and number show that instead.
+fn control(track: &Track, parameter: Parameter, at_us: Micros) -> Element<'static, Message> {
     let id = track.id;
-    let label = button(text("De-esser").size(12))
-        .style(style::nav(false))
-        .on_press_maybe(selected.then_some(Message::Automate(Parameter::DeEss)));
+    let voice = if track.effects.is_some() {
+        Tone::default()
+    } else {
+        Tone::VOICE
+    };
+    let bipolar = parameter.control().shown[0] < Some(0.0);
+    let turn = |level: f32| if bipolar { level * 2.0 - 1.0 } else { level };
+    let (which, reset) = match parameter {
+        Parameter::Warmth => (Some(Knob::Warmth), voice.warmth),
+        Parameter::Clarity => (Some(Knob::Clarity), voice.clarity),
+        Parameter::Air => (Some(Knob::Air), voice.air),
+        Parameter::Evenness => (Some(Knob::Evenness), voice.evenness),
+        _ => (None, 0.0),
+    };
+    let (level, from_clip) = track.heard_at(parameter, at_us);
+    let shown = timeline::display_value(parameter, level);
+    let automate = Message::Rack(Action::Automate(parameter));
     column![
-        tone_controls(track, selected),
-        row![
-            label,
-            slider(0.0..=1., track.de_ess, move |amount| Message::Adjust(
-                Adjust::DeEss(id, amount)
-            ))
-            .step(0.01_f32)
-            .on_release(Message::AdjustDone),
-            style::label(format!("{:.0}%", track.de_ess * 100.))
-        ]
-        .spacing(6)
-        .align_y(Alignment::Center)
+        canvas(knob::Knob {
+            value: turn(track.baseline(parameter)),
+            min: if bipolar { -1.0 } else { 0.0 },
+            reset,
+            enabled: true,
+            turned: Box::new(move |value| {
+                Message::Adjust(match which {
+                    Some(which) => Adjust::Tone(id, which, value),
+                    None => Adjust::DeEss(id, value),
+                })
+            }),
+            released: Message::AdjustDone,
+            menu: automate.clone(),
+            live: from_clip.then(|| turn(level)),
+        })
+        .width(50)
+        .height(50),
+        button(text(parameter.to_string()).size(11))
+            .padding(2)
+            .style(style::nav(false))
+            .on_press(automate),
+        if from_clip {
+            text(format!("Clip {shown}"))
+                .size(12)
+                .color(timeline::CURVE)
+        } else {
+            text(shown).size(12).color(style::MUTED)
+        },
+    ]
+    .spacing(2)
+    .align_x(Alignment::Center)
+    .width(Length::Fill)
+    .into()
+}
+
+fn voice_controls(track: &Track, at_us: Micros) -> Element<'static, Message> {
+    let knobs = Parameter::TONE
+        .into_iter()
+        .chain([Parameter::DeEss])
+        .map(|parameter| control(track, parameter, at_us));
+    column![
+        row(knobs).spacing(4),
+        style::label("Right-click a knob to draw its curve on the selected clip.")
     ]
     .spacing(4)
+    .align_x(Alignment::Center)
     .into()
 }
 
@@ -264,5 +325,78 @@ mod tests {
         desk.apply(vec![Message::TrackEditor(Some(music))]);
         assert!(desk.studio.rack.dry.is_none());
         assert!(desk.find("Air").is_err());
+    }
+
+    #[test]
+    fn a_knob_opens_its_curve_and_follows_it_without_editing() {
+        use iced::Vector;
+        const S: Micros = crate::desk::S;
+        let mut desk = Desk::new(finished_cut(), iced::Size::new(1440., 900.));
+        let id = desk.studio.session.project().tracks[1].id;
+        desk.apply(vec![Message::TrackEditor(Some(id))]);
+        let knob = |desk: &mut Desk| desk.at("Air").center() - Vector::new(0.0, 30.0);
+        let at = knob(&mut desk);
+        desk.right_click(at);
+        let notice = desk.studio.notice.take().unwrap();
+        assert!(notice.contains("Click a clip on Narration"), "{notice}");
+        assert!(desk.studio.drawing.is_none());
+
+        let line = desk.lane_point(1, 2 * S, 45.0);
+        desk.click_at(line);
+        assert_eq!(
+            desk.studio.track_editor,
+            Some(id),
+            "still open after choosing"
+        );
+        let at = knob(&mut desk);
+        desk.right_click(at);
+        assert_eq!(desk.studio.parameter, Parameter::Air);
+        assert!(desk.studio.drawing.is_some());
+        assert_eq!(desk.studio.track_editor, Some(id), "the rack stays open");
+        // The line runs from 1 to 5 s at the track's setting; its middle is pulled to the top.
+        let height = timeline::LANE_H + 76.0 - 41.0;
+        let baseline = desk.studio.session.project().tracks[1].baseline(Parameter::Air);
+        let middle = desk.lane_point(1, 3 * S, 29.0 + height * (1.0 - baseline));
+        desk.drag(middle, &[middle - Vector::new(0.0, 80.0)]);
+        assert_eq!(desk.studio.track_editor, Some(id));
+
+        let edited = desk.studio.session.revision();
+        desk.studio.playhead = 3 * S;
+        desk.at("Clip +100");
+        desk.studio.playhead = 2 * S;
+        let track = &desk.studio.session.project().tracks[1];
+        let (level, _) = track.heard_at(Parameter::Air, 2 * S);
+        assert!((0.7..0.9).contains(&level), "between its points: {level}");
+        let shown = timeline::display_value(Parameter::Air, level);
+        desk.at(&format!("Clip {shown}"));
+        desk.studio.playhead = 6 * S;
+        let shown = timeline::display_value(Parameter::Air, baseline);
+        desk.at(&shown);
+        assert!(desk.find(&format!("Clip {shown}")).is_err());
+        assert_eq!(
+            desk.studio.session.revision(),
+            edited,
+            "watching edits nothing"
+        );
+
+        // Bypassing keeps the curve and shows the track's setting; drawing turns it back on.
+        desk.studio.playhead = 3 * S;
+        let curve = |desk: &Desk| {
+            desk.studio.session.project().tracks[1].clips[0]
+                .curve(Parameter::Air)
+                .to_vec()
+        };
+        let drawn = curve(&desk);
+        desk.click("Bypass curve");
+        assert!(desk.find("Clip +100").is_err());
+        assert_eq!(curve(&desk), drawn);
+        desk.click("Bypassed");
+        desk.at("Clip +100");
+        desk.click("Reset curve");
+        assert_eq!(curve(&desk), []);
+
+        let picked = crate::palette::search("automate pan")[0].act;
+        desk.apply(vec![Message::Act(picked)]);
+        assert_eq!(desk.studio.parameter, Parameter::Pan);
     }
 }

@@ -2,6 +2,7 @@
 //! the keyboard and the palette never disagree; the editor decides what an action does and
 //! whether it applies right now.
 
+use cueframe_core::Parameter;
 use iced::keyboard::{Key, Modifiers, key::Named};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum Act {
     FadeOut,
     Crossfade,
     Automation,
+    Automate(Parameter),
     Pencil,
     RenameClip,
     MarkIn,
@@ -58,6 +60,15 @@ pub struct Keys {
 enum Press {
     Char(&'static str),
     Named(Named),
+}
+
+const fn automate(parameter: Parameter, name: &'static str) -> Entry {
+    Entry {
+        act: Act::Automate(parameter),
+        name,
+        also: "automation curve envelope knob control",
+        keys: None,
+    }
 }
 
 const fn plain(key: &'static str) -> Keys {
@@ -165,6 +176,13 @@ pub const ACTIONS: &[Entry] = &[
         also: "curve volume pan envelope points",
         keys: Some(plain("a")),
     },
+    automate(Parameter::Volume, "Automate volume"),
+    automate(Parameter::Pan, "Automate pan"),
+    automate(Parameter::DeEss, "Automate de-esser"),
+    automate(Parameter::Warmth, "Automate warmth"),
+    automate(Parameter::Clarity, "Automate clarity"),
+    automate(Parameter::Air, "Automate air"),
+    automate(Parameter::Evenness, "Automate evenness"),
     Entry {
         act: Act::Pencil,
         name: "Draw automation with the pencil",

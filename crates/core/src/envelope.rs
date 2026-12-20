@@ -37,7 +37,46 @@ impl std::fmt::Display for Parameter {
     }
 }
 
+/// What a control is called in commands and files, the range and unit people see, and the value
+/// that changes nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Control {
+    pub id: &'static str,
+    pub unit: &'static str,
+    /// Shown values at level 0 and 1. Volume is a multiplier, so its range is not linear.
+    pub shown: [Option<f32>; 2],
+    pub neutral: f32,
+}
+
 impl Parameter {
+    pub const ALL: [Self; 7] = [
+        Self::Volume,
+        Self::Pan,
+        Self::DeEss,
+        Self::Warmth,
+        Self::Clarity,
+        Self::Air,
+        Self::Evenness,
+    ];
+
+    pub const fn control(self) -> Control {
+        let (id, unit, shown, neutral) = match self {
+            Self::Volume => ("volume", "dB", [None, Some(0.0)], 1.0),
+            Self::Pan => ("pan", "L / R", [Some(-100.0), Some(100.0)], 0.5),
+            Self::DeEss => ("de_ess", "%", [Some(0.0), Some(100.0)], 0.0),
+            Self::Warmth => ("warmth", "±100", [Some(-100.0), Some(100.0)], 0.5),
+            Self::Clarity => ("clarity", "±100", [Some(-100.0), Some(100.0)], 0.5),
+            Self::Air => ("air", "±100", [Some(-100.0), Some(100.0)], 0.5),
+            Self::Evenness => ("evenness", "%", [Some(0.0), Some(100.0)], 0.0),
+        };
+        Control {
+            id,
+            unit,
+            shown,
+            neutral,
+        }
+    }
+
     pub const TONE: [Self; 4] = [Self::Warmth, Self::Clarity, Self::Air, Self::Evenness];
 }
 
@@ -58,6 +97,19 @@ impl Track {
             _ => &[Volume, Pan, DeEss, Warmth, Clarity, Air, Evenness],
         }
     }
+    /// A control's level at a time on the timeline, and whether a clip's curve sets it rather
+    /// than the track.
+    pub fn heard_at(&self, parameter: Parameter, at_us: Micros) -> (f32, bool) {
+        self.clips
+            .iter()
+            .find(|clip| (clip.start_us..clip.end_us()).contains(&at_us))
+            .filter(|clip| clip.automates(parameter) && !clip.bypassed.contains(&parameter))
+            .map_or((self.baseline(parameter), false), |clip| {
+                let curve = clip.visible_curve(parameter, self.baseline(parameter));
+                (gain_at(&curve, clip.source_at(at_us)), true)
+            })
+    }
+
     pub fn baseline(&self, parameter: Parameter) -> f32 {
         match parameter {
             Parameter::Volume => 1.0,
@@ -154,7 +206,36 @@ impl Clip {
             if let Some(points) = active {
                 self.inactive_tone_curves.insert(parameter, points);
             }
+            let (off, was_off) = (
+                self.bypassed.remove(&parameter),
+                self.inactive_tone_bypassed.remove(&parameter),
+            );
+            if was_off {
+                self.bypassed.insert(parameter);
+            }
+            if off {
+                self.inactive_tone_bypassed.insert(parameter);
+            }
         }
+    }
+
+    /// Whether the clip has a curve of its own for this control, heard or not.
+    pub fn automates(&self, parameter: Parameter) -> bool {
+        !self.curve(parameter).is_empty()
+            || (parameter == Parameter::Volume && self.has_volume_shape())
+    }
+
+    /// Plays the track's setting instead of the clip's curve, which is kept.
+    pub(crate) fn bypass(&mut self, parameter: Parameter, off: bool) -> Result<(), EditError> {
+        if !self.automates(parameter) {
+            return invalid("This clip has no curve for that control.");
+        }
+        if off {
+            self.bypassed.insert(parameter);
+        } else {
+            self.bypassed.remove(&parameter);
+        }
+        Ok(())
     }
 
     pub fn curve(&self, parameter: Parameter) -> &[GainPoint] {
@@ -229,6 +310,15 @@ impl Clip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controls_are_named_as_they_are_saved() {
+        for parameter in Parameter::ALL {
+            let control = parameter.control();
+            assert_eq!(serde_json::to_value(parameter).unwrap(), control.id);
+            assert!((0.0..=1.0).contains(&control.neutral));
+        }
+    }
 
     #[test]
     fn a_point_added_on_a_bent_curve_changes_nothing_heard() {

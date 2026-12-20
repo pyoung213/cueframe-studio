@@ -293,6 +293,11 @@ fn track_json(track: &Track) -> Value {
     json!({
         "id": track.id, "name": track.name, "kind": track.kind, "muted": track.muted,
         "gain_db": track.gain_db, "de_ess":track.de_ess, "tone":track.active_tone(), "effects":track.effects, "speaker_id": track.speaker_id, "clips": track.clips.len(),
+        "automation_controls": track.parameters().iter().map(|parameter| {
+            let mut control = json!(parameter.control());
+            control["level"] = json!(track.baseline(*parameter));
+            control
+        }).collect::<Vec<_>>(),
     })
 }
 
@@ -312,7 +317,7 @@ fn clip_json(project: &Project, track: &Track, clip: &Clip) -> Value {
         "speed": clip.speed,
         "picture": (!clip.picture.is_default()).then_some(clip.picture),
         "gain_db": clip.gain_db,
-        "automation":clip.automation, "curves":clip.curves,
+        "automation":clip.automation, "curves":clip.curves, "automation_bypassed": clip.bypassed,
         "crossfade_in": clip.join,
         "fade_in_us": clip.fade_in_us,
         "fade_out_us": clip.fade_out_us,

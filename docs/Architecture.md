@@ -649,6 +649,14 @@ segment recalculates its bend for the visible interval. Custom and preset mixes 
 separate tone curves and knobs. Switching modes swaps only the four tone curves.
 Loading a schema 25 preset parks its previously bypassed custom automation.
 
+**Controls and bypass (schema 28).** `Parameter::control` is the one list of automated controls: the
+saved name, unit, shown range and neutral level. The rack, point fields and MCP (`get_project`'s
+`automation_controls`) read it. Curves belong to a named control, never to a device's position, so
+moving or bypassing devices retargets nothing. `Clip.bypassed` names curves that are kept but not
+played; tone bypasses swap with their bank. Drawing or resetting a curve clears its bypass.
+`Track::heard_at` gives the level at a time and whether a clip or the track sets it. The rack's knobs
+read it at the playhead, which follows the audio clock, so watching makes no edits.
+
 ## Desktop checks
 
 `desk.rs` (tests only) runs the real Studio view through iced's software renderer at a chosen

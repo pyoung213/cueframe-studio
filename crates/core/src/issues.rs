@@ -256,23 +256,29 @@ impl Project {
             let splices = self.splices(track);
             for clip in &track.clips {
                 let range = (clip.start_us, clip.end_us());
+                let flat = clip.bypassed.contains(&crate::Parameter::Volume);
                 // Sound linked to picture cuts with it; only free-standing music needs fades.
                 if track.kind == TrackKind::Music && clip.link.is_none() {
                     let edges = [
                         (
                             clip.start_us > 0
                                 && splices.iter().all(|splice| splice.right != clip.id)
-                                && clip.fade_in_us == 0
-                                && crate::gain_at(&clip.automation, clip.source_in_us) > 0.0,
+                                && (flat
+                                    || clip.fade_in_us == 0
+                                        && crate::gain_at(&clip.automation, clip.source_in_us)
+                                            > 0.0),
                             "starts",
                             clip.start_us,
                         ),
                         (
                             clip.end_us() < end
                                 && splices.iter().all(|splice| splice.left != clip.id)
-                                && clip.fade_out_us == 0
-                                && crate::gain_at(&clip.automation, clip.source_at(clip.end_us()))
-                                    > 0.0,
+                                && (flat
+                                    || clip.fade_out_us == 0
+                                        && crate::gain_at(
+                                            &clip.automation,
+                                            clip.source_at(clip.end_us()),
+                                        ) > 0.0),
                             "stops",
                             clip.end_us(),
                         ),

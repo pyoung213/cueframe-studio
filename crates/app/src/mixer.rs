@@ -339,9 +339,11 @@ fn clip_mix(
     splices: &[Splice],
     windows: &[cueframe_core::transition::Window],
 ) -> Option<ClipMix> {
+    let volume = !clip.bypassed.contains(&Parameter::Volume);
     let join_in = splices.iter().find(|s| s.right == clip.id);
     let join_out = splices.iter().find(|s| s.left == clip.id);
     // A crossfade is the only fade at its cut, also on a scene boundary.
+    let own = |length| if volume { length } else { 0 };
     let fade = |joined: bool, edge, own: Micros| {
         if joined {
             0
@@ -350,11 +352,17 @@ fn clip_mix(
         }
     };
     Some(ClipMix {
-        automation: clip.automation.clone(),
+        automation: if volume {
+            clip.automation.clone()
+        } else {
+            Vec::new()
+        },
         curves: clip
             .curves
             .iter()
-            .filter(|(parameter, _)| track.parameters().contains(parameter))
+            .filter(|(parameter, _)| {
+                track.parameters().contains(parameter) && !clip.bypassed.contains(parameter)
+            })
             .map(|(parameter, points)| (*parameter, points.clone()))
             .collect(),
         source_us: clip.source_in_us,
@@ -363,8 +371,8 @@ fn clip_mix(
         source_in: to_frames(clip.source_in_us),
         len: to_frames(clip.duration_us),
         gain: gain(clip.gain_db),
-        fade_in: fade(join_in.is_some(), clip.start_us, clip.fade_in_us),
-        fade_out: fade(join_out.is_some(), clip.end_us(), clip.fade_out_us),
+        fade_in: fade(join_in.is_some(), clip.start_us, own(clip.fade_in_us)),
+        fade_out: fade(join_out.is_some(), clip.end_us(), own(clip.fade_out_us)),
         join_in: join_in.map(Cross::new),
         join_out: join_out.map(Cross::new),
         speed: clip.speed,
@@ -1054,6 +1062,40 @@ mod tests {
         );
         assert_eq!(render(&project, &audio, 3 * S / 4)[0], [0.5, 0.25]);
         assert_eq!(render(&project, &audio, 5 * S / 4)[0], [0.25, 0.5]);
+    }
+
+    #[test]
+    fn bypassed_curves_sound_as_if_they_were_never_drawn() {
+        let (mut project, audio) = project_with_music(0.0, 0);
+        let plain = render(&project, &audio, 0);
+        let (track, clip) = (project.tracks[2].id, project.tracks[2].clips[0].id);
+        for parameter in [Parameter::Volume, Parameter::Pan] {
+            let points = vec![cueframe_core::GainPoint {
+                source_us: 0,
+                level: 0.2,
+                bend: 0.0,
+            }];
+            project
+                .apply(cueframe_core::Command::Automation {
+                    track,
+                    clip,
+                    parameter,
+                    points,
+                })
+                .unwrap();
+        }
+        assert_ne!(render(&project, &audio, 0), plain);
+        for parameter in [Parameter::Volume, Parameter::Pan] {
+            project
+                .apply(cueframe_core::Command::AutomationBypass {
+                    track,
+                    clip,
+                    parameter,
+                    bypassed: true,
+                })
+                .unwrap();
+        }
+        assert_eq!(render(&project, &audio, 0), plain);
     }
 
     #[test]

@@ -133,6 +133,30 @@ fn track_at(desk: &Desk, index: usize) -> uuid::Uuid {
     desk.studio.session.project().tracks[index].id
 }
 
+/// Air bent on the first line from its knob, with the rack following the curve.
+fn knob_automation() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
+    let line = desk.lane_point(1, 2 * S, 45.0);
+    desk.click_at(line);
+    desk.click("Track mix");
+    let knob = desk.at("Air").center() - iced::Vector::new(0.0, 30.0);
+    desk.right_click(knob);
+    let at = desk.studio.selected.unwrap();
+    let point = |source_us, level, bend| cueframe_core::GainPoint {
+        source_us,
+        level,
+        bend,
+    };
+    let points = vec![
+        point(0, 0.5, 0.5),
+        point(2 * S, 1.0, 0.0),
+        point(4 * S, 0.5, 0.0),
+    ];
+    desk.studio.set_curve(at, Parameter::Air, points);
+    desk.studio.playhead = 2 * S;
+    desk
+}
+
 /// Music cut at 9 s and crossfaded, its later part chosen.
 fn crossfaded() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
@@ -239,6 +263,8 @@ fn the_editor_looks_as_reviewed() {
     desk.hover(line + iced::Vector::new(440.0, 0.0));
     check("copying-clips", &mut desk, 1.0);
 
+    let mut desk = knob_automation();
+    check("knob-automation", &mut desk, 1.0);
     let mut desk = crossfaded();
     check("crossfade", &mut desk, 1.0);
 

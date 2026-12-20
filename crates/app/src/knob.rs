@@ -17,6 +17,10 @@ pub struct Knob<M> {
     pub enabled: bool,
     pub turned: Box<dyn Fn(f32) -> M>,
     pub released: M,
+    /// What a right click asks for.
+    pub menu: M,
+    /// What a clip's curve plays now instead of `value`.
+    pub live: Option<f32>,
 }
 
 #[derive(Default)]
@@ -68,6 +72,10 @@ impl<M: Clone> canvas::Program<M> for Knob<M> {
                 state.last_press = Some(now);
                 state.drag = Some((at.y, self.value));
                 Some(canvas::Action::capture())
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                cursor.position_in(bounds)?;
+                Some(canvas::Action::publish(self.menu.clone()).and_capture())
             }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
                 let (y, start) = state.drag?;
@@ -128,6 +136,13 @@ impl<M: Clone> canvas::Program<M> for Knob<M> {
                 &arc(origin, at),
                 Stroke::default().with_width(4.0).with_color(accent),
             );
+        }
+        // The knob stays where it is set; the curve's value is a bead on its rim.
+        if let Some(live) = self.live {
+            let at = radians(angle(live, self.min)).0;
+            let bead = Point::new(center.x + radius * at.cos(), center.y + radius * at.sin());
+            frame.fill(&Path::circle(bead, 4.5), palette.background.base.color);
+            frame.fill(&Path::circle(bead, 3.5), crate::timeline::CURVE);
         }
         let tip = radians(at).0;
         let pointer = Point::new(

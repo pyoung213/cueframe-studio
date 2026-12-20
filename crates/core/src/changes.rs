@@ -296,6 +296,9 @@ fn settings_changed(name: &str, was: &Clip, now: &Clip) -> Option<String> {
     if was.curves != now.curves {
         what.push("parameter automation".to_owned());
     }
+    if was.bypassed != now.bypassed {
+        what.push("automation bypass".to_owned());
+    }
     if was.automation != now.automation {
         what.push("volume automation".to_owned());
     }

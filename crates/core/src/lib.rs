@@ -46,7 +46,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 27;
+pub const SCHEMA_VERSION: u32 = 28;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -202,6 +202,11 @@ pub struct Clip {
     pub curves: std::collections::BTreeMap<Parameter, Vec<GainPoint>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     inactive_tone_curves: std::collections::BTreeMap<Parameter, Vec<GainPoint>>,
+    /// Curves kept but not played; the track's own setting is heard. Schema 28.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub bypassed: std::collections::BTreeSet<Parameter>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    inactive_tone_bypassed: std::collections::BTreeSet<Parameter>,
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
@@ -300,6 +305,8 @@ impl Clip {
             automation: Vec::new(),
             curves: std::collections::BTreeMap::new(),
             inactive_tone_curves: std::collections::BTreeMap::new(),
+            bypassed: std::collections::BTreeSet::new(),
+            inactive_tone_bypassed: std::collections::BTreeSet::new(),
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
@@ -845,7 +852,7 @@ impl Project {
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
-        // styles, 21 output shapes, 22 script links and 27 crossfades; older projects have none of them.
+        // styles, 21 output shapes, 22 script links, 27 crossfades and 28 bypassed curves; older projects have none of them.
         if header.schema_version == 25 {
             for track in &mut project.tracks {
                 if track.effects.is_some() {
