@@ -490,7 +490,12 @@ mod tests {
         // Once that Studio is gone its file is stale and may be replaced.
         if let Some(listener) = running {
             drop(listener);
-            assert_eq!(served_elsewhere(&path), None);
+            // A program another test is starting holds a copy of every open socket until it runs.
+            let started = std::time::Instant::now();
+            while served_elsewhere(&path).is_some() {
+                assert!(started.elapsed() < Duration::from_secs(20), "still served");
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         assert_eq!(
             connection_owner(&path, |_| Err(ErrorKind::ConnectionRefused.into())),
