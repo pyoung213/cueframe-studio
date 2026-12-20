@@ -275,6 +275,66 @@ fn captioning(size: Size) -> Desk {
     desk
 }
 
+/// The open project with a portrait cut and two checkpoints, and others to open.
+fn projects() -> Desk {
+    use crate::store::{Checkpoint, Cut, Listed};
+    use cueframe_core::reframe::Aspect;
+    use std::time::{Duration, SystemTime};
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3_600 + 60);
+    let studio = &mut desk.studio;
+    let listed = |title: &str, dir, hours, seconds, cut: Option<&str>| Listed {
+        dir,
+        title: title.into(),
+        modified: ago(hours),
+        duration_us: seconds * S,
+        cut: cut.map(str::to_owned),
+        problem: None,
+    };
+    studio.projects = vec![
+        listed(
+            "After Dark · North Shore",
+            studio.session.dir().into(),
+            0,
+            18,
+            None,
+        ),
+        listed("Harbor nights", "harbor".into(), 5, 94, Some("Portrait")),
+        listed("Winter diary", "winter".into(), 80, 312, None),
+    ];
+    let cut = |id, title: &str, main, aspect, hours| Cut {
+        id,
+        title: title.into(),
+        main,
+        aspect,
+        duration_us: 18 * S,
+        modified: ago(hours),
+    };
+    let open = studio.session.project().id;
+    studio.cuts = vec![
+        cut(open, "After Dark · North Shore", true, Aspect::Landscape, 0),
+        cut(
+            uuid::Uuid::new_v4(),
+            "After Dark for phones",
+            false,
+            Aspect::Portrait,
+            3,
+        ),
+    ];
+    let since = |when: SystemTime| when.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+    let checkpoint = |name: &str, hours| Checkpoint {
+        id: uuid::Uuid::new_v4(),
+        name: name.into(),
+        created_unix_s: since(ago(hours)).as_secs(),
+    };
+    studio.checkpoints = vec![
+        checkpoint("Before the music", 2),
+        checkpoint("First draft", 30),
+    ];
+    studio.page = crate::Page::Projects;
+    desk
+}
+
 /// Every command, with what can't run yet and why.
 fn commands() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
@@ -320,12 +380,13 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 11] = [
+const MADE: [Made; 12] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
     ("missing", missing),
     ("commands", commands),
+    ("projects", projects),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),

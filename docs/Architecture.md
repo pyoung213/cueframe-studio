@@ -223,6 +223,8 @@ session's history, and checkpoints are the person's named versions. `saving.rs` 
 switch while the last save has failed, after trying once more. Save a copy makes a separate project
 of the cut and its media.
 
+**Starting.** `start.rs` has the Projects page and an empty project's first steps, shown while no clip is on any track. `store::open` goes back to the cut named in the project's `.active-cut`, written by `remember`, and to the main cut without it. The list reads only each project's JSON and `cache/cover.png`, a 320-pixel copy of the first preview picture seen after opening, and never its media. Creating a project while the open one is untouched names that one instead of adding an empty folder.
+
 **Checkpoints.** The Projects page saves a named checkpoint of the open project to
 `checkpoints/<id>.json` (name, time and the project JSON; media stays in `media/` and is never
 copied). Restore reads it back through `Project::from_json`, so a newer format is refused, and

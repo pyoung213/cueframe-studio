@@ -288,6 +288,9 @@ pub fn save(dir: &Path, project: &Project) -> Result<(), String> {
 
 /// The project's main cut.
 pub fn open(dir: &Path) -> Result<Project, String> {
+    if let Some(Ok(cut)) = active_cut(dir).map(|id| open_cut(dir, id)) {
+        return Ok(cut);
+    }
     let file = main_file(dir);
     let project = read_project(&file)?;
     crate::recovery::set_aside_unfinished(dir, &file);
@@ -352,7 +355,18 @@ pub fn save_copy(dir: &Path, project: &Project, place: &Path) -> Result<PathBuf,
     Ok(folder)
 }
 
+const ACTIVE: &str = ".active-cut";
+
+/// The alternate cut a project was left on, if it was one.
+fn active_cut(dir: &Path) -> Option<Uuid> {
+    let id = std::fs::read_to_string(dir.join(ACTIVE)).ok()?;
+    let id = id.trim().parse().ok()?;
+    cut_file(dir, id).is_file().then_some(id)
+}
+
 pub fn remember(dir: &Path, cut: Uuid) {
+    // The project comes back to this cut, whichever project was open last.
+    let _ = std::fs::write(dir.join(ACTIVE), cut.to_string());
     let _ = std::fs::write(
         root().join(".last"),
         format!("{}\n{cut}", dir.to_string_lossy()),
@@ -396,28 +410,31 @@ pub struct Cut {
     pub id: Uuid,
     pub title: String,
     pub main: bool,
+    pub aspect: cueframe_core::reframe::Aspect,
+    pub duration_us: u64,
+    pub modified: SystemTime,
+}
+
+fn cut_at(file: &Path, main: bool) -> Option<Cut> {
+    let project = read_project(file).ok()?;
+    Some(Cut {
+        id: project.id,
+        main,
+        aspect: project.aspect,
+        duration_us: project.duration_us(),
+        modified: std::fs::metadata(file).and_then(|m| m.modified()).ok()?,
+        title: project.title,
+    })
 }
 
 /// The main cut first, then alternates by name.
 pub fn cuts(dir: &Path) -> Vec<Cut> {
-    let mut found: Vec<Cut> = read_project(&dir.join(PROJECT_FILE))
-        .map(|p| Cut {
-            id: p.id,
-            title: p.title,
-            main: true,
-        })
-        .into_iter()
-        .collect();
+    let mut found: Vec<Cut> = cut_at(&main_file(dir), true).into_iter().collect();
     let mut others: Vec<Cut> = std::fs::read_dir(dir.join(CUTS))
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter_map(|entry| read_project(&entry.path()).ok())
-        .map(|p| Cut {
-            id: p.id,
-            title: p.title,
-            main: false,
-        })
+        .filter_map(|entry| cut_at(&entry.path(), false))
         .collect();
     others.sort_by(|a, b| a.title.cmp(&b.title));
     found.extend(others);
@@ -520,6 +537,9 @@ pub struct Listed {
     pub dir: PathBuf,
     pub title: String,
     pub modified: SystemTime,
+    pub duration_us: u64,
+    /// The alternate cut it opens on, if not the main one.
+    pub cut: Option<String>,
     /// Why it can't be opened, if it can't.
     pub problem: Option<String>,
 }
@@ -537,17 +557,26 @@ pub fn list() -> Vec<Listed> {
             let modified = [file.clone(), crate::recovery::copy_of(&entry.path(), &file)]
                 .iter()
                 .find_map(|file| std::fs::metadata(file).and_then(|m| m.modified()).ok())?;
-            let (title, problem) = match read_project(&file) {
-                Ok(project) => (project.title, None),
-                Err(problem) => (
-                    entry.file_name().to_string_lossy().into_owned(),
-                    Some(problem),
-                ),
+            let cut = active_cut(&entry.path());
+            let cut = cut.and_then(|id| cut_at(&cut_file(&entry.path(), id), false));
+            let (title, length, problem) = match read_project(&file) {
+                Ok(project) => (project.title.clone(), project.duration_us(), None),
+                Err(problem) => {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    (name, 0, Some(problem))
+                }
             };
+            // An edit to an alternate is an edit to the project.
+            let edited = cut_files(&entry.path())
+                .iter()
+                .filter_map(|cut| std::fs::metadata(cut).and_then(|m| m.modified()).ok())
+                .max();
             Some(Listed {
                 dir: entry.path(),
                 title,
-                modified,
+                modified: edited.map_or(modified, |edited| edited.max(modified)),
+                duration_us: cut.as_ref().map_or(length, |cut| cut.duration_us),
+                cut: cut.map(|cut| cut.title),
                 problem,
             })
         })

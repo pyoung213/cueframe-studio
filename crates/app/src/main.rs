@@ -64,6 +64,7 @@ mod saving;
 mod script;
 mod session;
 mod speech;
+mod start;
 mod store;
 mod story;
 mod style;
@@ -373,6 +374,7 @@ struct Studio {
     delivery: delivery::Delivery,
     saving: saving::Saving,
     missing: missing::Missing,
+    start: start::Start,
     projects: Vec<store::Listed>,
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
@@ -516,6 +518,7 @@ enum Message {
     Captions(captions::Action),
     Saving(saving::Action),
     Missing(missing::Action),
+    Start(start::Action),
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -660,6 +663,7 @@ impl Studio {
             delivery: delivery::Delivery::default(),
             saving: saving::Saving::default(),
             missing: missing::Missing::default(),
+            start: start::Start::default(),
             projects: Vec::new(),
             new_title: String::new(),
             checkpoints: Vec::new(),
@@ -750,12 +754,7 @@ impl Studio {
 
     fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
-            iced::event::listen_with(|event, _, _| match event {
-                iced::Event::Window(window::Event::FileDropped(path)) => {
-                    Some(Message::Library(library::Action::Import(vec![path])))
-                }
-                _ => None,
-            }),
+            iced::event::listen_with(|event, _, _| start::dropped(&event)),
             window::close_requests().map(|_| Message::Close),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
             // Escape and the palette shortcut work even while a text field has focus.
@@ -997,6 +996,7 @@ impl Studio {
                             frame.rgba.clone(),
                         );
                         self.frame = Some((look, handle));
+                        return self.keep_cover(&frame);
                     }
                     Err(error) => self.notice = Some(error),
                 }
@@ -1178,25 +1178,13 @@ impl Studio {
             }
             Message::Export => return self.open_delivery(),
             Message::Missing(action) => return self.missing_action(action),
+            Message::Start(action) => return self.start_action(action),
             Message::Saving(action) => return self.saving_action(action),
             Message::Captions(action) => self.caption_action(action),
             Message::Delivery(action) => return self.delivery_action(action),
             Message::NameFocused(true) | Message::ActUnlessTyping(_, true) => {}
             Message::NewTitle(title) => self.new_title = title,
-            Message::CreateProject => {
-                let title = if self.new_title.trim().is_empty() {
-                    "Untitled project".to_owned()
-                } else {
-                    self.new_title.trim().to_owned()
-                };
-                match store::create(&title) {
-                    Ok((dir, project)) => {
-                        self.new_title.clear();
-                        return self.switch(dir, project);
-                    }
-                    Err(error) => self.notice = Some(error),
-                }
-            }
+            Message::CreateProject => return self.create_project(),
             Message::CutName(_)
             | Message::NewCut
             | Message::ShapeCut(_)
@@ -1790,10 +1778,8 @@ impl Studio {
             self.palette = None;
         }
         if page == Page::Projects {
-            self.projects = store::list();
-            self.cuts = store::cuts(self.session.dir());
+            self.list_projects();
             self.look_for_recoveries();
-            self.checkpoints = store::checkpoints(self.session.dir());
         }
         self.page = page;
     }
@@ -4719,7 +4705,7 @@ impl Studio {
                     button(
                         text(style::fit(
                             &self.session.project().title,
-                            (self.window_width - 715.).max(90.),
+                            (self.window_width - 800.).max(90.),
                             style::TITLE
                         ))
                         .size(style::TITLE)
@@ -4734,6 +4720,9 @@ impl Studio {
             )
             .style(style::card),
             container(self.saved_label()).width(Length::Fill),
+            button(text("Projects").size(13).font(style::BOLD))
+                .style(style::nav(self.page == Page::Projects))
+                .on_press(Message::Page(Page::Projects)),
             button(text("Editor").size(13).font(style::BOLD))
                 .style(style::nav(editor))
                 .on_press(Message::Page(Page::Editor)),
@@ -4776,26 +4765,19 @@ impl Studio {
             }
         }
         if editor {
-            let commands = button(text("?").size(13))
-                .style(style::nav(self.palette.is_some()))
-                .on_press(Message::Act(palette::Act::Commands));
-            let hint = palette::hint("Commands and shortcuts", palette::Act::Commands);
-            actions = actions.push(
-                iced::widget::tooltip(
-                    container(commands).id("Commands and shortcuts"),
-                    text(hint).size(style::SMALL),
-                    iced::widget::tooltip::Position::Bottom,
-                )
-                .style(style::card)
-                .padding(6),
-            );
+            actions = actions.push(self.commands_button());
         }
         actions = actions.push(
             button(text("Settings").size(13))
                 .style(style::nav(matches!(self.page, Page::Settings(_))))
                 .on_press(Message::Page(Page::Settings(Section::Project))),
         );
-        let bar = bar.push(container(actions).align_right(Length::Fill));
+        // On a small window every control counts for more than centered tabs.
+        let bar = bar.push(if self.window_width < 1200. {
+            container(actions)
+        } else {
+            container(actions).align_right(Length::Fill)
+        });
         let mut header = column![bar];
         if editor && !self.session.drafts().is_empty() {
             header = header.push(self.draft_bar());
@@ -4806,6 +4788,21 @@ impl Studio {
             .width(Length::Fill)
             .style(style::panel)
             .into()
+    }
+
+    fn commands_button(&self) -> Element<'_, Message> {
+        let commands = button(text("?").size(13))
+            .style(style::nav(self.palette.is_some()))
+            .on_press(Message::Act(palette::Act::Commands));
+        let hint = palette::hint("Commands and shortcuts", palette::Act::Commands);
+        iced::widget::tooltip(
+            container(commands).id("Commands and shortcuts"),
+            text(hint).size(style::SMALL),
+            iced::widget::tooltip::Position::Bottom,
+        )
+        .style(style::card)
+        .padding(6)
+        .into()
     }
 
     /// Drafts agents proposed, waiting for the person to accept or discard them.
@@ -5432,25 +5429,15 @@ impl Studio {
             preview_time(self.playhead, self.shown().duration_us()),
         );
         let content: Element<'_, Message> = match (shot, &self.frame) {
+            _ if self.blank() && self.review.is_none() => self.first_steps(),
             _ if let Some(asset) = self.missing_here() => Self::missing_picture(asset),
-            (Some(compose::Shot::Empty), None) if self.shown().duration_us() != 0 => center(
-                style::label(if self.playhead >= self.shown().duration_us() {
+            (Some(compose::Shot::Empty), None) => center(style::label(
+                if self.playhead >= self.shown().duration_us() {
                     "End of project"
                 } else {
                     "Audio only"
-                }),
-            )
-            .into(),
-            (Some(compose::Shot::Empty), None) => center(
-                column![
-                    text("Nothing on the Video track here").size(15),
-                    style::label(
-                        "Import screenshots or pictures under Media and add them to Video."
-                    ),
-                ]
-                .spacing(6)
-                .align_x(Alignment::Center),
-            )
+                },
+            ))
             .into(),
             // The latest composed picture, until the one for this shot is ready.
             (_, Some((_, handle))) => {
@@ -6356,157 +6343,6 @@ impl Studio {
         container(column![header].push(self.library_rows()).spacing(10))
             .padding(18)
             .width(Length::Fill)
-            .height(Length::Fill)
-            .into()
-    }
-
-    fn cuts_view(&self) -> Element<'_, Message> {
-        let open = self.session.project().id;
-        let cut_list = self.cuts.iter().fold(column![].spacing(6), |c, cut| {
-            let action: Element<'_, Message> = if cut.id == open {
-                style::label("Open now")
-            } else {
-                row![
-                    button(text("Open").size(12))
-                        .style(style::ghost)
-                        .on_press(Message::OpenCut(cut.id)),
-                    button(text("Remove").size(12))
-                        .style(style::ghost)
-                        .on_press_maybe((!cut.main).then_some(Message::RemoveCut(cut.id))),
-                ]
-                .spacing(4)
-                .into()
-            };
-            c.push(
-                row![
-                    text(if cut.main {
-                        format!("{} (main)", cut.title)
-                    } else {
-                        cut.title.clone()
-                    })
-                    .size(13)
-                    .width(Length::Fill),
-                    action,
-                ]
-                .align_y(Alignment::Center),
-            )
-        });
-        container(
-            column![
-                style::heading("Cuts"),
-                style::label(
-                    "Alternate versions with their own edits and history, sharing this project's media."
-                ),
-                row![
-                    text_input("New cut name, e.g. 30-second teaser", &self.cut_name)
-                        .on_input(Message::CutName)
-                        .on_submit(Message::NewCut)
-                        .padding(8)
-                        .width(320),
-                    button(text("Save as new cut").size(13))
-                        .style(style::ghost)
-                        .on_press(Message::NewCut),
-                ]
-                .spacing(8),
-                cut_list,
-            ]
-            .spacing(10),
-        )
-        .padding([12, 14])
-        .style(style::card)
-        .into()
-    }
-
-    fn projects(&self) -> Element<'_, Message> {
-        let list = self
-            .projects
-            .iter()
-            .fold(column![].spacing(8), |c, listed| {
-                let action: Element<'_, Message> = if listed.dir == self.session.dir() {
-                    style::label("Open now")
-                } else if let Some(problem) = &listed.problem {
-                    text(problem).size(12).color(style::WARNING).into()
-                } else {
-                    button(text("Open").size(12))
-                        .style(style::ghost)
-                        .on_press(Message::OpenProject(listed.dir.clone()))
-                        .into()
-                };
-                c.push(
-                    container(
-                        row![
-                            column![
-                                text(&listed.title).size(14).font(style::BOLD),
-                                style::label(listed.dir.display().to_string()),
-                            ]
-                            .spacing(2)
-                            .width(Length::Fill),
-                            action,
-                        ]
-                        .align_y(Alignment::Center),
-                    )
-                    .padding([10, 14])
-                    .style(style::card),
-                )
-            });
-        let saved = self
-            .checkpoints
-            .iter()
-            .fold(column![].spacing(6), |c, checkpoint| {
-                c.push(
-                    row![
-                        text(&checkpoint.name).size(13).width(Length::Fill),
-                        button(text("Restore").size(12))
-                            .style(style::ghost)
-                            .on_press(Message::RestoreCheckpoint(checkpoint.id)),
-                    ]
-                    .align_y(Alignment::Center),
-                )
-            });
-        let checkpoints = container(
-            column![
-                style::heading(format!("Checkpoints of {}", self.session.project().title)),
-                row![
-                    text_input("Checkpoint name", &self.checkpoint_name)
-                        .on_input(Message::CheckpointName)
-                        .on_submit(Message::SaveCheckpoint)
-                        .padding(8)
-                        .width(320),
-                    button(text("Save checkpoint").size(13))
-                        .style(style::ghost)
-                        .on_press(Message::SaveCheckpoint),
-                ]
-                .spacing(8),
-                saved,
-            ]
-            .spacing(10),
-        )
-        .padding([12, 14])
-        .style(style::card);
-        let cuts = self.cuts_view();
-        let page = column![
-            column![
-                text("Projects").size(22).font(style::BOLD),
-                style::label(format!("Saved in {}", store::root().display())),
-            ]
-            .spacing(2),
-            row![
-                text_input("New project title", &self.new_title)
-                    .on_input(Message::NewTitle)
-                    .on_submit(Message::CreateProject)
-                    .padding(8)
-                    .width(320),
-                button(text("Create project").size(13))
-                    .style(style::primary)
-                    .on_press(Message::CreateProject),
-            ]
-            .spacing(8),
-        ]
-        .extend(self.recoveries_view())
-        .extend([cuts, checkpoints.into(), list.into()])
-        .spacing(18)
-        .max_width(760);
-        scrollable(container(page).padding(28).width(Length::Fill))
             .height(Length::Fill)
             .into()
     }

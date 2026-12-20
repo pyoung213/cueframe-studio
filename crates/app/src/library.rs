@@ -107,6 +107,7 @@ impl Studio {
                 }
             }
             Action::Import(paths) => {
+                self.start.hovered_out();
                 if paths.is_empty() {
                     return Task::none();
                 }

@@ -169,6 +169,15 @@ fn take_duration(bytes: &[u8]) -> Option<f32> {
 }
 
 impl Narration {
+    /// A whole script with speakers, or one line.
+    pub fn write_script(&mut self, script: bool) {
+        self.writing = if script {
+            Writing::Script
+        } else {
+            Writing::Line
+        };
+    }
+
     pub fn new() -> Self {
         Self {
             ready: false,
