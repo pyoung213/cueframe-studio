@@ -194,3 +194,5 @@ Story shows scene thumbnails and clickable transcript text. Split and Delete app
 In the script editor, use Command/Ctrl+1 to write and Command/Ctrl+2 to direct. On smaller windows scroll below the script for the take controls. Media keeps Import and Capture together below its title.
 
 Click the body of a waveform to select and seek. Press S to split, leaving at least 10 ms on each side. Dragging moves the clip without seeking.
+
+Export starts with Full mix, honoring mutes. Choose a named track for an isolated delivery. Sound check follows that choice while monitor solo stays independent.

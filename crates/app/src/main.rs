@@ -7,6 +7,7 @@ mod burn;
 mod capture;
 mod compose;
 mod cuts;
+mod delivery;
 mod dialogue;
 #[cfg(test)]
 mod editor_tests;
@@ -247,6 +248,7 @@ struct Studio {
     playing: Option<Playing>,
     speaker: Option<Speaker>,
     notice: Option<String>,
+    delivery: Option<delivery::Scope>,
     exporting: bool,
     projects: Vec<store::Listed>,
     new_title: String,
@@ -367,7 +369,9 @@ enum Message {
     TurnGap(Uuid, i64),
     ListenTurn(Uuid),
     Export,
-    ExportTo(Option<PathBuf>),
+    Output(Option<delivery::Scope>),
+    SaveOutput,
+    ExportTo(delivery::Request, Option<PathBuf>),
     Exported(Result<PathBuf, String>),
     NewTitle(String),
     CreateProject,
@@ -435,7 +439,10 @@ enum Message {
     SpeechInstalled(Result<(), String>),
     WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
-    SoundChecked(Result<cueframe_audio::analysis::Report, String>),
+    SoundChecked(
+        delivery::Request,
+        Result<cueframe_audio::analysis::Report, String>,
+    ),
     Seek(Micros),
     TimelineScrolled(scrollable::Viewport),
     Thumb(thumbs::Key, Result<Arc<video::Frame>, String>),
@@ -477,6 +484,7 @@ impl Studio {
             playing: None,
             speaker: None,
             notice: None,
+            delivery: None,
             exporting: false,
             projects: Vec::new(),
             new_title: String::new(),
@@ -613,7 +621,11 @@ impl Studio {
             self.end_review();
         }
         let previous = self.selected;
+        let revision = self.session.revision();
         let task = self.handle(message);
+        if self.session.revision() != revision {
+            self.sound_check = None;
+        }
         if previous != self.selected {
             self.clip_visible = None;
             self.clip_details = false;
@@ -893,7 +905,13 @@ impl Studio {
                         .map(Message::Narration);
                 }
             }
-            Message::Export => {
+            Message::Export => return self.handle(Message::Output(Some(delivery::Scope::Mix))),
+            Message::Output(scope) => {
+                self.delivery = scope;
+                self.sound_check = None;
+            }
+            Message::SaveOutput => {
+                let request = self.delivery_request();
                 let findings = store::check_edit(self.session.dir(), self.session.project());
                 let errors: Vec<_> = findings
                     .iter()
@@ -937,11 +955,15 @@ impl Studio {
                             .await
                             .map(|f| f.path().to_path_buf())
                     },
-                    Message::ExportTo,
+                    move |path| Message::ExportTo(request, path),
                 );
             }
-            Message::NameFocused(true) | Message::ExportTo(None) => {}
-            Message::ExportTo(Some(path)) => {
+            Message::NameFocused(true) | Message::ExportTo(_, None) => {}
+            Message::ExportTo(request, Some(path)) => {
+                if request != self.delivery_request() || self.delivery.is_none() {
+                    self.notice = Some("Output or project changed. Review export again.".into());
+                    return Task::none();
+                }
                 let captions = path
                     .extension()
                     .and_then(|e| e.to_str())
@@ -970,8 +992,14 @@ impl Studio {
                     });
                     return Task::none();
                 }
+                if let Err(reason) = request.scope.validate(self.session.project()) {
+                    self.notice = Some(reason);
+                    return Task::none();
+                }
+                self.delivery = None;
+                self.sound_check = None;
                 self.exporting = true;
-                let solo = self.solo;
+                let solo = request.scope.track();
                 let project = self.session.project().clone();
                 let audio = self.audio.clone();
                 let videos = self.videos.clone();
@@ -1043,22 +1071,19 @@ impl Studio {
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
             Message::CheckSound => {
+                let request = self.delivery_request();
                 self.checking_sound = true;
                 let project = self.session.project().clone();
                 let audio = self.audio.clone();
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            let range = (0, project.duration_us());
-                            let progress = jobs::Progress::default();
-                            mixer::mix_frames(&project, &audio, None, range, &progress).map(
-                                |frames| cueframe_audio::analysis::analyze(&frames, media::RATE),
-                            )
+                            delivery::analyze(&project, &audio, request.scope)
                         })
                         .await
                         .map_err(|e| e.to_string())?
                     },
-                    Message::SoundChecked,
+                    move |result| Message::SoundChecked(request, result),
                 );
             }
             Message::TimeWords(asset) => {
@@ -1099,9 +1124,11 @@ impl Studio {
                 self.words_problem = saved.err();
             }
             Message::Fingerprinted(found) => self.fingerprints.extend(found),
-            Message::SoundChecked(report) => {
+            Message::SoundChecked(request, report) => {
                 self.checking_sound = false;
-                self.sound_check = Some(report);
+                if self.delivery_request() == request {
+                    self.sound_check = Some(report);
+                }
             }
             Message::Seek(at) => self.seek(at),
             Message::ToggleStory => self.story_open = !self.story_open,
@@ -1848,6 +1875,8 @@ impl Studio {
         self.selection(Message::Deselect);
         self.header_drag = None;
         self.rename = None;
+        self.delivery = None;
+        self.sound_check = None;
         self.session.open(dir, project);
         self.agents.jobs_mut().cancel_all();
         self.solo = None;
@@ -3918,6 +3947,9 @@ impl Studio {
             None => page,
         };
         let mut body = column![self.top_bar()];
+        if let Some(scope) = self.delivery {
+            body = body.push(self.delivery_view(scope));
+        }
         body = body.extend(self.capture_view());
         body = body.push(container(page).height(Length::Fill));
         if let Some(notice) = &self.notice {
