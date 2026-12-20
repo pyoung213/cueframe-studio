@@ -324,6 +324,8 @@ struct Studio {
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
     /// The window's width, to decide which side panels fit.
+    widths: layout::Widths,
+    resizing: Option<layout::Side>,
     window_width: f32,
     /// Fingerprints of the audio files that have word timings, to tell when they went stale.
     fingerprints: HashMap<Uuid, String>,
@@ -417,6 +419,10 @@ enum Message {
     Take(take::Message),
     CheckSound,
     ToggleStory,
+    ResizeStart(layout::Side),
+    ResizePanel(f32),
+    ResizeEnd,
+    ResetPanel(layout::Side),
     Resized(f32),
     Story(story::Action),
     SceneName(String),
@@ -546,6 +552,8 @@ impl Studio {
             suggesting: false,
             preview_until: None,
             story_open: true,
+            widths: layout::Widths::default(),
+            resizing: None,
             window_width: 1440.0,
             fingerprints: HashMap::new(),
             timing_words: None,
@@ -569,6 +577,7 @@ impl Studio {
             },
         };
         let mut studio = Self::with_session(session::Session::new(dir, project));
+        studio.widths = layout::Widths::read(&store::root());
         studio.notice = notice;
         studio.styles = store::styles();
         if speech::installed() {
@@ -595,6 +604,19 @@ impl Studio {
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
+        if self.resizing.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::ResizePanel(position.x))
+                }
+                iced::Event::Mouse(
+                    iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)
+                    | iced::mouse::Event::CursorLeft,
+                )
+                | iced::Event::Window(window::Event::Unfocused) => Some(Message::ResizeEnd),
+                _ => None,
+            }));
+        }
         if self.header_drag.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
@@ -1157,6 +1179,13 @@ impl Studio {
             Message::Seek(at) => self.seek(at),
             Message::ToggleStory => self.story_open = !self.story_open,
             Message::Resized(width) => self.window_width = width,
+            Message::ResizeStart(side) => self.resizing = Some(side),
+            Message::ResizePanel(x) => self.resize_panel(x),
+            Message::ResetPanel(side) => {
+                self.widths.set(side, None);
+                self.finish_resize();
+            }
+            Message::ResizeEnd => self.finish_resize(),
             Message::Story(action) => return self.story_action(action),
             Message::SceneName(_)
             | Message::Deselect
@@ -1524,6 +1553,23 @@ impl Studio {
             .position(|lane| lane.id == target)
         {
             self.command(Command::ReorderTrack { track, index });
+        }
+    }
+
+    fn resize_panel(&mut self, x: f32) {
+        if let Some(side) = self.resizing {
+            let width = if side == layout::Side::Inspector {
+                self.window_width - x
+            } else {
+                x
+            };
+            self.widths.set(side, Some(width - 3.));
+        }
+    }
+    fn finish_resize(&mut self) {
+        self.resizing = None;
+        if let Err(error) = self.widths.save(&store::root()) {
+            self.notice = Some(format!("Could not save panel widths · {error}"));
         }
     }
 
@@ -3434,6 +3480,12 @@ impl Studio {
     fn selection(&mut self, message: Message) {
         match message {
             Message::TrackEditor(editor) => {
+                if let Some(id) = editor
+                    && self.selected.is_some_and(|target| target.track != id)
+                {
+                    self.selected = None;
+                    self.scene = None;
+                }
                 if editor.is_none() && self.track_editor.is_some() {
                     self.clip_visible = Some(false);
                 }
@@ -4264,11 +4316,16 @@ impl Studio {
             .into()
     }
 
-    /// The open drawer, if any, at a fixed width beside the canvas.
+    /// Drawers share the upper workspace with the preview.
     fn drawer(&self) -> Option<(f32, Element<'_, Message>)> {
-        let narration_width = layout::narration_width(self.window_width);
+        let narration_width = self
+            .widths
+            .width(layout::Side::Narration, self.window_width);
         let (width, content) = match self.page {
-            Page::Media => (layout::MEDIA, self.media()),
+            Page::Media => (
+                self.widths.width(layout::Side::Media, self.window_width),
+                self.media(),
+            ),
             Page::Narration => (
                 narration_width,
                 self.narration
@@ -4690,23 +4747,35 @@ impl Studio {
             self.window_width,
             self.story_open,
             drawer.as_ref().map(|d| d.0),
+            self.widths,
         );
-        if inspecting && drawer.is_none() && !shown.inspector {
-            return container(self.inspector()).center_x(Length::Fill).into();
-        }
         let mut top = row![].height(Length::Fill);
-        if shown.story {
+        if let Some((_, panel)) = drawer {
+            let side = if self.page == Page::Narration {
+                layout::Side::Narration
+            } else {
+                layout::Side::Media
+            };
+            top = top.push(panel).push(side.divider());
+        } else if shown.story {
             let pick = self.story_pick.filter(|p| self.selected == Some(p.0));
-            top = top.push(
-                story::view(self.shown(), self.playhead, self.selected, pick, |at| {
-                    self.scene_image(at)
-                })
-                .map(Message::Story),
-            );
+            top = top
+                .push(
+                    container(
+                        story::view(self.shown(), self.playhead, self.selected, pick, |at| {
+                            self.scene_image(at)
+                        })
+                        .map(Message::Story),
+                    )
+                    .width(self.widths.width(layout::Side::Story, self.window_width)),
+                )
+                .push(layout::Side::Story.divider());
         }
         top = top.push(self.preview_view());
         if shown.inspector {
-            top = top.push(self.inspector());
+            top = top
+                .push(layout::Side::Inspector.divider())
+                .push(self.inspector());
         }
         let mut main = column![top].width(Length::Fill);
         if let Some((track, clip)) = audio {
@@ -4723,11 +4792,7 @@ impl Studio {
         let main = main
             .push(container(self.transport()).padding([8, 16]))
             .push(self.timeline());
-        if let Some((_, drawer)) = drawer {
-            row![drawer, main].into()
-        } else {
-            main.into()
-        }
+        main.into()
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
@@ -4998,7 +5063,10 @@ impl Studio {
                 ))
                 .height(Length::Fill),
         )
-        .width(layout::INSPECTOR)
+        .width(
+            self.widths
+                .width(layout::Side::Inspector, self.window_width),
+        )
         .height(Length::Fill)
         .padding(18)
         .style(style::panel)

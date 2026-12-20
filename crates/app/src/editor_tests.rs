@@ -57,7 +57,7 @@ fn drawer_actions_fit() {
             .narration
             .update(narration::Message::PickVoice(profile.clone()));
         studio.voices.profiles = vec![profile];
-        assert!(click(&studio, 310., 195.).iter().any(|message| matches!(
+        assert!(click(&studio, 310., 32.).iter().any(|message| matches!(
             message,
             Message::Narration(narration::Message::Mode(narration::Mode::Direct))
         )));

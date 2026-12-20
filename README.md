@@ -200,3 +200,5 @@ Export starts with Full mix, honoring mutes. Choose a named track for an isolate
 Narration reports elapsed time, playback and take length. Cancel targets a single generation. Detach stops waiting while a request or transfer is pending. Retry reuses the unchanged script and voice. A failed regeneration can restore the last good take.
 
 Hover a shortened clip title to read more. The playback controls stay in place when you select a clip. Tab and Shift+Tab move between focusable fields.
+
+Drag a panel edge to resize it. Double-click its divider to restore the default width. Media and Narration share the preview area while the timeline stays full width.

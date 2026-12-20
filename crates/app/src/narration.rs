@@ -658,14 +658,7 @@ impl Narration {
         .into()
     }
 
-    pub fn view<'a>(
-        &'a self,
-        voices: &'a [Profile],
-        project: &'a Project,
-        queue: &'a crate::dialogue::Queue,
-        stacked: bool,
-    ) -> Element<'a, Message> {
-        let cast = &project.cast;
+    fn title(&self) -> Element<'_, Message> {
         let subtitle = if self.sentence.is_some() {
             "Retaking one sentence"
         } else if self.target.is_some() {
@@ -690,6 +683,17 @@ impl Narration {
                     .on_press(Message::New),
             );
         }
+        title.into()
+    }
+
+    pub fn view<'a>(
+        &'a self,
+        voices: &'a [Profile],
+        project: &'a Project,
+        queue: &'a crate::dialogue::Queue,
+        stacked: bool,
+    ) -> Element<'a, Message> {
+        let cast = &project.cast;
         let voice = row![
             text("Voice").size(13).color(style::MUTED),
             pick_list(voices, self.voice.clone(), Message::PickVoice)
@@ -735,15 +739,11 @@ impl Narration {
                 "Select words to give them a feeling or pitch. Click between words to add a cue."
             }
         };
-        let mut main = column![title].spacing(14);
+        let mut main = column![self.modes(), voice, self.title()].spacing(10);
         if self.target.is_none() {
             main = main.push(self.speaker_picker(voices, cast));
         }
-        main = main
-            .push(voice)
-            .push(self.modes())
-            .push(editor)
-            .push(style::label(hint));
+        main = main.push(editor).push(style::label(hint));
         if self.mode == Mode::Direct {
             main = main.push(self.direction());
         }
@@ -751,13 +751,71 @@ impl Narration {
             main = main.push(text(notice).size(13).color(style::WARNING));
         }
         let script = container(main).padding(18).width(Length::Fill);
-        let take = self.take_panel(project, queue);
-        if stacked {
-            iced::widget::scrollable(column![script.height(650), container(take).height(460)])
-                .into()
+        if stacked && self.sentence.is_none() {
+            let script = iced::widget::scrollable(column![
+                script.height(if self.mode == Mode::Write { 410 } else { 590 }),
+                container(self.script_panel(project, queue))
+                    .height(320)
+                    .padding(16)
+            ])
+            .height(Length::Fill);
+            column![script, self.compact_actions()].into()
         } else {
-            row![iced::widget::scrollable(script.height(660)), take].into()
+            let take = self.take_panel(project, queue);
+            if stacked {
+                iced::widget::scrollable(column![script.height(580), container(take).height(430)])
+                    .into()
+            } else {
+                row![
+                    iced::widget::scrollable(script.height(600)),
+                    iced::widget::scrollable(container(take).height(480))
+                ]
+                .into()
+            }
         }
+    }
+
+    fn compact_actions(&self) -> Element<'_, Message> {
+        let ready = matches!(self.take, Take::Ready(_));
+        let generate = if matches!(self.take, Take::Failed(_) | Take::Canceled) {
+            "Retry"
+        } else {
+            "Generate"
+        };
+        let preview = if self.playing {
+            ("Stop", Message::Stop)
+        } else {
+            ("Listen", Message::Preview)
+        };
+        let place = if self.target.is_some() {
+            "Replace"
+        } else {
+            "Place"
+        };
+        container(
+            column![
+                self.take_status(),
+                row![
+                    button(text(generate).size(13))
+                        .style(style::primary)
+                        .on_press_maybe(
+                            (self.ready && !self.waiting()).then_some(Message::Generate)
+                        ),
+                    button(text(preview.0).size(13))
+                        .style(style::ghost)
+                        .on_press_maybe(ready.then_some(preview.1)),
+                    button(text(place).size(13))
+                        .style(style::ghost)
+                        .on_press_maybe(ready.then_some(Message::Place)),
+                ]
+                .spacing(8)
+            ]
+            .spacing(6),
+        )
+        .width(Length::Fill)
+        .padding([8, 16])
+        .style(style::panel)
+        .into()
     }
 
     pub fn save_turn(&mut self, project: &mut Project) -> Result<(), cueframe_core::EditError> {
@@ -947,7 +1005,7 @@ impl Narration {
             )
         } else {
             roles.push(
-                text_input("New speaker · defaults to voice name", &self.role_name)
+                text_input("New speaker", &self.role_name)
                     .padding(8)
                     .on_input(Message::RoleName),
             )

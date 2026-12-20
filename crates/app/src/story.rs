@@ -247,7 +247,7 @@ pub fn view<'a>(
         .spacing(12),
     )
     .padding(16)
-    .width(300)
+    .width(Length::Fill)
     .height(Length::Fill)
     .style(style::panel)
     .into()

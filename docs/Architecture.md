@@ -907,7 +907,7 @@ Story reuses cached thumbnails and renders timed words as links. The preview cla
 
 ### Drawer layout
 
-The narration drawer stacks its script and take below 1200 logical pixels. The voice picker shares a row only with Browse. Headless Iced pointer tests exercise drawer actions with the engine offline.
+The narration drawer stacks its script and take below 720 logical pixels of panel width. The voice picker shares a row only with Browse. Headless Iced pointer tests exercise drawer actions with the engine offline.
 
 Timeline selection commits on release so mounting the inspector cannot interrupt the gesture. Clip::split_blocker supplies the core and UI boundary rule. A paused seek invalidates the pending frame, and stale results cannot clear a newer decode.
 
@@ -916,3 +916,5 @@ Desktop delivery snapshots the session opening, revision and output scope across
 Narration invalidates its request UUID on cancellation. A late queue receipt cancels only its own job. Polls never overlap and WAV validation precedes preview and placement. Results arriving on another page stay available without interrupting playback.
 
 Shared button states live in style.rs. The timeline measures title runs with the renderer paragraph API before adding an ellipsis. Desktop tests protect focus borders, disabled actions and the transport anchor at minimum width.
+
+Story, Media, Narration and inspector widths persist locally in .panels.json outside project history. The upper workspace clamps stored dimensions to available space. The audio strip, transport and timeline are independent of the drawers.

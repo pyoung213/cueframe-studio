@@ -233,3 +233,29 @@ fn action_states_and_transport_anchors() {
     desk.click("Narration");
     assert!(desk.asks("Listen").is_empty());
 }
+
+#[test]
+fn panel_changes_preserve_the_time_axis_and_the_active_edit() {
+    for size in SIZES {
+        let mut desk = Desk::new(finished_cut(), size);
+        let line = desk.lane_point(1, 2 * S, 30.);
+        desk.click_at(line);
+        let selected = desk.studio.selected;
+        let revision = desk.studio.session.revision();
+        for panel in ["Media", "Narration", "Narration"] {
+            desk.click(panel);
+            assert_eq!(desk.lane_point(1, 2 * S, 30.), line);
+            assert_eq!(desk.studio.selected, selected);
+            assert_eq!(desk.studio.playhead, 2 * S);
+        }
+        desk.apply(vec![
+            Message::ResizeStart(layout::Side::Inspector),
+            Message::ResizePanel(size.width - 400.),
+        ]);
+        assert_eq!(desk.lane_point(1, 2 * S, 30.), line);
+        assert_eq!(desk.studio.session.revision(), revision);
+        let other = desk.studio.session.project().tracks[2].id;
+        desk.apply(vec![Message::TrackEditor(Some(other))]);
+        assert!(desk.studio.selected.is_none());
+    }
+}
