@@ -136,6 +136,8 @@ pub struct Timeline<'a> {
     pub picked: Option<Micros>,
     /// The marked range's in and out points, drawn on the ruler and across the lanes.
     pub marks: (Option<Micros>, Option<Micros>),
+    /// The stretch that repeats.
+    pub looped: Option<(Micros, Micros)>,
 }
 
 #[derive(Clone, Copy)]
@@ -1242,6 +1244,12 @@ impl canvas::Program<Gesture> for Timeline<'_> {
 
 impl Timeline<'_> {
     fn draw_marks(&self, frame: &mut Frame, height: f32) {
+        if let Some((start, end)) = self.looped {
+            let (left, width) = (self.x(start), self.scale.span(end - start));
+            let tint = |a| Color { a, ..style::ACCENT };
+            frame.fill_rectangle(Point::new(left, 0.0), Size::new(width, height), tint(0.05));
+            frame.fill_rectangle(Point::new(left, 0.0), Size::new(width, RULER_H), tint(0.28));
+        }
         let mark = iced::Color::from_rgb8(0xE8, 0xB3, 0x4A);
         let tint = iced::Color { a: 0.14, ..mark };
         if let (Some(start), Some(end)) = self.marks
@@ -1661,6 +1669,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         pencil: false,
         picked: None,
         marks: (None, None),
+        looped: None,
     };
     let clip = &project.tracks[1].clips[0];
     for (start, end, edge) in [(0.0, 50.0, 0), (200.0, 150.0, 2)] {

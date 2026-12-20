@@ -25,6 +25,7 @@ pub enum Icon {
     Close,
     Fit,
     Magnet,
+    Loop,
 }
 
 struct Glyph(Icon, Color);
@@ -182,6 +183,12 @@ impl Glyph {
                 line(frame, &[(5., 10.), (15., 10.)]);
                 line(frame, &[(8., 7.), (5., 10.), (8., 13.)]);
                 line(frame, &[(12., 7.), (15., 10.), (12., 13.)]);
+            }
+            Icon::Loop => {
+                line(frame, &[(12., 2.), (16., 5.), (12., 8.)]);
+                line(frame, &[(16., 5.), (5., 5.), (3., 7.), (3., 10.)]);
+                line(frame, &[(8., 12.), (4., 15.), (8., 18.)]);
+                line(frame, &[(4., 15.), (15., 15.), (17., 13.), (17., 10.)]);
             }
             Icon::Magnet => {
                 frame.stroke(

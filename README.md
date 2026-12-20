@@ -204,6 +204,8 @@ Hover a shortened clip title to read more. The playback controls stay in place w
 
 Drag a panel edge to resize it. Double-click its divider to restore the default width. Media and Narration share the preview area while the timeline stays full width.
 
+Press **L** or choose **Loop** beside Play to repeat a stretch while you adjust the sound: the marks set with **I** and **O**, or the selected clip when there are no marks. The ruler shows what repeats. Edits are heard as they are made, playback stays inside the stretch, and exports are never shortened. Moving the marks or trimming the clip moves the loop. Clearing the marks or deleting the clip turns it off.
+
 Hold **Command/Ctrl** and scroll over the timeline to zoom where the pointer is. The zoom buttons, **=** and **-** zoom around the playhead. Press **0**, choose **Fit project** or double-click the ruler to see the whole edit.
 Drag the line under a track's header to make that track taller, and double-click it to put it back.
 Clips and edges stick to nearby edges, the playhead and the grid, which gets finer as you zoom in, down to single frames. A line shows what they stuck to, beside the exact start, end and length. Press **N** to turn snapping off, or hold **Command/Ctrl** while dragging to place something freely.

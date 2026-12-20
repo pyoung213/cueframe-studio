@@ -734,6 +734,13 @@ remembers its last control. The clip menu (`clip_menu.rs`) lists registered pale
 eligibility and shortcuts cannot differ. The editor keeps its tree shape as panels come and go:
 removing a sibling above the timeline would break double-clicks.
 
+**Looping.** `looping.rs` decides what repeats: valid marks first, otherwise the clip that was
+selected, by id, so selecting something else does not move it. `Mix::repeat` wraps at the exact
+frame, inside a block when needed. Over the last 5 ms the dry sound crosses into what comes just
+before the start, and the processing chains run on across the jump, so nothing is prepared or
+allocated on the audio thread. `Clock::within` folds whole frames played into the stretch; picture,
+captions and Story read that same time. Previews of one line play once, and exports build their own mix.
+
 **Timeline view.** `timeline/scale.rs` holds the zoom, scroll and lane width in one `Scale`, and every
 time-to-pixel conversion goes through it. The lanes canvas is only as wide as the window and draws
 only what shows, so zoom and scroll change in the same frame and a long edit costs no more than a

@@ -30,6 +30,7 @@ mod knob;
 mod lanes;
 mod layout;
 mod library;
+mod looping;
 mod mcp;
 mod media;
 mod meters;
@@ -196,6 +197,8 @@ struct Playing {
     levels: meters::Levels,
     clock: mixer::Clock,
     from: Micros,
+    /// The stretch it repeats.
+    looped: Option<(Micros, Micros)>,
 }
 
 const PALETTE_INPUT: &str = "palette";
@@ -357,6 +360,8 @@ struct Studio {
     story_pick: Option<(ClipRef, usize)>,
     /// Where a range preview stops playing.
     preview_until: Option<Micros>,
+    /// What playback repeats, while the loop is on.
+    looping: Option<looping::Loop>,
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
     bank: candidates::Bank,
@@ -526,6 +531,7 @@ enum Message {
     Seek(Micros),
     Fit,
     ToggleSnap,
+    ToggleLoop,
     Lane(lanes::Change),
     Thumb(thumbs::Key, Result<Arc<video::Frame>, String>),
     Dismiss,
@@ -608,6 +614,7 @@ impl Studio {
             cut_suggestions: None,
             suggesting: false,
             preview_until: None,
+            looping: None,
             story_open: true,
             bank: candidates::Bank::default(),
             library: library::Library::default(),
@@ -768,6 +775,7 @@ impl Studio {
         let revision = self.session.revision();
         let rack_target = self.track_editor;
         let task = self.handle(message);
+        self.follow_loop();
         if rack_target != self.track_editor {
             let dry = self.rack.dry.is_some();
             self.rack = rack::Rack::default();
@@ -937,6 +945,7 @@ impl Studio {
             Message::Zoom(px) => self.zoom_at_playhead(px),
             Message::Fit => self.scale = self.scale.fitted(self.shown().duration_us()),
             Message::ToggleSnap => self.snapping = !self.snapping,
+            Message::ToggleLoop => self.toggle_loop(),
             Message::Lane(change) => self.resize_lane(change),
             Message::Split => {
                 if let Some(ClipRef { track, clip }) = self.selected
@@ -1764,7 +1773,7 @@ impl Studio {
     fn advance_playback(&mut self) {
         if let Some(playing) = &mut self.playing {
             playing.levels.refresh();
-            self.playhead = playing.clock.now(playing.from);
+            self.playhead = playing.clock.within(playing.from, playing.looped);
             let end = self
                 .preview_until
                 .unwrap_or_else(|| self.session.project().duration_us());
@@ -1978,6 +1987,7 @@ impl Studio {
             Act::ZoomOut => Message::Zoom(self.scale.px_per_s / 1.25),
             Act::Fit => Message::Fit,
             Act::Snap => Message::ToggleSnap,
+            Act::Loop => Message::ToggleLoop,
             Act::Story => Message::ToggleStory,
             Act::Media => Message::Page(Page::Media),
             Act::Narration => Message::Page(Page::Narration),
@@ -2245,7 +2255,10 @@ impl Studio {
         self.decoding = None;
         self.loading.clear();
         self.selected = None;
+        self.marks = (None, None);
+        self.looping = None;
         self.playhead = 0;
+        self.scale.scroll = 0.0;
         self.page = Page::Editor;
         self.fingerprints.clear();
         self.timing_words = None;
@@ -3565,9 +3578,9 @@ impl Studio {
             Message::ReviewPlay(after, start, end) => {
                 self.show_version(after);
                 self.stop();
+                self.preview_until = Some(end + 1_000_000);
                 self.seek(start.saturating_sub(1_000_000));
                 self.play();
-                self.preview_until = Some(end + 1_000_000);
             }
             _ => {}
         }
@@ -3905,11 +3918,11 @@ impl Studio {
             }
             story::Action::Align(asset) => return self.handle(Message::TimeWords(asset)),
             story::Action::Preview(start, end) => {
+                self.preview_until = Some(end + 1_000_000);
                 self.seek(start.saturating_sub(1_000_000));
                 if self.playing.is_none() {
                     self.play();
                 }
-                self.preview_until = Some(end + 1_000_000);
             }
             story::Action::Edit(command) => {
                 // One shared command: text, sound and picture change and undo together.
@@ -4381,6 +4394,12 @@ impl Studio {
         if self.playhead >= self.shown().duration_us() {
             self.playhead = 0;
         }
+        let looped = self.playing_loop();
+        if let Some((start, end)) = looped
+            && !(start..end).contains(&self.playhead)
+        {
+            self.playhead = start;
+        }
         let mut mix = mixer::Mix::monitor(
             self.shown(),
             &self.audio,
@@ -4388,6 +4407,9 @@ impl Studio {
             self.solo,
             self.rack.dry.filter(|id| Some(*id) == self.track_editor),
         );
+        if let Some(range) = looped {
+            mix.repeat(range);
+        }
         let from = self.playhead;
         let Some(speaker) = self.speaker() else {
             return;
@@ -4402,6 +4424,7 @@ impl Studio {
             levels,
             clock,
             from,
+            looped,
         });
     }
 
@@ -4962,6 +4985,7 @@ impl Studio {
             } else {
                 Icon::Play.tool("Play", Message::PlayPause)
             },
+            Icon::Loop.toggle("Loop · L", self.looping.is_some(), Message::ToggleLoop),
             container(
                 row![
                     text(style::time(self.playhead))
@@ -5040,6 +5064,7 @@ impl Studio {
             playhead: self.playhead,
             selected: self.selected,
             marks: self.marks,
+            looped: self.loop_range(),
             thumbs: &self.thumbs,
             videos: &self.videos,
         };

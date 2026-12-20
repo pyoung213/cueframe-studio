@@ -35,6 +35,7 @@ pub enum Act {
     ZoomOut,
     Fit,
     Snap,
+    Loop,
     Story,
     Media,
     Narration,
@@ -240,6 +241,12 @@ pub const ACTIONS: &[Entry] = &[
         name: "Export",
         also: "render save video audio",
         keys: Some(command("e", false)),
+    },
+    Entry {
+        act: Act::Loop,
+        name: "Loop on or off",
+        also: "repeat cycle marked range clip",
+        keys: Some(plain("l")),
     },
     Entry {
         act: Act::ZoomIn,

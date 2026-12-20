@@ -208,6 +208,12 @@ fn the_editor_looks_as_reviewed() {
     desk.hover(edge + iced::Vector::new(216.0, 0.0));
     check("trimming", &mut desk, 1.0);
 
+    // A marked phrase repeating; exports still run to the end.
+    let mut desk = Desk::new(finished_cut(), laptop);
+    desk.studio.marks = (Some(7 * S), Some(11 * S));
+    desk.click("Loop · L");
+    check("looping", &mut desk, 1.0);
+
     let mut desk = Desk::new(finished_cut(), laptop);
     desk.click("Media");
     check("media", &mut desk, 1.0);

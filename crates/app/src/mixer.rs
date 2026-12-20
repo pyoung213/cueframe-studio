@@ -36,6 +36,21 @@ impl Clock {
         let played = self.0.load(Ordering::Relaxed);
         from_us.max((start + played) * 1_000_000 / u64::from(RATE))
     }
+
+    /// The same, when playback repeats a stretch. Counted in whole frames from the start point,
+    /// so any number of passes lands exactly where the sound is.
+    pub fn within(&self, from_us: Micros, looped: Option<(Micros, Micros)>) -> Micros {
+        let Some((start, end)) = looped.map(|(a, b)| (to_frames(a), to_frames(b))) else {
+            return self.now(from_us);
+        };
+        let at = to_frames(from_us) + self.0.load(Ordering::Relaxed);
+        if at < end {
+            return self.now(from_us);
+        }
+        let at = start + (at - end) % (end - start).max(1);
+        // Rounded up, so the time is never before the frame being heard.
+        (at * 1_000_000).div_ceil(u64::from(RATE))
+    }
 }
 
 fn gain(db: f32) -> f32 {
@@ -169,6 +184,31 @@ fn speaking(tracks: &[TrackMix], end: u64) -> Vec<bool> {
 }
 
 impl TrackMix {
+    /// Crosses the end of a repeated stretch into what comes before its start.
+    fn cross(&self, seam: Seam, from: u64, scratch: &mut [Frame]) {
+        let first = (seam.end - seam.fade).saturating_sub(from) as usize;
+        for (i, slot) in scratch.iter_mut().enumerate().skip(first) {
+            let Some((at, part)) = seam.crossing(from + i as u64) else {
+                continue;
+            };
+            let mut other = [0.0; 2];
+            for clip in &self.clips {
+                let Some(t) = at.checked_sub(clip.start).filter(|t| *t < clip.len) else {
+                    continue;
+                };
+                if let Some([l, r]) = clip.sample(t) {
+                    let level = clip.envelope(t);
+                    other[0] += l * level;
+                    other[1] += r * level;
+                    clip.automate(t, &mut other, &mut VoiceControls::default());
+                }
+            }
+            for (now, next) in slot.iter_mut().zip(other) {
+                *now += (next - *now) * part;
+            }
+        }
+    }
+
     /// This track's duck gain at an absolute frame, between the hop values.
     fn duck_at(&self, at: u64) -> f32 {
         let (hop, into) = (
@@ -210,11 +250,37 @@ fn transition_fade(
         .map_or(0, |w| w.half_us.min(clip.duration_us))
 }
 
+/// A stretch that repeats. The sound just before its end crosses over to the sound just before
+/// its start, so the jump back continues a signal instead of cutting one. The processing chains
+/// keep running across it and never need preparing again.
+#[derive(Clone, Copy)]
+struct Seam {
+    start: u64,
+    end: u64,
+    fade: u64,
+}
+
+impl Seam {
+    /// The frame crossing in at `at`, and how much of it is heard.
+    fn crossing(self, at: u64) -> Option<(u64, f32)> {
+        let into = (at + self.fade).checked_sub(self.end)?;
+        let part = into as f32 / self.fade as f32;
+        // Before the project's start there is only silence.
+        Some((
+            (self.start + into)
+                .checked_sub(self.fade)
+                .unwrap_or(u64::MAX),
+            part,
+        ))
+    }
+}
+
 pub struct Mix {
     master: Option<Arc<crate::meters::Peak>>,
     tracks: Vec<TrackMix>,
     pos: u64,
     end: u64,
+    looped: Option<Seam>,
     scratch: Vec<Frame>,
     controls: Vec<VoiceControls>,
 }
@@ -328,9 +394,17 @@ impl Mix {
             tracks,
             pos: to_frames(from_us),
             end,
+            looped: None,
             scratch: vec![[0.0; 2]; BLOCK],
             controls: vec![VoiceControls::default(); BLOCK],
         }
+    }
+
+    /// Repeats a stretch of the timeline from the first time it reaches the end of it.
+    pub fn repeat(&mut self, (start_us, end_us): (Micros, Micros)) {
+        let (start, end) = (to_frames(start_us), to_frames(end_us).min(self.end));
+        let fade = u64::from(RATE / 200).min(end.saturating_sub(start) / 2);
+        self.looped = (fade > 0).then_some(Seam { start, end, fade });
     }
 
     pub fn meters(&mut self) -> crate::meters::Levels {
@@ -347,7 +421,11 @@ impl Mix {
     /// Fills the start of `out` with the next frames and says how many; 0 at the end.
     #[allow(clippy::many_single_char_names)]
     pub fn next_block(&mut self, out: &mut [Frame]) -> usize {
-        let n = (self.end.saturating_sub(self.pos) as usize)
+        if let Some(seam) = self.looped.filter(|seam| self.pos >= seam.end) {
+            self.pos = seam.start;
+        }
+        let end = self.looped.map_or(self.end, |seam| seam.end);
+        let n = (end.saturating_sub(self.pos) as usize)
             .min(out.len())
             .min(BLOCK);
         if n == 0 {
@@ -374,6 +452,9 @@ impl Mix {
                     clip.automate(t, slot, &mut controls[(at - from) as usize]);
                 }
             }
+            if let Some(seam) = self.looped {
+                track.cross(seam, from, scratch);
+            }
             // The chain runs on silence too, so effects ring out and stay in step.
             if let Some(deesser) = &mut track.deesser {
                 for (frame, value) in scratch.iter_mut().zip(controls.iter()) {
@@ -396,7 +477,11 @@ impl Mix {
             }
             if !track.duck.is_empty() {
                 for (i, frame) in scratch.iter_mut().enumerate() {
-                    let g = track.duck_at(from + i as u64);
+                    let at = from + i as u64;
+                    let mut g = track.duck_at(at);
+                    if let Some((other, part)) = self.looped.and_then(|seam| seam.crossing(at)) {
+                        g += (track.duck_at(other) - g) * part;
+                    }
                     frame[0] *= g;
                     frame[1] *= g;
                 }
@@ -627,6 +712,83 @@ mod tests {
         assert_eq!(clock.now(from), expected);
         // Within one output frame of the ideal time, set only by where the start frame falls.
         assert!(expected.abs_diff(from + 500_000) <= 1_000_000 / rate);
+    }
+
+    #[test]
+    fn a_loop_repeats_every_frame_without_drift_or_a_click() {
+        // Each frame holds its own place in the source, so a wrong or missing one shows.
+        let count = RATE as usize * 2;
+        let sound = (0..count).map(|i| [i as f32 / count as f32; 2]).collect();
+        let mut project = Project::new("Loop");
+        let asset = Uuid::new_v4();
+        let music = project.tracks[2].id;
+        let clip = Clip::new(asset, 0, 0, 2 * S);
+        project.insert_clip(music, Media::Audio, clip).unwrap();
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(sound)))]);
+        // Not a whole number of blocks, so every seam falls inside one.
+        let range = (333_000, 1_201_000);
+        let (start, end) = (to_frames(range.0), to_frames(range.1));
+        let length = end - start;
+        assert_ne!(length % BLOCK as u64, 0);
+
+        let from = 600_000;
+        let mut mix = Mix::new(&project, &audio, from, None);
+        mix.repeat(range);
+        let clock = Clock::default();
+        let mut playback = Playback::new(mix, clock.clone());
+        let (mut at, mut last) = (to_frames(from), None::<f32>);
+        let fade = u64::from(RATE / 200);
+        for _ in 0..(end - at) + length * 10 {
+            let heard = clock.within(from, Some(range));
+            assert!((range.0..range.1).contains(&heard));
+            assert!(to_frames(heard).abs_diff(at) <= 1, "{heard} at {at}");
+            let sample = playback.next().unwrap();
+            playback.next().unwrap();
+            if at < end - fade {
+                assert!((sample - at as f32 / count as f32).abs() < 1e-6, "{at}");
+            }
+            if let Some(last) = last {
+                assert!((sample - last).abs() < 0.005, "a click at {at}");
+            }
+            last = Some(sample);
+            at = if at + 1 == end { start } else { at + 1 };
+        }
+        assert_eq!(render(&project, &audio, 0).len(), count, "exports play on");
+    }
+
+    #[test]
+    fn a_loop_to_the_end_of_processed_speech_stays_smooth() {
+        use cueframe_core::{Effects, Preset};
+        let mut project = Project::new("Loop");
+        let asset = Uuid::new_v4();
+        let voice = project.tracks[1].id;
+        project
+            .insert_clip(voice, Media::Audio, Clip::new(asset, 0, 0, S))
+            .unwrap();
+        project.tracks[1].effects = Some(Effects::new(Preset::Podcast));
+        project.tracks[1].de_ess = 0.5;
+        let step = std::f32::consts::TAU * 110.3 / RATE as f32;
+        let tone = (0..RATE).map(|i| [0.3 * (i as f32 * step).sin(); 2]);
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(tone.collect())))]);
+        let mut mix = Mix::new(&project, &audio, 0, None);
+        mix.repeat((201_000, S));
+        let mut block = vec![[0.0; 2]; BLOCK];
+        let mut heard = Vec::new();
+        while heard.len() < RATE as usize * 4 {
+            let n = mix.next_block(&mut block);
+            assert!(n > 0);
+            heard.extend(block[..n].iter().map(|frame| frame[0]));
+        }
+        let steps = |heard: &[f32]| {
+            heard
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        // After the chain settles, a seam moves no faster than the tone itself.
+        let once = steps(&heard[RATE as usize / 2..RATE as usize - 300]);
+        let seams = steps(&heard[RATE as usize / 2..]);
+        assert!(seams < once * 1.5, "{seams} against {once}");
     }
 
     #[test]

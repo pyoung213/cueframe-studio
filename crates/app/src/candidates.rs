@@ -283,6 +283,7 @@ impl Studio {
             levels,
             clock,
             from,
+            looped: None,
         });
         self.playhead = from;
         self.preview_until = Some(end.min(project.duration_us()));
