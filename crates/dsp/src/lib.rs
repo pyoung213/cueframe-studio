@@ -5,7 +5,7 @@ pub mod dynamics;
 pub mod echo;
 pub mod epiano;
 pub mod equalizer;
-pub(crate) mod fft;
+pub mod fft;
 pub mod filter;
 pub mod fm;
 pub mod limiter;

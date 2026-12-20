@@ -17,6 +17,7 @@ pub use fit::FitPlan;
 mod cast;
 pub mod chains;
 pub mod changes;
+pub mod cleanup;
 mod command;
 pub mod devices;
 mod envelope;
@@ -48,7 +49,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 30;
+pub const SCHEMA_VERSION: u32 = 31;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -395,6 +396,9 @@ pub struct Track {
     pub preset_tone: Tone,
     #[serde(default)]
     pub de_ess: f32,
+    /// Voice tracks only: noise and breaths taken out of the recordings, first of all (schema 31).
+    #[serde(default, skip_serializing_if = "cleanup::VoiceCleanup::is_default")]
+    pub voice_cleanup: cleanup::VoiceCleanup,
     /// An advanced preset and stage order with independent tone adjustments (schema 14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effects: Option<Effects>,
@@ -433,6 +437,7 @@ impl Track {
             muted: false,
             gain_db: 0.0,
             de_ess: 0.0,
+            voice_cleanup: cleanup::VoiceCleanup::default(),
             tone: match kind {
                 TrackKind::Narration | TrackKind::Recording => Tone::VOICE,
                 TrackKind::Video | TrackKind::Music => Tone::default(),
@@ -497,6 +502,7 @@ impl Track {
         self.tone.validate()?;
         self.preset_tone.validate()?;
         self.check_de_ess(self.de_ess)?;
+        self.check_cleanup(&self.voice_cleanup)?;
         if let Some(effects) = &self.effects {
             if self.kind.media() != Media::Audio {
                 return invalid("Effects are only available on sound tracks.");
@@ -854,7 +860,8 @@ impl Project {
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
-        // styles, 21 output shapes, 22 script links, 27 crossfades, 28 bypassed curves, 29 device settings and 30 reverb and delay; older projects have none of them.
+        // styles, 21 output shapes, 22 script links, 27 crossfades, 28 bypassed curves, 29 device settings,
+        // 30 reverb and delay and 31 noise and breath reduction; older projects have none of them.
         if header.schema_version == 25 {
             for track in &mut project.tracks {
                 if track.effects.is_some() {

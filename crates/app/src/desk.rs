@@ -153,6 +153,7 @@ impl Desk {
             cursor: Point::ORIGIN,
             modifiers: Modifiers::empty(),
             runtime: tokio::runtime::Builder::new_current_thread()
+                .enable_time()
                 .build()
                 .expect("a runtime for editor tasks"),
         };

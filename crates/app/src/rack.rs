@@ -26,6 +26,9 @@ pub struct Rack {
     pub open: Option<Stage>,
     pub band: usize,
     pub typed: Option<(crate::devices::Field, String)>,
+    /// The noise and breath settings are open, and whether the recording is heard as it is.
+    pub cleaning: bool,
+    pub original: bool,
     /// The saved chains, while they are open.
     pub chains: Option<crate::chains::Shelf>,
 }
@@ -125,7 +128,11 @@ impl Studio {
         {
             return None;
         }
-        if let Some(device) = self.chains_view(track).or_else(|| self.device_view(track)) {
+        if let Some(device) = self
+            .chains_view(track)
+            .or_else(|| self.cleaning_view(track))
+            .or_else(|| self.device_view(track))
+        {
             return Some(
                 container(device)
                     .width(Length::Fill)
@@ -335,7 +342,12 @@ fn voice_controls(track: &Track, at_us: Micros) -> Element<'static, Message> {
         .map(|parameter| control(track, parameter, at_us));
     column![
         row(knobs).spacing(4),
-        style::label("Right-click a knob to draw its curve on the selected clip.")
+        row![
+            crate::cleaning::opener(track),
+            style::label("Right-click a knob for its curve.")
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center)
     ]
     .spacing(4)
     .align_x(Alignment::Center)

@@ -67,8 +67,12 @@ fn preflight(chain: &SavedChain) -> Result<(), String> {
 }
 
 impl Studio {
-    /// What playback plays: the project, with the chain being tried on its track.
+    /// What playback plays: the project, with the chain being tried on its track or that track's
+    /// recordings as they are.
     pub fn heard(&self) -> Cow<'_, Project> {
+        if let Some(track) = self.track_editor.filter(|_| self.rack.original) {
+            return Cow::Owned(self.as_recorded(self.shown(), track));
+        }
         let trying = self.rack.chains.as_ref().and_then(|s| s.trying.as_ref());
         trying
             .filter(|trying| !trying.original)
@@ -377,7 +381,7 @@ pub fn opener<'a>() -> Element<'a, Message> {
 
 /// Whether the rack changes what the monitor plays.
 pub fn monitors(rack: &rack::Rack) -> bool {
-    rack.dry.is_some() || rack.chains.as_ref().is_some_and(Shelf::previews)
+    rack.dry.is_some() || rack.original || rack.chains.as_ref().is_some_and(Shelf::previews)
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! exports with the same code, so what you hear is what you export.
 
 use crate::media::{Frame, Pcm, RATE};
+use cueframe_audio::restore::Amounts;
 use cueframe_audio::{
     Chain,
     tone::{preset_chain, voice_chain},
@@ -98,6 +99,8 @@ struct ClipMix {
     join_out: Option<Cross>,
     /// Source frames per timeline frame.
     speed: f64,
+    /// Its recording was listened through, so noise and breaths can be taken out.
+    cleanable: bool,
 }
 
 impl ClipMix {
@@ -116,17 +119,19 @@ impl ClipMix {
 
     /// The source sound at a timeline frame. At another speed the source is read faster or
     /// slower, interpolating between frames, so pitch follows speed.
-    fn sample(&self, at: u64) -> Option<Frame> {
-        let frames = &self.pcm.frames;
+    fn sample(&self, at: u64, clean: Amounts) -> Option<Frame> {
+        let found = self.pcm.heard_through().filter(|_| self.cleanable);
+        let frame = |index: usize| {
+            let frame = *self.pcm.frames.get(index)?;
+            Some(found.map_or(frame, |found| found.apply(index, frame, clean)))
+        };
         if (self.speed - 1.0).abs() < f64::EPSILON {
-            return frames
-                .get((self.source_in + at).saturating_sub(self.start) as usize)
-                .copied();
+            return frame((self.source_in + at).saturating_sub(self.start) as usize);
         }
         let at = (self.source_in as f64 + self.offset(at)).max(0.0);
         let (index, part) = (at.floor() as usize, (at.fract()) as f32);
-        let [l, r] = *frames.get(index)?;
-        let [nl, nr] = frames.get(index + 1).copied().unwrap_or([l, r]);
+        let [l, r] = frame(index)?;
+        let [nl, nr] = frame(index + 1).unwrap_or([l, r]);
         Some([l + (nl - l) * part, r + (nr - r) * part])
     }
 
@@ -135,9 +140,9 @@ impl ClipMix {
     }
 
     /// This clip's sound at a timeline frame with its gain, fades, crossfades and pan.
-    fn heard(&self, at: u64) -> Option<Frame> {
+    fn heard(&self, at: u64, clean: Amounts) -> Option<Frame> {
         let level = self.envelope(at);
-        let mut frame = self.sample(at)?.map(|value| value * level);
+        let mut frame = self.sample(at, clean)?.map(|value| value * level);
         if let Some((_, points)) = self.curves.iter().find(|(p, _)| *p == Parameter::Pan) {
             let pan = 2.0 * cueframe_core::gain_at(points, self.source_time(at)) - 1.0;
             frame[0] *= 1.0 - pan.max(0.0);
@@ -201,6 +206,21 @@ impl ClipMix {
 pub struct VoiceControls {
     pub tone: Tone,
     pub de_ess: f32,
+    /// Taken out of the recording itself, before everything else.
+    pub clean: Amounts,
+}
+
+/// What a track takes out of its recordings now.
+pub fn amounts(track: &Track) -> Amounts {
+    let cleanup = track.voice_cleanup;
+    if cleanup.active() {
+        Amounts {
+            noise: cleanup.noise,
+            breaths: cleanup.breaths,
+        }
+    } else {
+        Amounts::default()
+    }
 }
 
 impl VoiceControls {
@@ -257,7 +277,7 @@ fn speaking(tracks: &[TrackMix], end: u64) -> Vec<bool> {
         energy.fill(0.0);
         for clip in &track.clips {
             for at in clip.frames() {
-                let Some([l, r]) = clip.sample(at) else {
+                let Some([l, r]) = clip.sample(at, Amounts::default()) else {
                     break;
                 };
                 let level = clip.envelope(at) * track.gain;
@@ -287,7 +307,7 @@ impl TrackMix {
                 if let Some([l, r]) = clip
                     .frames()
                     .contains(&at)
-                    .then(|| clip.heard(at))
+                    .then(|| clip.heard(at, self.defaults.clean))
                     .flatten()
                 {
                     other[0] += l;
@@ -420,6 +440,7 @@ fn clip_mix(
         join_in: join_in.map(Cross::new),
         join_out: join_out.map(Cross::new),
         speed: clip.speed,
+        cleanable: track.voiced(),
     })
 }
 
@@ -462,8 +483,17 @@ pub struct Mix {
 impl Mix {
     /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
     pub fn new(project: &Project, audio: &Audio, from_us: Micros, solo: Option<Uuid>) -> Self {
+        // A render never goes without: it listens through what nothing has asked for yet.
+        for track in project.tracks.iter().filter(|t| t.voice_cleanup.active()) {
+            for pcm in track.clips.iter().filter_map(|c| audio.get(&c.asset_id)) {
+                pcm.restoration();
+            }
+        }
         Self::monitor(project, audio, from_us, solo, None)
     }
+
+    /// The same for the editor's own playback, which starts at once. A recording still being
+    /// listened through plays as it is, and playback picks up when that is done.
     pub fn monitor(
         project: &Project,
         audio: &Audio,
@@ -507,6 +537,11 @@ impl Mix {
                     defaults: VoiceControls {
                         tone: track.active_tone(),
                         de_ess: track.de_ess,
+                        clean: if wet {
+                            amounts(track)
+                        } else {
+                            Amounts::default()
+                        },
                     },
                     automate_tone,
                     deesser: (wet
@@ -587,6 +622,8 @@ impl Mix {
             takes.gain = !(ducks && track.keys);
             takes.tone = track.tone_chain.is_some();
             takes.de_ess = track.deesser.is_some();
+            let heard = |clip: &ClipMix| clip.pcm.heard_through().is_some();
+            takes.clean = track.clips.iter().all(heard);
             takes
         });
         let (live, changes) = crate::live::Live::new(takes.collect());
@@ -637,7 +674,7 @@ impl Mix {
             for clip in &track.clips {
                 let heard = clip.frames();
                 for at in heard.start.max(from)..heard.end.min(to) {
-                    let Some([l, r]) = clip.heard(at) else {
+                    let Some([l, r]) = clip.heard(at, track.defaults.clean) else {
                         break;
                     };
                     let i = (at - from) as usize;

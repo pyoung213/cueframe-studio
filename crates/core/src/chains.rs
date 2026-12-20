@@ -1,7 +1,7 @@
 //! A track's sound under a name, to use again on other tracks and in other projects. It holds
 //! settings only: no media, clip curves, speakers, level, mute or ducking.
 
-use crate::{Command, EditError, Effects, Media, Project, Tone, Track, TrackKind, invalid};
+use crate::{Command, EditError, Effects, Media, Project, Tone, Track, invalid};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -30,10 +30,6 @@ pub struct VoiceKnobs {
     pub de_ess: f32,
 }
 
-fn voiced(track: &Track) -> bool {
-    matches!(track.kind, TrackKind::Narration | TrackKind::Recording)
-}
-
 impl SavedChain {
     /// The sound of `track` as a chain named `name`.
     pub fn of(track: &Track, name: &str) -> Result<Self, EditError> {
@@ -41,7 +37,7 @@ impl SavedChain {
             version: VERSION,
             name: name.trim().to_owned(),
             effects: track.effects.clone(),
-            voice: voiced(track).then(|| VoiceKnobs {
+            voice: track.voiced().then(|| VoiceKnobs {
                 tone: track.active_tone(),
                 de_ess: track.de_ess,
             }),
@@ -98,7 +94,7 @@ impl Project {
         if lane.kind.media() != Media::Audio {
             return invalid("Effect chains are only for sound tracks.");
         }
-        if chain.voice.is_some() && !voiced(lane) {
+        if chain.voice.is_some() && !lane.voiced() {
             return invalid("This chain has voice knobs, so it only fits a voice track.");
         }
         if let Some(VoiceKnobs { tone, de_ess }) = chain.voice {
@@ -127,7 +123,7 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Asset, AssetKind, Clip, Command, Parameter, Preset, Stage};
+    use crate::{Asset, AssetKind, Clip, Parameter, Preset, Stage, TrackKind};
 
     fn cut() -> (Project, Uuid, Uuid) {
         let mut project = Project::new("Sounds");

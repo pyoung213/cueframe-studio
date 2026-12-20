@@ -139,10 +139,27 @@ const DEVICES: [(&str, cueframe_core::Stage); 3] = [
     ("device-delay", cueframe_core::Stage::Delay),
 ];
 
+/// Some noise being taken out of the track whose rack is open.
+fn open_cleaning(desk: &mut Desk) {
+    let clips = desk.studio.session.project().tracks[1].clips.clone();
+    for pcm in clips
+        .iter()
+        .filter_map(|c| desk.studio.audio.get(&c.asset_id))
+    {
+        pcm.restoration();
+    }
+    desk.apply(vec![
+        Message::Device(devices::Action::Open(None)),
+        Message::Cleaning(cleaning::Action::Open(true)),
+        Message::Cleaning(cleaning::Action::Noise(0.6)),
+        Message::AdjustDone,
+    ]);
+}
+
 /// A saved sound being heard on the track whose rack is open.
 fn open_saved_chains(desk: &mut Desk) {
     desk.apply(vec![
-        Message::Device(devices::Action::Open(None)),
+        Message::Cleaning(cleaning::Action::Open(false)),
         Message::Chains(chains::Action::Open),
         Message::Chains(chains::Action::Name("Close mic".into())),
         Message::Chains(chains::Action::Save),
@@ -285,6 +302,8 @@ fn the_editor_looks_as_reviewed() {
         mixing.apply(vec![Message::Device(devices::Action::Open(Some(stage)))]);
         check(name, &mut mixing, 1.0);
     }
+    open_cleaning(&mut mixing);
+    check("noise-and-breaths", &mut mixing, 1.0);
     open_saved_chains(&mut mixing);
     check("saved-chains", &mut mixing, 1.0);
     let mut desk = knob_automation();

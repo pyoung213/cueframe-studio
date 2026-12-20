@@ -990,6 +990,20 @@ value) to the running mix over a bounded channel; `Chain::tune` moves there over
 with filters, envelopes and delays intact and nothing allocated. Changing which devices run, or
 their order, needs a new chain, so playback restarts at the playhead on release.
 
+**Noise and breaths (schema 31).** `Track.voice_cleanup` holds two strengths and a bypass.
+`cueframe_audio::restore` listens through a whole recording once. It takes the room's spectrum from
+the quietest steady moments, keeps what a smoothed spectral gate (1024 points, every 256, widened a
+step each way so a word's attack passes) would take out, and marks breaths: unvoiced, without a
+hiss, 0.12 to 1.2 s, well under the voice and with quiet on both sides. `Pcm::restoration` caches
+the result beside the decoded sound, so a replaced recording is listened to again. The audio thread
+only subtracts a share of the kept noise and turns the marked stretches down, at the source frame,
+before clip gain, fades, pan, de-esser, tone and rack. Any start, seek, speed, preview or render
+therefore hears the same. The editor works it out off the main thread and plays the recording as it
+is until then; a render waits for it. Ducking still follows the original recording. Saved chains
+leave these strengths out, since they belong to a recording. The comparison lowers the original by
+the power the noise had within the speech. Limits: one noise profile for each recording, no
+separation of voices or music, and `crates/dsp`'s own transform, so no model or dependency.
+
 **Reverb and delay (schema 30).** `Stage::Reverb` and `Stage::Delay` wrap `dsp::reverb` and
 `dsp::echo`. They are off until added and go in before the limiter. `core/devices.rs` holds their
 ranges and usual settings; feedback is at most 0.9. Their buffers are allocated with the chain, off

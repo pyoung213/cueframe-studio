@@ -1,8 +1,10 @@
 //! Decoding sound files into the one format the mixer uses: 48 kHz stereo frames.
 
+use cueframe_audio::restore::Restoration;
 use cueframe_core::Micros;
 use rodio::Source;
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub const RATE: u32 = 48_000;
 /// Waveform resolution: one peak per 10 ms.
@@ -14,6 +16,8 @@ pub struct Pcm {
     pub frames: Vec<Frame>,
     /// Loudest sample in each 10 ms, for drawing.
     pub peaks: Vec<f32>,
+    /// Its noise and breaths, once something asked for them.
+    restoration: OnceLock<Restoration>,
 }
 
 impl std::fmt::Debug for Pcm {
@@ -34,7 +38,23 @@ impl Pcm {
                     .fold(0.0, f32::max)
             })
             .collect();
-        Self { frames, peaks }
+        Self {
+            frames,
+            peaks,
+            restoration: OnceLock::new(),
+        }
+    }
+
+    /// The noise and breaths in this sound. The first call listens through all of it, about
+    /// half a second for each minute and a half, so it belongs off the main thread.
+    pub fn restoration(&self) -> &Restoration {
+        self.restoration
+            .get_or_init(|| Restoration::analyze(&self.frames, RATE as f32))
+    }
+
+    /// The same, if that is already done.
+    pub fn heard_through(&self) -> Option<&Restoration> {
+        self.restoration.get()
     }
 
     pub fn duration_us(&self) -> Micros {

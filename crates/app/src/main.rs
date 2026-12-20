@@ -7,6 +7,7 @@ mod burn;
 mod candidates;
 mod capture;
 mod chains;
+mod cleaning;
 mod clip_menu;
 mod compose;
 mod cuts;
@@ -186,6 +187,7 @@ enum Adjust {
     FadeBend(Edge, f32),
     ClipGain(f32),
     DeEss(Uuid, f32),
+    Cleanup(Uuid, cueframe_core::cleanup::VoiceCleanup),
     TrackGain(Uuid, f32),
     Tone(Uuid, Knob, f32),
     Effects(Uuid, cueframe_core::Effects),
@@ -200,6 +202,7 @@ impl Adjust {
         match self {
             Self::TrackGain(track, _)
             | Self::DeEss(track, _)
+            | Self::Cleanup(track, _)
             | Self::Tone(track, ..)
             | Self::Effects(track, _) => Some(*track),
             _ => None,
@@ -293,6 +296,8 @@ struct Studio {
     /// Caption cues as of a revision, for burning into the preview.
     preview_cues: (ShownKey, Vec<cueframe_core::captions::Cue>),
     audio: mixer::Audio,
+    /// Recordings being listened through for noise and breaths.
+    listening: HashSet<Uuid>,
     loading: HashSet<Uuid>,
     page: Page,
     engine: EngineState,
@@ -452,6 +457,9 @@ enum Message {
     Rack(rack::Action),
     Device(devices::Action),
     Chains(chains::Action),
+    Cleaning(cleaning::Action),
+    /// A recording's noise and breaths are known.
+    Listened(Uuid),
     Solo(Uuid),
     TrackEditor(Option<Uuid>),
     HeaderPress(Uuid),
@@ -578,6 +586,7 @@ impl Studio {
             decoding: None,
             preview_cues: ((u64::MAX, None), Vec::new()),
             audio: mixer::Audio::new(),
+            listening: HashSet::new(),
             loading: HashSet::new(),
             page: Page::Editor,
             engine: EngineState::Starting,
@@ -834,7 +843,12 @@ impl Studio {
                 self.clip_visible = Some(true);
             }
         }
-        Task::batch([task, self.refresh_frame(), self.refresh_thumbs()])
+        Task::batch([
+            task,
+            self.refresh_frame(),
+            self.refresh_thumbs(),
+            self.listen(),
+        ])
     }
 
     #[allow(clippy::too_many_lines)]
@@ -1059,6 +1073,8 @@ impl Studio {
             Message::Rack(action) => self.rack_action(action),
             Message::Device(action) => self.device_action(action),
             Message::Chains(action) => self.chain_action(action),
+            Message::Cleaning(action) => self.cleaning_action(action),
+            Message::Listened(id) => self.listened(id),
             Message::Mute(track) => {
                 if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
@@ -2606,6 +2622,7 @@ impl Studio {
                 }
             }
             Adjust::DeEss(track, amount) => Command::DeEss { track, amount },
+            Adjust::Cleanup(track, cleanup) => Command::VoiceCleanup { track, cleanup },
             Adjust::TrackGain(track, gain_db) => Command::TrackGain { track, gain_db },
             Adjust::Picture(picture) => {
                 let Some(ClipRef { track, clip }) = self.selected else {

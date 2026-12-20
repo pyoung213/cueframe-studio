@@ -411,6 +411,9 @@ fn track_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
         if (was.de_ess - track.de_ess).abs() > f32::EPSILON {
             what.push("de-esser".to_owned());
         }
+        if was.voice_cleanup != track.voice_cleanup {
+            what.push("noise and breaths".to_owned());
+        }
         if was.tone != track.tone || was.preset_tone != track.preset_tone {
             what.push("tone".to_owned());
         }

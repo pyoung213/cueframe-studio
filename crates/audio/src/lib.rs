@@ -11,6 +11,7 @@ pub mod analysis;
 pub mod deesser;
 pub mod duck;
 pub mod pitch;
+pub mod restore;
 pub mod tone;
 mod tuning;
 

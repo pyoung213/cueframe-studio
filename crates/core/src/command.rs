@@ -93,6 +93,11 @@ pub enum Command {
         track: Uuid,
         amount: f32,
     },
+    /// Takes room noise and breaths out of a voice track's recordings.
+    VoiceCleanup {
+        track: Uuid,
+        cleanup: crate::cleanup::VoiceCleanup,
+    },
     Automation {
         #[serde(default)]
         parameter: crate::Parameter,
@@ -613,6 +618,7 @@ impl Project {
                 self.set_transition(scene, transition)
             }
             Command::ApplyBrand { style } => self.apply_brand(&style),
+            Command::VoiceCleanup { track, cleanup } => self.set_cleanup(track, cleanup),
             Command::ApplyChain { track, chain } => self.apply_chain(track, *chain),
             _ => unreachable!("only presentation settings reach here"),
         }
@@ -718,7 +724,8 @@ impl Project {
             | Command::Ducking { .. }
             | Command::SceneTransition { .. }
             | Command::ApplyBrand { .. }
-            | Command::ApplyChain { .. }) => self.set_presentation(command)?,
+            | Command::ApplyChain { .. }
+            | Command::VoiceCleanup { .. }) => self.set_presentation(command)?,
             Command::ReplaceClip {
                 track,
                 clip,
