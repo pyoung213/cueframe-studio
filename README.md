@@ -206,3 +206,5 @@ Drag a panel edge to resize it. Double-click its divider to restore the default 
 Narration starts with one line. Choose a voice, write the line, generate and listen, then Place. The destination shows where it will land. Script opens the cast and multi-turn tools. Select a generated clip and choose Edit narration to replace it or Cancel edit to leave it unchanged.
 
 In Media, filter by type or search by name. Preview leaves the playhead alone. Drag the poster or name onto an empty compatible lane. Enter in Search adds the first match to Music or Video. Dropping files from Finder imports them into the library only.
+
+Select an audio track header or Track mix to open the lower rack. Compare dry affects monitoring only. Drag device titles or select one and use Alt+Left/Right. Bypass preserves the slot and its settings.

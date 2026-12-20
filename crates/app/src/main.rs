@@ -34,6 +34,7 @@ mod narration;
 mod new_voice;
 mod palette;
 mod peaks;
+mod rack;
 mod record;
 mod render;
 mod retake;
@@ -260,12 +261,13 @@ struct Studio {
     clip_details: bool,
     timing_open: bool,
     track_editor: Option<Uuid>,
+    pending_rack: Option<Uuid>,
     header_drag: Option<(Uuid, Option<Uuid>)>,
     rename: Option<(Uuid, String)>,
     adding_track: bool,
     solo: Option<Uuid>,
     /// The track inspector shows its preset's stage order.
-    chain_open: bool,
+    rack: rack::Rack,
     /// Dragging on the preview draws a focus: zoom in to it, or only highlight it.
     focus_tool: Option<FocusTool>,
     playhead: Micros,
@@ -380,12 +382,13 @@ enum Message {
     Mute(Uuid),
     TrackEffects(Uuid, Option<cueframe_core::Effects>),
     TrackDucking(Uuid, Option<f32>),
-    ToggleChain,
+    Rack(rack::Action),
     Solo(Uuid),
     TrackEditor(Option<Uuid>),
     HeaderPress(Uuid),
     HeaderOver(Option<Uuid>),
     HeaderRelease,
+    OpenRack(Uuid),
     HeaderCancel,
     RenameTrack(Uuid),
     TrackName(String),
@@ -512,11 +515,12 @@ impl Studio {
             clip_details: false,
             timing_open: false,
             track_editor: None,
+            pending_rack: None,
             header_drag: None,
             rename: None,
             adding_track: false,
             solo: None,
-            chain_open: false,
+            rack: rack::Rack::default(),
             focus_tool: None,
             playhead: 0,
             px_per_s: 40.0,
@@ -614,6 +618,14 @@ impl Studio {
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
+        if self.rack.dragging.is_some() {
+            subscriptions.push(iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                )) => Some(Message::Rack(rack::Action::Release)),
+                _ => None,
+            }));
+        }
         if self.library.dragging.is_some() {
             subscriptions.push(iced::event::listen_with(|event, status, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
@@ -690,9 +702,28 @@ impl Studio {
             // The agent dropped or promoted the draft under review.
             self.end_review();
         }
+        if matches!(
+            message,
+            Message::HeaderPress(_)
+                | Message::RenameTrack(_)
+                | Message::Timeline(_)
+                | Message::Page(_)
+                | Message::TrackEditor(_)
+                | Message::OpenProject(_)
+        ) {
+            self.pending_rack = None;
+        }
         let previous = self.selected;
         let revision = self.session.revision();
+        let rack_target = self.track_editor;
         let task = self.handle(message);
+        if rack_target != self.track_editor {
+            let dry = self.rack.dry.is_some();
+            self.rack = rack::Rack::default();
+            if dry {
+                self.restart();
+            }
+        }
         if self.session.revision() != revision {
             self.sound_check = None;
         }
@@ -899,6 +930,7 @@ impl Studio {
             }
             Message::HeaderPress(_)
             | Message::HeaderOver(_)
+            | Message::OpenRack(_)
             | Message::HeaderRelease
             | Message::HeaderCancel
             | Message::RenameTrack(_)
@@ -935,16 +967,8 @@ impl Studio {
             Message::TrackDucking(track, duck_db) => {
                 self.command(Command::Ducking { track, duck_db });
             }
-            Message::TrackEffects(track, effects) => {
-                if self
-                    .shown()
-                    .track(track)
-                    .is_ok_and(|lane| lane.effects != effects)
-                {
-                    self.command(Command::TrackEffects { track, effects });
-                }
-            }
-            Message::ToggleChain => self.chain_open = !self.chain_open,
+            Message::TrackEffects(track, effects) => self.set_effects(track, effects),
+            Message::Rack(action) => self.rack_action(action),
             Message::Mute(track) => {
                 if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
@@ -1517,7 +1541,15 @@ impl Studio {
                     *over = target;
                 }
             }
-            Message::HeaderRelease => self.release_header(),
+            Message::HeaderRelease => return self.release_header(),
+            Message::OpenRack(token) => {
+                if self.pending_rack == Some(token) {
+                    self.pending_rack = None;
+                    if let Some(id) = self.rack.pending.take() {
+                        self.selection(Message::TrackEditor(Some(id)));
+                    }
+                }
+            }
             Message::HeaderCancel => self.header_drag = None,
             Message::RenameTrack(id) => return self.rename_track(id),
             Message::TrackName(value) => {
@@ -1566,12 +1598,18 @@ impl Studio {
         }
     }
 
-    fn release_header(&mut self) {
+    fn release_header(&mut self) -> Task<Message> {
         let Some((track, Some(target))) = self.header_drag.take() else {
-            return;
+            return Task::none();
         };
         if track == target {
-            self.selection(Message::TrackEditor(Some(track)));
+            let token = Uuid::new_v4();
+            self.pending_rack = Some(token);
+            self.rack.pending = Some(track);
+            return Task::perform(
+                async { tokio::time::sleep(Duration::from_millis(320)).await },
+                move |()| Message::OpenRack(token),
+            );
         } else if let Some(index) = self
             .session
             .project()
@@ -1581,6 +1619,7 @@ impl Studio {
         {
             self.command(Command::ReorderTrack { track, index });
         }
+        Task::none()
     }
 
     fn resize_panel(&mut self, x: f32) {
@@ -1625,6 +1664,19 @@ impl Studio {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
+        if self.track_editor.is_some()
+            && modifiers.alt()
+            && matches!(
+                key.as_ref(),
+                Key::Named(Named::ArrowLeft | Named::ArrowRight)
+            )
+        {
+            self.rack_action(rack::Action::Shift(matches!(
+                key.as_ref(),
+                Key::Named(Named::ArrowRight)
+            )));
+            return Task::none();
+        }
         if matches!(key.as_ref(), Key::Named(Named::Tab)) {
             return if modifiers.shift() {
                 iced::widget::operation::focus_previous()
@@ -3543,9 +3595,7 @@ impl Studio {
                     self.clip_visible = Some(false);
                 }
                 self.drawing = None;
-                if self.track_editor != editor {
-                    self.chain_open = false;
-                }
+
                 self.story_pick = None;
                 self.adding_track = false;
                 self.track_editor = editor;
@@ -4092,7 +4142,13 @@ impl Studio {
         if self.playhead >= self.shown().duration_us() {
             self.playhead = 0;
         }
-        let mix = mixer::Mix::new(self.shown(), &self.audio, self.playhead, self.solo);
+        let mix = mixer::Mix::monitor(
+            self.shown(),
+            &self.audio,
+            self.playhead,
+            self.solo,
+            self.rack.dry.filter(|id| Some(*id) == self.track_editor),
+        );
         let from = self.playhead;
         let Some(speaker) = self.speaker() else {
             return;
@@ -4796,11 +4852,7 @@ impl Studio {
         let inspecting = self.review.is_some()
             || self.take.is_some()
             || self.adding_track
-            || self.track_editor.map_or(inspecting_clip, |id| {
-                self.shown()
-                    .track(id)
-                    .is_ok_and(|track| track.kind.media() == Media::Audio)
-            })
+            || (inspecting_clip && self.track_editor.is_none())
             || (self.scene.is_some() && self.track_editor.is_none());
         let shown = layout::panels(
             inspecting,
@@ -4852,7 +4904,7 @@ impl Studio {
         let main = main
             .push(container(self.transport()).padding([8, 16]))
             .push(self.timeline());
-        main.into()
+        main.extend(self.rack_view()).into()
     }
 
     fn preview_view(&self) -> Element<'_, Message> {
@@ -5087,14 +5139,6 @@ impl Studio {
                     ))
                 },
             )
-        } else if let Some(id) = self.track_editor
-            && let Ok(track) = self.session.project().track(id)
-        {
-            column![track_panel(
-                track,
-                self.chain_open,
-                self.selected.is_some_and(|at| at.track == id)
-            )]
         } else if let Some((track, clip)) = self.selected.and_then(|s| self.clip(s)) {
             let mut parts = column![].spacing(14);
             if let Some((at, word)) = self.story_pick.filter(|p| self.selected == Some(p.0))
@@ -6024,75 +6068,6 @@ impl Studio {
     }
 }
 
-fn track_panel(
-    track: &cueframe_core::Track,
-    chain_open: bool,
-    selected: bool,
-) -> Element<'_, Message> {
-    let id = track.id;
-    let header = row![
-        container(style::heading(format!("{} · Track mix", track.name))).width(Length::Fill),
-        Icon::Close.tool("Close inspector", Message::TrackEditor(None))
-    ]
-    .align_y(Alignment::Center);
-    let mut panel = column![
-        header,
-        setting(
-            "Track volume",
-            format!("{:+.1} dB", track.gain_db),
-            slider(-24.0..=12.0, track.gain_db, move |v| {
-                Message::Adjust(Adjust::TrackGain(id, v))
-            })
-            .step(0.5_f32)
-            .on_release(Message::AdjustDone)
-            .into(),
-        ),
-    ]
-    .spacing(8);
-    let voice_track = matches!(track.kind, TrackKind::Narration | TrackKind::Recording);
-    if track.kind.media() == Media::Audio {
-        panel = panel.push(sound_choice(track, chain_open));
-        if matches!(track.kind, TrackKind::Music) {
-            panel = panel.push(ducking(track));
-        }
-    }
-    if voice_track {
-        let label: Element<'_, Message> = if selected {
-            button(
-                row![Icon::Curve.view(timeline::CURVE), text("De-esser").size(12)]
-                    .spacing(5)
-                    .align_y(Alignment::Center),
-            )
-            .padding(3)
-            .style(style::nav(false))
-            .on_press(Message::Automate(Parameter::DeEss))
-            .into()
-        } else {
-            style::label("De-esser")
-        };
-        panel = panel.push(
-            row![
-                label,
-                slider(0.0..=1.0, track.de_ess, move |amount| {
-                    Message::Adjust(Adjust::DeEss(id, amount))
-                })
-                .step(0.01_f32)
-                .on_release(Message::AdjustDone),
-                text(format!("{:.0}%", track.de_ess * 100.0))
-                    .size(12)
-                    .width(36)
-                    .align_x(Alignment::End)
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
-    }
-    if voice_track {
-        panel = panel.push(tone_controls(track, selected));
-    }
-    container(panel).padding(12).style(style::card).into()
-}
-
 fn tone_controls(track: &cueframe_core::Track, selected: bool) -> Element<'_, Message> {
     let id = track.id;
     let tone = track.active_tone();
@@ -6711,7 +6686,7 @@ fn ducking(track: &cueframe_core::Track) -> Element<'_, Message> {
 }
 
 fn sound_presets(track: &cueframe_core::Track) -> Element<'_, Message> {
-    use cueframe_core::{Effects, Preset, Stage};
+    use cueframe_core::{Effects, Preset};
     let id = track.id;
     let plain = if matches!(track.kind, TrackKind::Music) {
         "No effects"
@@ -6732,15 +6707,16 @@ fn sound_presets(track: &cueframe_core::Track) -> Element<'_, Message> {
         {
             continue;
         }
-        let order = track
+        let mut effects = track
             .effects
-            .as_ref()
-            .map_or_else(|| Stage::ALL.to_vec(), |e| e.order.clone());
+            .clone()
+            .unwrap_or_else(|| Effects::new(preset));
+        effects.preset = preset;
         choices = choices.push(
             button(text(preset.name()).size(12))
                 .padding([5, 9])
                 .style(style::nav(current == Some(preset)))
-                .on_press(Message::TrackEffects(id, Some(Effects { preset, order }))),
+                .on_press(Message::TrackEffects(id, Some(effects))),
         );
     }
     container(choices.wrap().vertical_spacing(4))
@@ -6752,88 +6728,6 @@ fn sound_presets(track: &cueframe_core::Track) -> Element<'_, Message> {
             ..Default::default()
         })
         .into()
-}
-
-fn sound_choice(track: &cueframe_core::Track, chain_open: bool) -> Element<'_, Message> {
-    use cueframe_core::{Effects, Stage};
-    let id = track.id;
-    let mut heading = row![
-        text("Preset")
-            .size(12)
-            .color(style::MUTED)
-            .width(Length::Fill)
-    ]
-    .align_y(Alignment::Center);
-    if track.effects.is_some() {
-        heading = heading.push(
-            button(
-                text(if chain_open {
-                    "Hide chain"
-                } else {
-                    "Chain order"
-                })
-                .size(12),
-            )
-            .padding([2, 5])
-            .style(style::nav(chain_open))
-            .on_press(Message::ToggleChain),
-        );
-    }
-    let mut part = column![heading, sound_presets(track)].spacing(4);
-    let Some(effects) = &track.effects else {
-        return part.into();
-    };
-    if chain_open {
-        let off = Stage::ALL
-            .into_iter()
-            .filter(|s| !effects.order.contains(s));
-        for stage in effects.order.iter().copied().chain(off) {
-            let at = effects.order.iter().position(|s| *s == stage);
-            let with = |order: Vec<Stage>| {
-                Message::TrackEffects(
-                    id,
-                    Some(Effects {
-                        preset: effects.preset,
-                        order,
-                    }),
-                )
-            };
-            let toggle = {
-                let mut order = effects.order.clone();
-                match at {
-                    Some(i) => {
-                        order.remove(i);
-                    }
-                    None => order.push(stage),
-                }
-                (!order.is_empty()).then(|| with(order))
-            };
-            let earlier = at.filter(|i| *i > 0).map(|i| {
-                let mut order = effects.order.clone();
-                order.swap(i, i - 1);
-                with(order)
-            });
-            part = part.push(
-                row![
-                    text(at.map_or("–".to_owned(), |i| format!("{}", i + 1)))
-                        .size(12)
-                        .width(18),
-                    text(stage.name()).size(12).width(Length::Fill),
-                    button(text("Earlier").size(11))
-                        .padding([2, 8])
-                        .style(style::ghost)
-                        .on_press_maybe(earlier),
-                    button(text(if at.is_some() { "On" } else { "Off" }).size(11))
-                        .padding([2, 8])
-                        .style(style::chip(at.is_some()))
-                        .on_press_maybe(toggle),
-                ]
-                .spacing(6)
-                .align_y(Alignment::Center),
-            );
-        }
-    }
-    part.into()
 }
 
 fn setting<'a>(

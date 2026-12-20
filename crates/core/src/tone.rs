@@ -102,6 +102,8 @@ impl Stage {
 pub struct Effects {
     pub preset: Preset,
     pub order: Vec<Stage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bypassed: Vec<Stage>,
 }
 
 impl Effects {
@@ -110,10 +112,50 @@ impl Effects {
         Self {
             preset,
             order: Stage::ALL.to_vec(),
+            bypassed: Vec::new(),
+        }
+    }
+
+    pub fn all_stages(&self) -> Vec<Stage> {
+        self.order
+            .iter()
+            .copied()
+            .chain(
+                Stage::ALL
+                    .into_iter()
+                    .filter(|stage| !self.order.contains(stage)),
+            )
+            .collect()
+    }
+    pub fn enabled(&self, stage: Stage) -> bool {
+        self.order.contains(&stage) && !self.bypassed.contains(&stage)
+    }
+    pub fn toggle(&mut self, stage: Stage) {
+        if self.enabled(stage) {
+            self.bypassed.push(stage);
+        } else if self.order.contains(&stage) {
+            self.bypassed.retain(|item| *item != stage);
+        } else {
+            self.order.push(stage);
+        }
+    }
+    pub fn move_stage(&mut self, stage: Stage, to: usize) {
+        if let Some(index) = self.order.iter().position(|item| *item == stage)
+            && to < self.order.len()
+        {
+            self.order.remove(index);
+            self.order.insert(to, stage);
         }
     }
 
     pub fn validate(&self) -> Result<(), EditError> {
+        if self.bypassed.iter().enumerate().any(|(index, item)| {
+            !self.order.contains(item) || self.bypassed[..index].contains(item)
+        }) {
+            return Err(EditError::Invalid(
+                "Only installed devices can be bypassed once.".into(),
+            ));
+        }
         let unique = self
             .order
             .iter()

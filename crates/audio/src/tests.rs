@@ -272,6 +272,7 @@ fn every_preset_in_every_order_builds_and_keeps_speech_under_its_ceiling() {
     for preset in Preset::ALL {
         for order in &orders {
             let effects = Effects {
+                bypassed: Vec::new(),
                 preset,
                 order: order.clone(),
             };
@@ -286,11 +287,13 @@ fn every_preset_in_every_order_builds_and_keeps_speech_under_its_ceiling() {
         }
     }
     let twice = Effects {
+        bypassed: Vec::new(),
         preset: Preset::Clean,
         order: vec![Stage::Limiter, Stage::Limiter],
     };
     assert!(crate::tone::preset_chain(&twice).is_err());
     let none = Effects {
+        bypassed: Vec::new(),
         preset: Preset::Clean,
         order: vec![],
     };

@@ -150,6 +150,16 @@ fn the_editor_looks_as_reviewed() {
     let line = desk.lane_point(1, 14 * S, 30.0);
     desk.click_at(line);
     check("selected-line", &mut desk, 1.0);
+    let mut mixing = Desk::new(finished_cut(), laptop);
+    let voice = mixing.studio.session.project().tracks[1].id;
+    mixing.apply(vec![
+        Message::TrackEditor(Some(voice)),
+        Message::TrackEffects(
+            voice,
+            Some(cueframe_core::Effects::new(cueframe_core::Preset::Podcast)),
+        ),
+    ]);
+    check("voice-rack", &mut mixing, 1.0);
     desk.click("Automation");
     check("automation-2x", &mut desk, 2.0);
 

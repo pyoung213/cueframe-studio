@@ -219,6 +219,15 @@ pub struct Mix {
 impl Mix {
     /// A mix of `project` from `from_us` on. Clips whose sound is not loaded are silent.
     pub fn new(project: &Project, audio: &Audio, from_us: Micros, solo: Option<Uuid>) -> Self {
+        Self::monitor(project, audio, from_us, solo, None)
+    }
+    pub fn monitor(
+        project: &Project,
+        audio: &Audio,
+        from_us: Micros,
+        solo: Option<Uuid>,
+        dry: Option<Uuid>,
+    ) -> Self {
         let windows: Vec<_> = project
             .transitions()
             .into_iter()
@@ -269,22 +278,28 @@ impl Mix {
                         })
                     })
                     .collect();
+                let wet = dry != Some(track.id);
                 TrackMix {
                     defaults: VoiceControls {
                         tone: track.active_tone(),
                         de_ess: track.de_ess,
                     },
                     automate_tone,
-                    deesser: (track.de_ess > 0.0
-                        || (track.parameters().contains(&Parameter::DeEss)
-                            && track
-                                .clips
-                                .iter()
-                                .any(|clip| clip.curves.contains_key(&Parameter::DeEss))))
+                    deesser: (wet
+                        && (track.de_ess > 0.0
+                            || (track.parameters().contains(&Parameter::DeEss)
+                                && track
+                                    .clips
+                                    .iter()
+                                    .any(|clip| clip.curves.contains_key(&Parameter::DeEss)))))
                     .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
                     gain: gain(track.gain_db),
-                    tone_chain: tone_chain(track, automate_tone),
-                    preset,
+                    tone_chain: if wet {
+                        tone_chain(track, automate_tone)
+                    } else {
+                        None
+                    },
+                    preset: if wet { preset } else { None },
                     clips,
                     keys: track.keys_ducking(),
                     duck_db: track.duck_db,
@@ -868,6 +883,28 @@ mod tests {
         let full = render(&project, &audio, 0);
         assert!((full.last().unwrap()[0] - 0.5).abs() < 0.001);
         assert_eq!(project, original);
+    }
+
+    #[test]
+    fn persisted_bypass_and_monitor_comparison_are_independent() {
+        use cueframe_core::{Effects, Preset, Stage};
+        let (mut project, audio) = project_with_music(6., 0);
+        let music = project.tracks[2].id;
+        let dry = render(&project, &audio, 0);
+        let mut settings = Effects::new(Preset::MusicBed);
+        project.tracks[2].effects = Some(settings.clone());
+        let wet = render(&project, &audio, 0);
+        assert_ne!(wet, dry);
+        let mut monitor = Mix::monitor(&project, &audio, 0, None, Some(music));
+        let mut samples = vec![[0.; 2]; BLOCK];
+        let n = monitor.next_block(&mut samples);
+        assert_eq!(&samples[..n], &dry[..n]);
+        assert_eq!(render(&project, &audio, 0), wet);
+        for stage in Stage::ALL {
+            settings.toggle(stage);
+        }
+        project.tracks[2].effects = Some(settings);
+        assert_eq!(render(&project, &audio, 0), dry);
     }
 
     #[test]

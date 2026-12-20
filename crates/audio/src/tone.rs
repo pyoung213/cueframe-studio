@@ -194,6 +194,7 @@ pub fn preset_chain(effects: &Effects) -> Result<ChainSpec, ChainError> {
     let slots = effects
         .order
         .iter()
+        .filter(|stage| effects.enabled(**stage))
         .map(|stage| match stage {
             Stage::Cleanup => Effect::Cleanup { dc_block: true },
             Stage::Equalizer => Effect::Equalizer {

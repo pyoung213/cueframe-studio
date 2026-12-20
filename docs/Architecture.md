@@ -922,3 +922,5 @@ Story, Media, Narration and inspector widths persist locally in .panels.json out
 One-line and script authoring share the narration draft. Single takes resolve a speaker from the selected voice, while Script enables role overrides. Placement previews occupied lanes and keeps the original clip identity on replacement.
 
 The Media browser uses shared PCM, cached peaks and bounded poster decoding. Preview has its own cursor. Picker and file-drop imports share a background path with per-file results keyed by session opening. Timeline drops resolve a lane and time, then place linked footage in a single session edit.
+
+Preset order and bypass are independent. Absent bypass lists preserve older projects. Rack edits preflight a chain before the session command. Monitor comparison omits the selected track’s de-esser, tone and preset while retaining level and ducking. Offline delivery always uses stored settings.
