@@ -14,6 +14,7 @@ pub enum Command {
         selection: Box<crate::retake::Sentence>,
         asset: Box<crate::Asset>,
         script: Performance,
+        direction: crate::Direction,
         voice: String,
         timing: crate::TurnTiming,
     },
@@ -25,6 +26,14 @@ pub enum Command {
     SetTurnGap {
         turn: Uuid,
         gap_us: i64,
+    },
+    /// Replaces the project's pronunciation list. Takes already made keep their sound.
+    SetPronunciations {
+        pronunciations: Vec<crate::Pronunciation>,
+    },
+    /// Sets how lines are delivered unless they or their speaker say otherwise.
+    SetDelivery {
+        delivery: crate::Delivery,
     },
     ReorderTurn {
         turn: Uuid,
@@ -743,6 +752,10 @@ impl Project {
                 performance,
             } => self.edit_turn(turn, speaker_id, performance)?,
             Command::SetTurnGap { turn, gap_us } => self.set_turn_gap(turn, gap_us)?,
+            Command::SetPronunciations { pronunciations } => {
+                self.set_pronunciations(pronunciations)?;
+            }
+            Command::SetDelivery { delivery } => self.set_delivery(delivery)?,
             Command::RenderTurn {
                 turn,
                 asset,
@@ -956,9 +969,11 @@ impl Project {
                 selection,
                 asset,
                 script,
+                direction,
                 voice,
                 timing,
             } => {
+                let script = (script, direction);
                 let at = self.replace_sentence(&selection, *asset, script, voice, timing)?;
                 result.created.push(at.clip);
             }

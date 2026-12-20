@@ -2,13 +2,15 @@
 //! between them, and the emotion and pitch of each stretch. Compiles into the takes a
 //! particular voice engine can actually perform, and reports anything it cannot.
 
-use crate::EditError;
+use crate::{Delivery, EditError};
 use serde::{Deserialize, Serialize};
 
 pub const MAX_TEXT_CHARS: usize = 10_000;
 pub const MAX_PARTS: usize = 500;
 pub const PITCH_RANGE: std::ops::RangeInclusive<f32> = -6.0..=6.0;
 pub const PAUSE_MS: std::ops::RangeInclusive<u32> = 50..=5_000;
+/// What an engine that takes no prose calls unsupported in a delivery.
+pub const INSTRUCTION: &str = "written direction";
 /// A breath an engine cannot voice becomes a gap this long.
 pub const BREATH_GAP_MS: u32 = 350;
 
@@ -109,6 +111,9 @@ pub enum Part {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Performance {
     pub parts: Vec<Part>,
+    /// This line's own delivery, in place of its speaker's and the project's. Schema 32.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<Delivery>,
 }
 
 /// What an engine can perform, from Voicebox's engine capabilities.
@@ -160,6 +165,7 @@ impl Performance {
                 text: text.to_owned(),
                 style: Style::default(),
             }],
+            delivery: None,
         };
         performance.normalize();
         performance
@@ -187,6 +193,9 @@ impl Performance {
         let chars = self.text_chars();
         if chars == 0 || chars > MAX_TEXT_CHARS {
             return invalid("A line needs some words, up to 10,000 characters.");
+        }
+        if let Some(delivery) = &self.delivery {
+            delivery.validate()?;
         }
         for part in &self.parts {
             match part {
@@ -283,7 +292,7 @@ impl Performance {
     }
 
     /// Merges neighbouring text of one style and drops empty text.
-    fn normalize(&mut self) {
+    pub(crate) fn normalize(&mut self) {
         let mut parts: Vec<Part> = Vec::with_capacity(self.parts.len());
         for part in self.parts.drain(..) {
             match (parts.last_mut(), part) {
@@ -305,13 +314,23 @@ impl Performance {
     pub fn compile(&self, abilities: &Abilities) -> Result<Compiled, EditError> {
         self.validate()?;
         let mut out = Compiled::default();
+        let base = self.delivery.clone().unwrap_or_default();
+        let direction = base.instruction.trim();
+        if !direction.is_empty() && !abilities.instruct {
+            note(&mut out, INSTRUCTION);
+        }
         let mut buffer: Option<(String, Style)> = None;
         let flush = |buffer: &mut Option<(String, Style)>, out: &mut Compiled| {
             if let Some((text, style)) = buffer.take().filter(|(text, _)| !text.trim().is_empty()) {
                 let mut text = text.trim().to_owned();
                 let mut instruct = None;
                 if abilities.instruct {
-                    instruct = style.emotion.instruction().map(str::to_owned);
+                    let said: Vec<&str> = (!direction.is_empty())
+                        .then_some(direction)
+                        .into_iter()
+                        .chain(style.emotion.instruction())
+                        .collect();
+                    instruct = (!said.is_empty()).then(|| said.join(" "));
                 } else if let Some(tag) = style.emotion.tag().filter(|t| abilities.performs(t)) {
                     text = format!("[{tag}] {text}");
                 } else if style.emotion != Emotion::Neutral {
@@ -327,6 +346,7 @@ impl Performance {
         for part in &self.parts {
             match *part {
                 Part::Text { ref text, style } => {
+                    let style = base.under(style);
                     if buffer
                         .as_ref()
                         .is_some_and(|(_, current)| *current != style)
@@ -347,8 +367,8 @@ impl Performance {
                 Part::Cue { cue } => {
                     let tag = cue.tag().expect("only pauses lack a tag");
                     if abilities.performs(tag) {
-                        let (text, _) =
-                            buffer.get_or_insert_with(|| (String::new(), Style::default()));
+                        let (text, _) = buffer
+                            .get_or_insert_with(|| (String::new(), base.under(Style::default())));
                         if !text.is_empty() && !text.ends_with(' ') {
                             text.push(' ');
                         }

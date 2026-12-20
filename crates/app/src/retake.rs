@@ -1,5 +1,5 @@
 use crate::{Message, Page, Studio, mixer, store, timeline::ClipRef};
-use cueframe_core::{ClipAt, Performance, TurnTiming};
+use cueframe_core::{ClipAt, Direction, Performance, TurnTiming};
 use iced::Task;
 use rodio::Source;
 use std::{sync::Arc, time::Duration};
@@ -42,7 +42,7 @@ impl Studio {
     pub(super) fn sentence_take(
         &mut self,
         bytes: &[u8],
-        script: Performance,
+        script: (Performance, Direction),
         voice: String,
         timing: TurnTiming,
         preview: bool,

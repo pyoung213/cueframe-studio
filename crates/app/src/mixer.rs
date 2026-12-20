@@ -1768,7 +1768,10 @@ mod tests {
             .replace_sentence(
                 &selection.fit(S),
                 asset,
-                cueframe_core::Performance::from_text("Look north."),
+                (
+                    cueframe_core::Performance::from_text("Look north."),
+                    cueframe_core::Direction::default(),
+                ),
                 "Ryan".into(),
                 cueframe_core::TurnTiming::Keep,
             )

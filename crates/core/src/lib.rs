@@ -10,8 +10,10 @@ pub mod camera;
 pub mod captions;
 pub mod capture;
 mod direct;
+pub mod direction;
 pub mod dub;
 pub use direct::Suggested;
+pub use direction::{Delivery, Direction, Pronunciation};
 mod fit;
 pub use fit::FitPlan;
 mod cast;
@@ -49,7 +51,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 31;
+pub const SCHEMA_VERSION: u32 = 32;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -213,6 +215,9 @@ pub struct Clip {
     /// How a narration clip is performed. Only narration clips carry one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub performance: Option<Performance>,
+    /// What the project added when this take was spoken. Schema 32.
+    #[serde(default, skip_serializing_if = "Direction::is_empty")]
+    pub direction: Direction,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub voice_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -313,6 +318,7 @@ impl Clip {
             fade_in_us: 0,
             fade_out_us: 0,
             performance: None,
+            direction: Direction::default(),
             voice_id: None,
             speaker_id: None,
             turn_id: None,
@@ -567,6 +573,12 @@ pub struct Project {
     /// The language of a dubbed cut, such as "es" or "pt-BR". Schema 23.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dub: Option<String>,
+    /// How names and terms are said, wherever they are written. Schema 32.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pronunciations: Vec<Pronunciation>,
+    /// How lines are delivered unless they or their speaker say otherwise. Schema 32.
+    #[serde(default, skip_serializing_if = "Delivery::is_plain")]
+    pub delivery: Delivery,
 }
 
 impl Project {
@@ -592,6 +604,8 @@ impl Project {
             brand: brand::Brand::default(),
             aspect: reframe::Aspect::Landscape,
             dub: None,
+            pronunciations: Vec::new(),
+            delivery: Delivery::default(),
         }
     }
 
@@ -783,6 +797,7 @@ impl Project {
             return invalid("A project holds up to 64 tracks.");
         }
         self.validate_cast()?;
+        self.validate_direction()?;
         self.validate_scenes()?;
         self.validate_alignments()?;
         self.validate_captions()?;
@@ -861,7 +876,8 @@ impl Project {
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
         // styles, 21 output shapes, 22 script links, 27 crossfades, 28 bypassed curves, 29 device settings,
-        // 30 reverb and delay and 31 noise and breath reduction; older projects have none of them.
+        // 30 reverb and delay, 31 noise and breath reduction and 32 pronunciations and deliveries;
+        // older projects have none of them.
         if header.schema_version == 25 {
             for track in &mut project.tracks {
                 if track.effects.is_some() {

@@ -102,6 +102,10 @@ Show pending, generating, failed and ready status per turn. Keep playable takes 
 
 After Dark rebuilt with made-up footage and music and real Ryan takes, driven through the editor's own controls: [the script just spoken at 1280 × 800](walkthrough-laptop.png) and [the delivered cut at 1920 × 1080](walkthrough-desktop.png).
 
+## How it's said, 2026-12-20
+
+[The delivery and pronunciation panel](../../crates/app/screens/how-its-said.png) with a voice that can't take written direction, from the app's reviewed screens. It takes the editor's place in Narration while open.
+
 ## Earlier references
 
 The [original concept prompts](concept-prompts.md) and accompanying PNGs remain historical visual references. Prefer the linked issue's acceptance criteria when it differs from a study.

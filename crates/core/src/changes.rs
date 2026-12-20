@@ -308,7 +308,10 @@ fn settings_changed(name: &str, was: &Clip, now: &Clip) -> Option<String> {
     if was.join.map(|join| join.fade) != now.join.map(|join| join.fade) {
         what.push("crossfade".to_owned());
     }
-    if was.performance != now.performance || was.voice_id != now.voice_id {
+    if was.performance != now.performance
+        || was.direction != now.direction
+        || was.voice_id != now.voice_id
+    {
         what.push("narration".to_owned());
     }
     if was.label != now.label || was.color != now.color {
@@ -479,6 +482,15 @@ fn project_changes(before: &Project, after: &Project) -> Vec<(Change, bool)> {
         && let Some(language) = &after.dub
     {
         what.push(format!("Made the cut a {language} dub"));
+    }
+    if before.pronunciations != after.pronunciations {
+        what.push("Changed the pronunciation list".to_owned());
+    }
+    if before.delivery != after.delivery {
+        what.push(format!(
+            "Changed the narration delivery to {}",
+            after.delivery.name().to_lowercase()
+        ));
     }
     if before.caption_corrections != after.caption_corrections {
         what.push("Corrected caption wording".to_owned());

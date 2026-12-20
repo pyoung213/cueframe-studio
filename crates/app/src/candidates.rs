@@ -1,5 +1,7 @@
 use crate::{ClipRef, Message, Page, Studio, media, mixer, store, style};
-use cueframe_core::{Asset, Clip, ClipAt, Performance, Project, TurnTiming, retake::Sentence};
+use cueframe_core::{
+    Asset, Clip, ClipAt, Direction, Performance, Project, TurnTiming, retake::Sentence,
+};
 use iced::Element;
 use iced::widget::{button, column, row, scrollable, text};
 use serde::{Deserialize, Serialize};
@@ -16,6 +18,8 @@ pub struct Candidate {
     target: ClipAt,
     original: Clip,
     script: Performance,
+    #[serde(default)]
+    direction: Direction,
     voice: String,
     asset: Asset,
 }
@@ -44,7 +48,7 @@ impl Candidate {
             .replace_sentence(
                 &target,
                 self.asset.clone(),
-                self.script.clone(),
+                (self.script.clone(), self.direction.clone()),
                 self.voice.clone(),
                 timing,
             )
@@ -164,7 +168,7 @@ impl Studio {
         let Some(original) = self.bank.original.clone() else {
             return Ok(());
         };
-        let Some((script, voice)) = self.narration.generated() else {
+        let Some(((script, direction), voice)) = self.narration.generated() else {
             return Ok(());
         };
         let name = format!("Take {} · {}", self.bank.items.len() + 1, voice.name);
@@ -179,6 +183,7 @@ impl Studio {
             },
             original,
             script,
+            direction,
             voice: voice.id,
             asset,
         };
@@ -328,6 +333,7 @@ mod tests {
                 },
                 original: original.clone(),
                 script: Performance::from_text("New line."),
+                direction: Direction::default(),
                 voice: "Ryan".into(),
                 asset,
             }

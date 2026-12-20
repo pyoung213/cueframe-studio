@@ -229,7 +229,14 @@ pub async fn unsupported(voice: Profile, performance: Performance) -> Result<Vec
     #[derive(Deserialize)]
     struct Compiled {
         unsupported: Vec<String>,
+        takes: Vec<Value>,
     }
+    let direction = performance
+        .delivery
+        .as_ref()
+        .map_or_else(String::new, |delivery| {
+            delivery.instruction.trim().to_owned()
+        });
     let body =
         json!({"profile_id": voice.id, "language": voice.language, "performance": performance});
     let request = reqwest::Client::new()
@@ -240,7 +247,21 @@ pub async fn unsupported(voice: Profile, performance: Performance) -> Result<Vec
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(compiled.unsupported)
+    Ok(left_out(compiled.unsupported, &compiled.takes, &direction))
+}
+
+/// What the engine says it leaves out. A `cueframe` tool built before deliveries passes over
+/// written direction in silence, so it counts as followed only when it is in a take.
+fn left_out(mut unsupported: Vec<String>, takes: &[Value], direction: &str) -> Vec<String> {
+    let name = cueframe_core::performance::INSTRUCTION;
+    let follows = takes
+        .iter()
+        .filter_map(|take| take["instruct"].as_str())
+        .any(|instruct| instruct.contains(direction));
+    if !direction.is_empty() && !follows && !unsupported.iter().any(|u| u == name) {
+        unsupported.push(name.to_owned());
+    }
+    unsupported
 }
 
 /// Queues the narration and returns its generation id. The take comes back clean; the
@@ -622,4 +643,18 @@ pub async fn wait_audio(id: String) -> Result<Vec<u8>, String> {
             _ => {}
         }
     }
+}
+
+#[test]
+fn written_direction_counts_only_when_a_take_carries_it() {
+    let takes = |instruct: &str| [json!({ "kind": "speak", "instruct": instruct })];
+    let asked = "Teach clearly.";
+    let name = cueframe_core::performance::INSTRUCTION;
+    let followed = takes("Teach clearly. Speak in a calm, relaxed tone.");
+    assert_eq!(left_out(vec![], &followed, asked), [] as [String; 0]);
+    // An older tool performs the feeling and says nothing of the rest.
+    let passed_over = takes("Speak in a calm, relaxed tone.");
+    assert_eq!(left_out(vec![], &passed_over, asked), [name]);
+    assert_eq!(left_out(vec![name.into()], &passed_over, asked), [name]);
+    assert_eq!(left_out(vec![], &passed_over, ""), [] as [String; 0]);
 }

@@ -27,6 +27,7 @@ mod desktop_screens;
 mod desktop_tests;
 mod devices;
 mod dialogue;
+mod direction;
 #[cfg(test)]
 mod editor_tests;
 mod engine;
@@ -1288,8 +1289,7 @@ impl Studio {
                     .iter()
                     .flat_map(|t| &t.clips)
                     .find(|c| c.asset_id == asset)
-                    .and_then(|c| c.performance.as_ref())
-                    .map(cueframe_core::Performance::plain_text);
+                    .and_then(|c| Some((c.performance.clone()?, c.direction.clone())));
                 self.timing_words = Some(asset);
                 self.words_problem = None;
                 self.stop_words = std::sync::Arc::default();
@@ -4338,7 +4338,12 @@ impl Studio {
     }
 
     fn narration_result(&mut self, id: Uuid, message: narration::Message) -> Task<Message> {
-        if id == self.narration.request {
+        // These name the request or voice they answer for themselves.
+        let named = matches!(
+            message,
+            narration::Message::Directing(_) | narration::Message::Limits(_)
+        );
+        if id == self.narration.request || named {
             return self.handle(Message::Narration(message));
         }
         if let narration::Message::Queued(Ok(job)) = message {
@@ -4347,6 +4352,19 @@ impl Studio {
             });
         }
         Task::none()
+    }
+
+    /// Changes the project's delivery or pronunciations.
+    fn direct(&mut self, command: Command) {
+        let delivery = matches!(command, Command::SetDelivery { .. });
+        if self.command(command).is_some() {
+            let panel = &mut self.narration.direction;
+            if delivery {
+                panel.delivered();
+            } else {
+                panel.listed(self.session.project());
+            }
+        }
     }
 
     fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
@@ -4384,11 +4402,12 @@ impl Studio {
             && self.narration.sentence.is_none();
         let gone = message.lost_engine();
         let waited = self.narration.waiting();
-        let (task, event) = self.narration.update(message);
+        let (task, event) = self.narration.update(message, self.session.project());
         if waited && !self.narration.waiting() {
             self.tell_take();
         }
         match event {
+            Some(narration::Event::Command(command)) => self.direct(command),
             Some(narration::Event::SaveTurn) => {
                 let narration = &mut self.narration;
                 match self
@@ -4561,7 +4580,7 @@ impl Studio {
     fn place_take(
         &mut self,
         audio: &[u8],
-        performance: cueframe_core::Performance,
+        (performance, direction): (cueframe_core::Performance, cueframe_core::Direction),
         voice: &engine::Profile,
     ) {
         if self.bank.active() && self.narration.target.is_some() {
@@ -4591,6 +4610,7 @@ impl Studio {
         let path = store::media_path(self.session.dir(), &asset);
         let mut take = Clip::new(id, self.playhead, 0, asset.duration_us.unwrap_or_default());
         take.performance = Some(performance);
+        take.direction = direction;
         take.voice_id = Some(voice.id.clone());
         let placed = self.edit(|project| {
             project.add_asset(asset)?;
@@ -6299,6 +6319,9 @@ impl Studio {
             parts = parts
                 .push(style::label("Full take"))
                 .push(text(performance.plain_text()).size(15));
+        }
+        if self.shown().outdated(clip) {
+            parts = parts.push(style::label(direction::OUTDATED));
         }
         let mut actions = row![
             button(text("Play clip").size(13))

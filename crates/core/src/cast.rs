@@ -394,6 +394,7 @@ impl Project {
         let mut take = crate::Clip::new(asset.id, start, 0, asset.duration_us.unwrap_or_default());
         take.turn_id = Some(turn_id);
         take.speaker_id = Some(turn.speaker_id);
+        take.direction = self.direction(&turn.performance, take.speaker_id);
         take.performance = Some(turn.performance.clone());
         take.voice_id = Some(voice_id);
         next.add_asset(asset)?;

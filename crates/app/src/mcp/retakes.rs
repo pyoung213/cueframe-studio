@@ -6,7 +6,9 @@ use crate::{
     session::{Access, Actor, Session},
     store,
 };
-use cueframe_core::{ClipAt, Command, Performance, Project, TurnTiming, retake::Sentence};
+use cueframe_core::{
+    ClipAt, Command, Direction, Performance, Project, TurnTiming, retake::Sentence,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -99,6 +101,7 @@ pub struct Request {
     revision: u64,
     selection: Sentence,
     performance: Performance,
+    direction: Direction,
     voice: String,
     timing: TurnTiming,
     progress: Arc<Progress>,
@@ -110,6 +113,7 @@ pub struct RenderedSentence {
     revision: u64,
     selection: Sentence,
     performance: Performance,
+    direction: Direction,
     voice: String,
     timing: TurnTiming,
     audio: Vec<u8>,
@@ -127,19 +131,21 @@ impl Request {
             return Err("Canceled.".into());
         }
         self.progress.set(0.1);
-        let (audio, unsupported) = crate::audition::render(profile, self.performance.clone())
-            .await
-            .map_err(|error| match error {
-                engine::GenerateError::Failed(error) => error,
-                engine::GenerateError::Missing(model) => {
-                    format!("Download {} in Narration first.", model.display_name)
-                }
-            })?;
+        let (audio, unsupported) =
+            crate::audition::render(profile, self.direction.sent(&self.performance))
+                .await
+                .map_err(|error| match error {
+                    engine::GenerateError::Failed(error) => error,
+                    engine::GenerateError::Missing(model) => {
+                        format!("Download {} in Narration first.", model.display_name)
+                    }
+                })?;
         Ok(Box::new(RenderedSentence {
             draft: self.draft,
             revision: self.revision,
             selection: self.selection,
             performance: self.performance,
+            direction: self.direction,
             voice: self.voice,
             timing: self.timing,
             audio,
@@ -217,6 +223,14 @@ impl Agents {
             Some("ripple") => TurnTiming::Ripple,
             _ => return Err(ToolError("Choose keep or ripple.".into())),
         };
+        let speaker = current
+            .project
+            .tracks
+            .iter()
+            .flat_map(|lane| &lane.clips)
+            .find(|clip| clip.id == selection.at.clip)
+            .and_then(|clip| clip.speaker_id);
+        let direction = current.project.direction(&performance, speaker);
         let (job, _) = self
             .jobs
             .start("retake_sentence", None, session.project().id);
@@ -225,6 +239,7 @@ impl Agents {
             draft,
             revision,
             selection,
+            direction,
             performance,
             voice,
             timing,
@@ -252,7 +267,7 @@ impl Agents {
             let media=asset.id;
             let start=take.selection.start_us;
             let end=start+pcm.duration_us();
-            let command=Command::RenderSentence{selection:Box::new(take.selection),asset:Box::new(asset),script:take.performance,voice:take.voice,timing:take.timing};
+            let command=Command::RenderSentence{selection:Box::new(take.selection),asset:Box::new(asset),script:take.performance,direction:take.direction,voice:take.voice,timing:take.timing};
             session.edit_draft(Actor::Agent,take.draft,Some(take.revision),vec![command]).map_err(|e|{let _=std::fs::remove_file(path);e.to_string()})?;
             audio.insert(media,Arc::new(pcm));
             Ok(json!({"draft":take.draft,"draft_revision":take.revision+1,"start_us":start,"end_us":end,"unsupported":take.unsupported}))
@@ -332,6 +347,7 @@ mod tests {
             revision: 1,
             selection: request.selection,
             performance: request.performance,
+            direction: request.direction,
             voice: request.voice,
             timing: request.timing,
             audio: Recording {

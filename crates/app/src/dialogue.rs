@@ -2,7 +2,7 @@ use crate::{
     engine::{self, GenerateError, Profile},
     style,
 };
-use cueframe_core::{Clip, Micros, Project, Turn, TurnTiming};
+use cueframe_core::{Clip, Direction, Micros, Project, Turn, TurnTiming};
 use iced::{
     Element, Task,
     widget::{button, row, text},
@@ -53,6 +53,7 @@ struct Job {
     request: Uuid,
     turn: Turn,
     voice: Option<String>,
+    direction: Direction,
     original: Option<(Uuid, Clip)>,
     state: State,
     timing: Option<TurnTiming>,
@@ -65,6 +66,7 @@ impl Job {
             request: Uuid::new_v4(),
             turn: turn.clone(),
             voice: voice_for(project, turn),
+            direction: direction_for(project, turn),
             original: project
                 .turn_clip(turn.id)
                 .map(|(track, clip)| (track, clip.clone())),
@@ -92,9 +94,14 @@ impl Job {
     fn current(&self, project: &Project, turn: &Turn) -> bool {
         self.turn == *turn
             && self.voice == voice_for(project, turn)
+            && self.direction == direction_for(project, turn)
             && self.original.as_ref().map(|(track, clip)| (*track, clip))
                 == project.turn_clip(turn.id)
     }
+}
+
+fn direction_for(project: &Project, turn: &Turn) -> Direction {
+    project.direction(&turn.performance, Some(turn.speaker_id))
 }
 
 fn voice_for(project: &Project, turn: &Turn) -> Option<String> {
@@ -112,6 +119,7 @@ fn rendered(project: &Project, turn: &Turn) -> bool {
         clip.performance.as_ref() == Some(&turn.performance)
             && clip.speaker_id == Some(turn.speaker_id)
             && clip.voice_id == voice_for(project, turn)
+            && !project.outdated(clip)
     })
 }
 
@@ -248,7 +256,7 @@ impl Queue {
             let (id, request) = (turn.id, job.request);
             job.state = State::Sending;
             let sending = Task::perform(
-                engine::generate(voice.clone(), turn.performance.clone()),
+                engine::generate(voice.clone(), job.direction.sent(&turn.performance)),
                 move |result| Message::Queued(id, request, result),
             );
             return Task::batch([canceling, sending]);
@@ -452,13 +460,15 @@ impl Queue {
         })
     }
 
-    pub fn controls(&self, turn: Uuid, rendered: bool) -> Element<'_, Message> {
+    /// `take` says whether the line has one on the timeline and, if so, whether it is outdated.
+    pub fn controls(&self, turn: Uuid, take: Option<bool>) -> Element<'_, Message> {
         let state = self.jobs.get(&turn).map(|job| &job.state);
         let mut actions = row![
-            text(
-                self.label(turn)
-                    .unwrap_or(if rendered { "On timeline" } else { "Pending" })
-            )
+            text(self.label(turn).unwrap_or(match take {
+                Some(true) => crate::direction::OUTDATED,
+                Some(false) => "On timeline",
+                None => "Pending",
+            }))
             .size(12)
         ]
         .spacing(4);
@@ -581,6 +591,51 @@ mod tests {
         drop(queue.update(Message::Cancel(second), &project, 0));
         finish(&mut queue, &project, second, request);
         assert!(queue.next(&project).is_none());
+    }
+
+    #[test]
+    fn a_new_pronunciation_remakes_only_the_lines_it_changes_and_refuses_a_take_in_flight() {
+        use cueframe_core::{Asset, AssetKind, Command, Pronunciation};
+        let (mut project, _, first, second) = script();
+        project.turns[0].performance = Performance::from_text("Hello, Siobhan.");
+        for turn in [first, second] {
+            let asset = Asset {
+                id: Uuid::new_v4(),
+                name: "Take".into(),
+                kind: AssetKind::Audio,
+                file: format!("{turn}.wav"),
+                duration_us: Some(900_000),
+                sound: None,
+            };
+            let start = project.turn_start(turn).unwrap();
+            project
+                .render_turn(turn, asset, start, TurnTiming::Keep)
+                .unwrap();
+        }
+        let mut queue = Queue::default();
+        drop(queue.update(Message::Generate, &project, 0));
+        assert!(!queue.busy(), "every line is on the timeline as written");
+
+        let rule = |say: &str| Command::SetPronunciations {
+            pronunciations: vec![Pronunciation {
+                word: "siobhan".into(),
+                say: say.into(),
+                match_case: false,
+            }],
+        };
+        project.apply(rule("shi-VAWN")).unwrap();
+        drop(queue.update(Message::Generate, &project, 0));
+        assert_eq!(queue.unfinished(), [first]);
+        let job = &queue.jobs[&first];
+        let sent = job.direction.sent(&job.turn.performance);
+        assert_eq!(sent.plain_text(), "Hello, shi-VAWN.");
+
+        // Spoken one way, then the list changed: the old sound is not placed as the new.
+        let request = job.request;
+        finish(&mut queue, &project, first, request);
+        project.apply(rule("SHIV-awn")).unwrap();
+        assert!(queue.next(&project).is_none());
+        assert_eq!(queue.stage(first), Some(Stage::Failed));
     }
 
     #[test]

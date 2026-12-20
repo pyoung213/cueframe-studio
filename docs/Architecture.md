@@ -46,6 +46,19 @@ anywhere but the project list, as Space plays.
   on whole-word selections (`script.rs` maps the Direct view, with cue tokens inline, back to
   word offsets). Generate asks the engine for a clean take; Place routes it to the chosen speaker’s lane
   with its performance, or replaces the clip it was opened from.
+- **How it's said (schema 32).** Core `direction.rs` owns what a project adds to a line when it is
+  spoken: `Project.pronunciations` and `Project.delivery` (prose instruction, feeling, pitch).
+  `Project::direction(line, speaker)` picks the rules found in the line and its delivery: the line's
+  own (`Performance.delivery`), else its speaker's, else the project's. `Direction::sent` makes the performance the
+  engine gets, and every path uses it: single takes, retakes, the script queue and agents' jobs. With
+  nothing set it is the written performance, byte for byte. Rules match whole words, longest first,
+  in one pass over the written text, so they can't chain or loop; a match with a cue inside is left
+  alone. A passage's feeling replaces the delivery's and its pitch adds to it.
+  Each clip keeps its written performance and the `direction` it was spoken with. `Project::outdated`
+  compares that with today's, which marks takes without touching them, and `Direction::align` times
+  the written words from what was said for them. `compile` reports an instruction the engine can't
+  follow as `written direction`; `engine.rs` also reports it when an older `cueframe` tool ignores it. `direction.rs` in
+  the app is the panel. It asks the engine once per voice what it leaves out.
 - **Dialogue.** `dialogue.rs` queues saved turns against their assigned voice profiles.
   The engine is serial, so `Queue::pump`, run after every message, sends one line at a time; a queued line follows edits until it is sent. Completed WAVs wait in script order behind pending or failed
   lines until retry or cancellation. Each request snapshots the turn, voice and previous

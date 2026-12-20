@@ -3,8 +3,8 @@
 //! speech). The result names the audio by a fingerprint of its bytes, so replacing the file makes
 //! the timings stale instead of wrong.
 
-use cueframe_core::Asset;
 use cueframe_core::align::{self, Alignment};
+use cueframe_core::{Asset, Direction, Performance};
 use std::path::{Path, PathBuf};
 
 /// The length and FNV-1a hash of a file's bytes.
@@ -41,13 +41,13 @@ pub async fn fingerprints(
     .unwrap_or_default()
 }
 
-/// Times the words of `asset`'s audio against `text`, or against what was heard when `text` is
-/// `None`, listening for `language` (detected when `None`). Setting `cancel` stops it with an
+/// Times the words of `asset`'s audio against the `script` it was made from, or against what was heard when
+/// there is none, listening for `language` (detected when `None`). Setting `cancel` stops it with an
 /// error and no timings.
 pub async fn time(
     dir: PathBuf,
     asset: Asset,
-    text: Option<String>,
+    script: Option<(Performance, Direction)>,
     language: Option<String>,
     cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<Alignment, String> {
@@ -60,14 +60,14 @@ pub async fn time(
     if heard.is_empty() {
         return Err("No words were heard in this audio.".into());
     }
-    let text = text.unwrap_or_else(|| {
-        heard
-            .iter()
-            .map(|h| h.word.trim())
-            .collect::<Vec<_>>()
-            .join(" ")
-    });
-    let words = align::align(&text, &heard);
+    let (text, words) = if let Some((written, direction)) = script {
+        (written.plain_text(), direction.align(&written, &heard))
+    } else {
+        let said: Vec<_> = heard.iter().map(|h| h.word.trim()).collect();
+        let text = said.join(" ");
+        let words = align::align(&text, &heard);
+        (text, words)
+    };
     Ok(Alignment {
         text,
         fingerprint,

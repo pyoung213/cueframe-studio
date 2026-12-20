@@ -214,7 +214,7 @@ impl Project {
 mod tests {
     use super::*;
     use crate::align::{Alignment, Heard, align};
-    use crate::{Asset, AssetKind, Command, Media, Performance};
+    use crate::{Asset, AssetKind, Command, Direction, Media, Performance};
 
     const MS: Micros = 1_000;
     const S: Micros = 1_000_000;
@@ -489,7 +489,7 @@ mod tests {
             project.replace_sentence(
                 &selection,
                 replacement.clone(),
-                Performance::from_text("Changed."),
+                (Performance::from_text("Changed."), Direction::default()),
                 "voice".into(),
                 timing,
             )
@@ -544,7 +544,7 @@ mod tests {
             project.replace_sentence(
                 &phrase.fit(fit),
                 replacement.clone(),
-                phrase.script.clone(),
+                (phrase.script.clone(), Direction::default()),
                 "Ryan".into(),
                 TurnTiming::Keep,
             )

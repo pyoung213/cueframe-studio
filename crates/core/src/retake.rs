@@ -1,7 +1,7 @@
 //! A sentence retake keeps the surrounding clips on their original source audio.
 use crate::{
-    Asset, AssetKind, Clip, ClipAt, EditError, Media, Micros, Performance, Project, TrackKind,
-    TurnTiming, invalid, performance::Part,
+    Asset, AssetKind, Clip, ClipAt, Direction, EditError, Media, Micros, Performance, Project,
+    TrackKind, TurnTiming, invalid, performance::Part,
 };
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -88,7 +88,10 @@ impl Project {
                     Part::Cue { .. } => {}
                 }
             }
-            Performance { parts }
+            Performance {
+                parts,
+                delivery: performance.delivery.clone(),
+            }
         } else {
             Performance::from_text(&spoken.text[start..end])
         };
@@ -107,7 +110,7 @@ impl Project {
         &mut self,
         selection: &Sentence,
         asset: Asset,
-        script: Performance,
+        (script, direction): (Performance, Direction),
         voice: String,
         timing: TurnTiming,
     ) -> Result<ClipAt, EditError> {
@@ -171,6 +174,7 @@ impl Project {
         take.turn_id = old.turn_id;
         take.voice_id = Some(voice);
         take.performance = Some(script);
+        take.direction = direction;
         take.gain_db = old.gain_db;
         take.label = old.label;
         take.color = old.color;

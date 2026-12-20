@@ -230,6 +230,8 @@ Clips and edges stick to nearby edges, the playhead and the grid, which gets fin
 
 Narration starts with one line. Choose a voice, write the line, generate and listen, then Place. The destination shows where it will land. Script opens the cast and multi-turn tools. Select a generated clip and choose Edit narration to replace it or Cancel edit to leave it unchanged.
 
+**How it's said** holds what every line shares. Under Delivery, start from Documentary, Conversational, Dramatic or Instructional, then change the direction, feeling and pitch they fill in. **This line** gives the open line its own. The panel shows what the next take will get, and names anything the chosen voice can't follow. Under Pronunciation, list a name and how to say it, and **Listen** speaks it in two sentences. Only whole words match; the script, search and captions keep your spelling. Takes made before a change are marked and keep their sound until you generate them again; **Generate script** redoes marked script lines.
+
 If media files go missing, the rest keeps playing and **Media** lists what is gone, where it's used and which other cuts share it. **Search a folder…** puts back files that hold exactly what was lost, under any name, and asks about ones that only share a name. **Locate file…** takes one you choose. A file that is too short for any cut or of another kind is refused. Reattached a drive? **Look again**.
 
 In Media, filter by type or search by name. Preview leaves the playhead alone. Drag the poster or name onto an empty compatible lane. Enter in Search adds the first match to Music or Video. Dropping files from Finder imports them into the library only.

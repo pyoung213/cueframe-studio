@@ -84,7 +84,10 @@ impl Line {
                 style: self.style,
             });
         }
-        Performance { parts }
+        Performance {
+            parts,
+            delivery: None,
+        }
     }
 
     pub fn generate(&mut self, voice: Profile) -> Task<Edit> {
@@ -295,7 +298,11 @@ async fn supported_emotions(voice: Profile) -> Vec<Emotion> {
             },
         })
         .collect();
-    let Ok(unsupported) = engine::unsupported(voice, Performance { parts }).await else {
+    let line = Performance {
+        parts,
+        delivery: None,
+    };
+    let Ok(unsupported) = engine::unsupported(voice, line).await else {
         return vec![];
     };
     available_emotions(&unsupported)

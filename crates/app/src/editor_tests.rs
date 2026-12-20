@@ -53,9 +53,10 @@ fn drawer_actions_fit() {
             voice_type: "preset".into(),
             preset_voice_id: None,
         };
-        let _ = studio
-            .narration
-            .update(narration::Message::PickVoice(profile.clone()));
+        let _ = studio.narration.update(
+            narration::Message::PickVoice(profile.clone()),
+            studio.session.project(),
+        );
         studio.voices.profiles = vec![profile];
         assert!(click(&studio, 310., 32.).iter().any(|message| matches!(
             message,

@@ -286,6 +286,24 @@ fn working(size: Size) -> Desk {
     desk
 }
 
+/// The delivery and names of the whole project, with a voice that can't take direction.
+fn said(size: Size) -> Desk {
+    use cueframe_core::{Command, Delivery, Pronunciation, performance::INSTRUCTION};
+    let mut desk = crate::direction::tests::directing(size, &[INSTRUCTION, "calm"]);
+    let rule = |word: &str, say: &str| Pronunciation {
+        word: word.into(),
+        say: say.into(),
+        match_case: false,
+    };
+    desk.studio.command(Command::SetDelivery {
+        delivery: Delivery::presets()[0].1.clone(),
+    });
+    desk.studio.command(Command::SetPronunciations {
+        pronunciations: vec![rule("Siobhan", "shi-VAWN"), rule("Tromsø", "TROOM-suh")],
+    });
+    desk
+}
+
 fn about() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
     desk.studio.pretend_installed();
@@ -398,7 +416,7 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 15] = [
+const MADE: [Made; 17] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
@@ -414,6 +432,8 @@ const MADE: [Made; 15] = [
     ("export-smallest", || delivering(layout::SMALLEST)),
     ("export-running", || exporting(false)),
     ("export-failed", || exporting(true)),
+    ("how-its-said", || said(Size::new(1440.0, 1250.0))),
+    ("how-its-said-smallest", || said(layout::SMALLEST)),
 ];
 
 #[test]

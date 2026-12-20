@@ -63,7 +63,12 @@ impl Client {
             {
                 let takes = lines
                     .iter()
-                    .map(|line| (line.turn, Ok(tone_wav(line.performance.plain_text().len()))))
+                    .map(|line| {
+                        (
+                            line.turn,
+                            Ok((tone_wav(line.performance.plain_text().len()), vec![])),
+                        )
+                    })
                     .collect();
                 let done = Ok(work::Output::Takes {
                     revision,
@@ -584,6 +589,11 @@ fn recorded_clicks_follow_trims_and_say_what_is_missing() {
     );
 }
 
+fn cast_revision(client: &mut Client, draft: &Value) -> u64 {
+    let id = draft.as_str().and_then(|id| Uuid::parse_str(id).ok());
+    client.session.draft(id.unwrap()).unwrap().revision
+}
+
 #[test]
 #[allow(clippy::too_many_lines)]
 fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
@@ -695,6 +705,33 @@ fn an_agent_builds_a_two_speaker_exchange_in_a_draft_and_retries_one_line() {
     assert_eq!(take(&cast, 0)["end_us"], json!(4 * S / 10));
     assert_eq!(take(&cast, 1), reply_take);
     assert_eq!(client.session.revision(), live_before);
+
+    // A delivery and a pronunciation mark the takes they would change, until they are remade.
+    let revision = cast_revision(&mut client, &draft);
+    client.ok(
+        "apply_edits",
+        json!({ "draft": draft, "expected_revision": revision, "commands": [
+            { "command": "set_pronunciations", "pronunciations": [{ "word": "hey", "say": "hay there" }] },
+        ] }),
+    );
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(cast["pronunciations"][0]["say"], "hay there");
+    let outdated = |cast: &Value| [0, 1].map(|n| cast["turns"][n]["take"]["outdated"].clone());
+    assert_eq!(outdated(&cast), [true, false]);
+    let job = client.ok(
+        "generate_turns",
+        json!({ "draft": draft, "turns": [hello] }),
+    )["job"]
+        .clone();
+    client.finish(&job);
+    let cast = client.ok("get_cast", json!({ "draft": draft }));
+    assert_eq!(outdated(&cast), [false, false]);
+    assert_eq!(cast["turns"][0]["text"], "Hey.");
+    assert_eq!(
+        take(&cast, 0)["end_us"],
+        json!(S),
+        "the engine read “hay there.”"
+    );
 
     // Preview the exchange as sound.
     let preview = client.ok(

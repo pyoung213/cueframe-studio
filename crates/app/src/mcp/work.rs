@@ -109,19 +109,23 @@ pub enum Output {
         revision: u64,
         draft: Option<Uuid>,
         timing: TurnTiming,
-        takes: Vec<(Uuid, Result<Vec<u8>, String>)>,
+        takes: Vec<(Uuid, Spoken)>,
     },
 }
+
+/// A line's WAV and what its voice could not perform, or why it failed.
+pub type Spoken = Result<(Vec<u8>, Vec<String>), String>;
 
 /// One script line to speak with the voice its speaker has.
 pub struct Line {
     pub turn: Uuid,
     pub voice: crate::engine::Profile,
+    /// The line as the engine gets it, with the project's direction.
     pub performance: cueframe_core::Performance,
 }
 
 /// Speaks each line in script order through the voice engine, stopping early when canceled.
-fn speak(lines: Vec<Line>, progress: &Progress) -> Vec<(Uuid, Result<Vec<u8>, String>)> {
+fn speak(lines: Vec<Line>, progress: &Progress) -> Vec<(Uuid, Spoken)> {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         let reason = "The voice engine is not running in this process.";
         return lines
@@ -136,6 +140,8 @@ fn speak(lines: Vec<Line>, progress: &Progress) -> Vec<(Uuid, Result<Vec<u8>, St
             break;
         }
         let spoken = runtime.block_on(async {
+            let left_out =
+                crate::engine::unsupported(line.voice.clone(), line.performance.clone()).await?;
             let id = crate::engine::generate(line.voice, line.performance)
                 .await
                 .map_err(|error| match error {
@@ -145,7 +151,7 @@ fn speak(lines: Vec<Line>, progress: &Progress) -> Vec<(Uuid, Result<Vec<u8>, St
                             .to_owned()
                     }
                 })?;
-            crate::engine::wait_audio(id).await
+            Ok((crate::engine::wait_audio(id).await?, left_out))
         });
         takes.push((line.turn, spoken));
         progress.set((done + 1) as f64 / count);
@@ -160,12 +166,14 @@ fn place_takes(
     session: &mut Session,
     draft: Option<Uuid>,
     timing: TurnTiming,
-    takes: Vec<(Uuid, Result<Vec<u8>, String>)>,
+    takes: Vec<(Uuid, Spoken)>,
 ) -> (Value, Vec<(Uuid, Arc<crate::media::Pcm>)>) {
     let (mut placed, mut failed, mut decoded) = (Vec::new(), Vec::new(), Vec::new());
     for (turn, spoken) in takes {
-        let stored = spoken.and_then(|bytes| store::add_wav(session.dir(), "Dialogue", &bytes));
-        let (asset, pcm) = match stored {
+        let stored = spoken.and_then(|(bytes, left_out)| {
+            Ok((store::add_wav(session.dir(), "Dialogue", &bytes)?, left_out))
+        });
+        let ((asset, pcm), left_out) = match stored {
             Ok(stored) => stored,
             Err(reason) => {
                 failed.push(json!({ "turn": turn, "reason": reason }));
@@ -192,6 +200,7 @@ fn place_takes(
                 placed.push(json!({
                     "turn": turn, "track": track, "clip": clip.id,
                     "start_us": clip.start_us, "end_us": clip.end_us(),
+                    "unsupported": left_out,
                 }));
                 decoded.push((id, Arc::new(pcm)));
             }
@@ -279,7 +288,7 @@ pub fn tools(handle: &Value) -> Vec<Value> {
             "description": "Render the live timeline to a WebM (VP9 video, Opus sound) in the project's exports folder as a job. Needs Edit. Destinations can't be chosen. Pass a key you choose to make starting twice return the same job.",
             "inputSchema": with(json!({ "key": { "type": "string", "maxLength": 100 } }), &[]) }),
         json!({ "name": "generate_turns",
-            "description": "Speak script lines with their speakers' voices and place each take on its speaker's lane, as a job: in a draft (Suggest is enough) or live (needs Edit). turns lists turn IDs from get_cast; a line that already has a take gets the new one in its place, so passing one turn retries that line. A first take goes right after the latest earlier line. timing keep (the default) leaves later lines where they are; ripple moves them by the change in length. Needs the voice engine and an assigned library voice for every speaker. get_job reports each placed take (turn, track, clip, start_us, end_us) and each failure with its reason.",
+            "description": "Speak script lines with their speakers' voices and place each take on its speaker's lane, as a job: in a draft (Suggest is enough) or live (needs Edit). turns lists turn IDs from get_cast; a line that already has a take gets the new one in its place, so passing one turn retries that line. A first take goes right after the latest earlier line. timing keep (the default) leaves later lines where they are; ripple moves them by the change in length. Needs the voice engine and an assigned library voice for every speaker. The project's pronunciations and delivery apply (get_cast lists them). get_job reports each placed take (turn, track, clip, start_us, end_us, and unsupported: what its voice could not perform) and each failure with its reason.",
             "inputSchema": with(json!({
                 "turns": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 50 },
                 "draft": { "type": "string" },
@@ -541,7 +550,9 @@ impl Agents {
             lines.push(Line {
                 turn: turn.id,
                 voice: voice.clone(),
-                performance: turn.performance.clone(),
+                performance: target
+                    .direction(&turn.performance, Some(turn.speaker_id))
+                    .sent(&turn.performance),
             });
         }
         if let Some(missing) = asked

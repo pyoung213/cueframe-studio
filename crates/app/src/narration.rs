@@ -2,12 +2,13 @@
 //! and put it on the Narration track. A narration clip on the timeline opens here again.
 
 use crate::activity::{Row, Status};
+use crate::direction;
 use crate::engine::{self, GenerateError, MissingModel, Profile};
 use crate::script::{self, Mark, Script};
 use crate::style;
 use crate::timeline::ClipRef;
 use cueframe_core::performance::{Cue, Emotion, Part, Style};
-use cueframe_core::{Command, Performance, Project, Speaker};
+use cueframe_core::{Command, Direction, Performance, Project, Speaker};
 use iced::advanced::text::highlighter::Format;
 use iced::widget::{
     Space, button, column, container, pick_list, row, slider, text, text_editor, text_input,
@@ -95,6 +96,10 @@ pub struct Narration {
     cue: Option<usize>,
     style: Style,
     unsupported: Vec<String>,
+    pub direction: direction::Panel,
+    pub limits: Option<direction::Limits>,
+    /// What the project added to the take being made or ready.
+    take_direction: Direction,
     take: Take,
     notice: Option<String>,
     /// The take is on the timeline, so there is nothing left to do with it.
@@ -104,6 +109,8 @@ pub struct Narration {
 #[derive(Clone, Debug)]
 pub enum Message {
     Dialogue(crate::dialogue::Message),
+    Directing(direction::Message),
+    Limits(Result<direction::Limits, String>),
     BrowseVoices,
     ToggleScript,
     CancelEdit,
@@ -145,18 +152,20 @@ pub enum Message {
 pub enum Event {
     SentenceTake {
         audio: Arc<Vec<u8>>,
-        script: Performance,
+        script: (Performance, Direction),
         voice: String,
         timing: cueframe_core::TurnTiming,
         preview: bool,
     },
+    /// A change to the project's delivery or pronunciations.
+    Command(Command),
     SaveTurn,
     OpenTurn(Uuid),
     Reorder(Uuid, usize),
     Preview(Arc<Vec<u8>>),
     Place {
         audio: Arc<Vec<u8>>,
-        performance: Performance,
+        performance: (Performance, Direction),
         voice: Profile,
     },
 }
@@ -224,6 +233,9 @@ impl Narration {
             cue: None,
             style: Style::default(),
             unsupported: Vec::new(),
+            direction: direction::Panel::default(),
+            limits: None,
+            take_direction: Direction::default(),
             take: Take::Empty,
             settled: false,
             notice: None,
@@ -319,7 +331,11 @@ impl Narration {
     }
 
     #[allow(clippy::too_many_lines)]
-    pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
+    pub fn update(
+        &mut self,
+        message: Message,
+        project: &Project,
+    ) -> (Task<Message>, Option<Event>) {
         if matches!(message, Message::Progress(_)) {
             self.polling = false;
         }
@@ -331,7 +347,7 @@ impl Narration {
                         Task::none(),
                         Some(Event::SentenceTake {
                             audio: audio.clone(),
-                            script: self.performance.clone(),
+                            script: (self.performance.clone(), self.take_direction.clone()),
                             voice: voice.id.clone(),
                             timing,
                             preview,
@@ -386,9 +402,13 @@ impl Narration {
                 self.voice = Some(voice);
                 self.check()
             }
-            Message::Mode(mode) if self.mode == mode => Task::none(),
+            Message::Mode(mode) if self.mode == mode => {
+                self.direction.open = false;
+                Task::none()
+            }
             Message::Mode(Mode::Write) => {
                 self.mode = Mode::Write;
+                self.direction.open = false;
                 Task::none()
             }
             Message::Mode(Mode::Direct) => {
@@ -398,6 +418,7 @@ impl Narration {
                     Task::none()
                 } else {
                     self.mode = Mode::Direct;
+                    self.direction.open = false;
                     self.refresh();
                     self.check()
                 }
@@ -443,7 +464,12 @@ impl Narration {
                 self.unsupported = result.unwrap_or_default();
                 Task::none()
             }
-            Message::Generate => self.generate(),
+            Message::Generate => self.generate(project),
+            Message::Directing(message) => return self.directing(message, project),
+            Message::Limits(result) => {
+                self.limits = result.ok();
+                Task::none()
+            }
 
             Message::Restore => {
                 if let Some(audio) = self.previous.take() {
@@ -535,7 +561,7 @@ impl Narration {
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
                 self.previous = None;
-                self.generate()
+                self.generate(project)
             }
             Message::CancelEdit
             | Message::Stop
@@ -563,7 +589,7 @@ impl Narration {
                 if let (Take::Ready(audio), Some(voice)) = (&self.take, &self.take_voice) {
                     let event = Event::Place {
                         audio: audio.clone(),
-                        performance: self.performance.clone(),
+                        performance: (self.performance.clone(), self.take_direction.clone()),
                         voice: voice.clone(),
                     };
                     return (Task::none(), Some(event));
@@ -574,8 +600,9 @@ impl Narration {
         (task, None)
     }
 
-    pub fn generated(&self) -> Option<(Performance, Profile)> {
-        Some((self.performance.clone(), self.take_voice.clone()?))
+    pub fn generated(&self) -> Option<((Performance, Direction), Profile)> {
+        let said = (self.performance.clone(), self.take_direction.clone());
+        Some((said, self.take_voice.clone()?))
     }
     pub fn placed(&mut self, target: ClipRef) {
         self.target = Some(target);
@@ -587,11 +614,13 @@ impl Narration {
         let words = self.words.text();
         let words = words.trim_end_matches('\n').replace("\r\n", "\n");
         if words != self.performance.plain_text() {
+            let delivery = self.performance.delivery.take();
             self.performance = if words.trim().is_empty() {
                 Performance::default()
             } else {
                 Performance::from_text(&words)
             };
+            self.performance.delivery = delivery;
             self.request = Uuid::new_v4();
             self.take = Take::Empty;
             self.previous = None;
@@ -689,15 +718,70 @@ impl Narration {
     /// Asks the engine which marks the chosen voice cannot perform.
     fn check(&self) -> Task<Message> {
         match &self.voice {
-            Some(voice) if self.ready && !self.performance.parts.is_empty() => Task::perform(
-                engine::unsupported(voice.clone(), self.performance.clone()),
-                Message::Unsupported,
-            ),
+            Some(voice) if self.ready => {
+                let known = self.limits.as_ref().is_some_and(|(id, _)| *id == voice.id);
+                let limits = (!known)
+                    .then(|| Task::perform(direction::limits(voice.clone()), Message::Limits));
+                // The delivery answers for itself in its own panel.
+                let marks = Performance {
+                    parts: self.performance.parts.clone(),
+                    delivery: None,
+                };
+                let marks = (!marks.parts.is_empty()).then(|| {
+                    Task::perform(
+                        engine::unsupported(voice.clone(), marks),
+                        Message::Unsupported,
+                    )
+                });
+                Task::batch(limits.into_iter().chain(marks))
+            }
             _ => Task::none(),
         }
     }
 
-    fn generate(&mut self) -> Task<Message> {
+    /// Who the line being written is for, once they are in the project.
+    fn speaker_id(&self, project: &Project) -> Option<Uuid> {
+        if let Some(target) = self.target {
+            let clips = &project.track(target.track).ok()?.clips;
+            return clips.iter().find(|clip| clip.id == target.clip)?.speaker_id;
+        }
+        match &self.voice {
+            Some(voice) => Some(self.speaker(project, voice).id),
+            None => self.role.as_ref().map(|role| role.id),
+        }
+    }
+
+    fn directing(
+        &mut self,
+        message: direction::Message,
+        project: &Project,
+    ) -> (Task<Message>, Option<Event>) {
+        if self.mode == Mode::Write && matches!(message, direction::Message::Listen) {
+            self.sync_words();
+        }
+        let line = (&self.performance, self.speaker_id(project));
+        let (task, ask) = self
+            .direction
+            .update(message, project, line, self.voice.as_ref());
+        let event = match ask {
+            direction::Ask::Nothing => None,
+            direction::Ask::Command(command) => Some(Event::Command(command)),
+            direction::Ask::Play(audio) => Some(Event::Preview(audio)),
+            direction::Ask::Own(delivery) => {
+                self.direction.delivered();
+                if self.performance.delivery != delivery {
+                    self.performance.delivery = delivery;
+                    self.request = Uuid::new_v4();
+                    self.take = Take::Empty;
+                    self.previous = None;
+                }
+                None
+            }
+        };
+        (task.map(Message::Directing), event)
+    }
+
+    fn generate(&mut self, project: &Project) -> Task<Message> {
         if self.mode == Mode::Write {
             self.sync_words();
         }
@@ -712,6 +796,7 @@ impl Narration {
         self.notice = None;
         self.settled = false;
         self.take_voice = Some(voice.clone());
+        self.take_direction = project.direction(&self.performance, self.speaker_id(project));
         self.request = Uuid::new_v4();
         if let Take::Ready(audio) = &self.take {
             self.previous = Some(audio.clone());
@@ -721,7 +806,7 @@ impl Narration {
         self.stage = "Queued";
         self.take = Take::Queuing;
         Task::perform(
-            engine::generate(voice, self.performance.clone()),
+            engine::generate(voice, self.take_direction.sent(&self.performance)),
             Message::Queued,
         )
     }
@@ -731,12 +816,16 @@ impl Narration {
             button(text("Write").size(13).width(Length::Fill).center())
                 .width(Length::Fill)
                 .padding([6, 14])
-                .style(style::chip(self.mode == Mode::Write))
+                .style(style::chip(
+                    !self.direction.open && self.mode == Mode::Write
+                ))
                 .on_press(Message::Mode(Mode::Write)),
             button(text("Direct").size(13).width(Length::Fill).center())
                 .width(Length::Fill)
                 .padding([6, 14])
-                .style(style::chip(self.mode == Mode::Direct))
+                .style(style::chip(
+                    !self.direction.open && self.mode == Mode::Direct
+                ))
                 .on_press(Message::Mode(Mode::Direct)),
         ]
         .spacing(4)
@@ -810,8 +899,12 @@ impl Narration {
                 .style(style::chip(self.writing == Writing::Script))
                 .on_press(Message::ToggleScript)
         };
+        let direction = button(text("How it's said").size(12))
+            .style(style::chip(self.direction.open))
+            .on_press(Message::Directing(direction::Message::Toggle));
         row![
             container(style::label(self.destination(project, playhead))).width(Length::Fill),
+            direction,
             control
         ]
         .align_y(Alignment::Center)
@@ -885,33 +978,46 @@ impl Narration {
                 "Select words to give them a feeling or pitch. Click between words to add a cue."
             }
         };
+        // While open, “How it's said” takes the editor's place.
+        let directing = self.direction.open;
         let mut main = column![self.modes(), voice, self.title(project, playhead)].spacing(10);
         if self.writing == Writing::Script && self.target.is_none() {
             main = main.push(self.speaker_picker(voices, cast));
         }
-        main = main.push(editor).push(style::label(hint));
-        if self.mode == Mode::Direct {
-            main = main.push(self.direction());
+        if directing {
+            let line = (self.performance.delivery.as_ref(), self.speaker_id(project));
+            let voice = (self.limits.as_ref(), self.voice.as_ref(), self.ready);
+            let panel = self.direction.view(project, line, voice);
+            main = main.push(panel.map(Message::Directing));
+        } else {
+            main = main.push(editor).push(style::label(hint));
+            if self.mode == Mode::Direct {
+                main = main.push(self.direction());
+            }
         }
         if let Some(notice) = &self.notice {
             main = main.push(text(notice).size(13).color(style::WARNING));
         }
         let script = container(main).padding(18).width(Length::Fill);
         if self.sentence.is_some() {
-            return iced::widget::scrollable(column![
-                script.height(580),
-                self.take_panel(project, queue)
-            ])
-            .into();
+            let script = script.height(if directing {
+                Length::Shrink
+            } else {
+                580.into()
+            });
+            return iced::widget::scrollable(column![script, self.take_panel(project, queue)])
+                .into();
         }
-        let script = iced::widget::scrollable(script.height(if self.mode == Mode::Direct {
-            560
+        let script = script.height(if directing {
+            Length::Shrink
+        } else if self.mode == Mode::Direct {
+            560.into()
         } else if self.writing == Writing::Script {
-            410
+            410.into()
         } else {
-            330
-        }))
-        .height(Length::Fill);
+            330.into()
+        });
+        let script = iced::widget::scrollable(script).height(Length::Fill);
         let body: Element<'_, Message> = if self.writing == Writing::Script {
             let turns = container(self.script_panel(project, queue)).padding(12);
             if stacked {
@@ -1107,7 +1213,12 @@ impl Narration {
                     }))
                     .push(
                         queue
-                            .controls(id, project.turn_clip(id).is_some())
+                            .controls(
+                                id,
+                                project
+                                    .turn_clip(id)
+                                    .map(|(_, clip)| project.outdated(clip)),
+                            )
                             .map(Message::Dialogue),
                     )
                     .spacing(6),
@@ -1462,9 +1573,9 @@ mod dialogue_tests {
         let last = project.turns[2].clone();
         let _ = editor.open_turn(first, &project, &[]);
         editor.words = text_editor::Content::with_text("Hello again");
-        let _ = editor.update(Message::Mode(Mode::Direct));
-        let _ = editor.update(Message::InsertCue(Cue::Breath));
-        let _ = editor.update(Message::Role(project.cast[1].clone(), None));
+        let _ = editor.update(Message::Mode(Mode::Direct), &project);
+        let _ = editor.update(Message::InsertCue(Cue::Breath), &project);
+        let _ = editor.update(Message::Role(project.cast[1].clone(), None), &project);
         editor.save_turn(&mut project).unwrap();
         project
             .apply(Command::ReorderTurn {
@@ -1494,6 +1605,7 @@ mod generation_tests {
     fn delayed_engine_results_cannot_replace_a_retry_or_a_new_project() {
         let mut studio =
             crate::Studio::with_session(crate::session::Session::in_memory(Project::new("Cold")));
+        let project = studio.session.project().clone();
         let editor = &mut studio.narration;
         editor.ready = true;
         editor.voice = Some(Profile {
@@ -1504,19 +1616,22 @@ mod generation_tests {
             preset_voice_id: None,
         });
         editor.words = text_editor::Content::with_text("Look north.");
-        let _ = editor.update(Message::Generate);
+        let _ = editor.update(Message::Generate, &project);
         let first = editor.request;
-        let _ = editor.update(Message::Queued(Ok("one".into())));
+        let _ = editor.update(Message::Queued(Ok("one".into())), &project);
         for status in ["loading", "generating"] {
-            let _ = editor.update(Message::Progress(Ok(engine::Generation {
-                status: status.into(),
-                error: None,
-            })));
+            let _ = editor.update(
+                Message::Progress(Ok(engine::Generation {
+                    status: status.into(),
+                    error: None,
+                })),
+                &project,
+            );
             assert!(editor.waiting());
         }
-        let _ = editor.update(Message::Cancel);
+        let _ = editor.update(Message::Cancel, &project);
         assert!(!editor.waiting());
-        let _ = editor.update(Message::Generate);
+        let _ = editor.update(Message::Generate, &project);
         assert_ne!(first, editor.request);
         let audio = crate::record::Recording {
             samples: vec![0.1; 8000],
@@ -1537,13 +1652,21 @@ mod generation_tests {
         ));
         assert!(!studio.narration.playing);
         assert_eq!(studio.narration.duration, 1.);
-        let _ = studio.narration.update(Message::Generate);
-        let _ = studio.narration.update(Message::Audio(Ok(vec![])));
+        let _ = studio
+            .narration
+            .update(Message::Generate, studio.session.project());
+        let _ = studio
+            .narration
+            .update(Message::Audio(Ok(vec![])), studio.session.project());
         assert!(matches!(studio.narration.take, Take::Failed(_)));
-        let _ = studio.narration.update(Message::Restore);
+        let _ = studio
+            .narration
+            .update(Message::Restore, studio.session.project());
         assert!(matches!(studio.narration.take, Take::Ready(_)));
         assert_eq!(studio.narration.performance.plain_text(), "Look north.");
-        let _ = studio.narration.update(Message::Generate);
+        let _ = studio
+            .narration
+            .update(Message::Generate, studio.session.project());
         let old = studio.narration.request;
         let _ = studio.switch(std::env::temp_dir(), Project::new("Another"));
         let _ = studio.handle(crate::Message::NarrationResult(
@@ -1575,11 +1698,15 @@ mod placement_tests {
         studio.engine = crate::EngineState::Ready;
         studio.narration.ready = true;
         assert!(studio.narration.unavailable().is_some());
-        let _ = studio.narration.update(Message::PickVoice(voice));
+        let _ = studio
+            .narration
+            .update(Message::PickVoice(voice), studio.session.project());
         assert!(studio.narration.unavailable().is_some());
         studio.narration.words = text_editor::Content::with_text("Look north.");
         for _ in 0..2 {
-            let _ = studio.narration.update(Message::ToggleScript);
+            let _ = studio
+                .narration
+                .update(Message::ToggleScript, studio.session.project());
         }
         assert!(studio.narration.unavailable().is_none());
         let bytes = crate::record::Recording {
@@ -1588,10 +1715,17 @@ mod placement_tests {
         }
         .wav_bytes()
         .unwrap();
-        let _ = studio.narration.update(Message::Generate);
-        let _ = studio.narration.update(Message::Audio(Ok(bytes.clone())));
+        let _ = studio
+            .narration
+            .update(Message::Generate, studio.session.project());
+        let _ = studio
+            .narration
+            .update(Message::Audio(Ok(bytes.clone())), studio.session.project());
         assert!(matches!(
-            studio.narration.update(Message::Preview).1,
+            studio
+                .narration
+                .update(Message::Preview, studio.session.project())
+                .1,
             Some(Event::Preview(_))
         ));
         let _ = studio.narration_update(Message::Stop);
@@ -1606,7 +1740,9 @@ mod placement_tests {
         assert_eq!(studio.page, Page::Editor);
         assert_eq!(studio.session.project(), &original);
         let _ = studio.handle(crate::Message::EditNarration);
-        let _ = studio.narration.update(Message::Generate);
+        let _ = studio
+            .narration
+            .update(Message::Generate, studio.session.project());
         studio.page = Page::Editor;
         let _ = studio.narration_update(Message::Audio(Ok(bytes)));
         assert!(studio.bank.available());
