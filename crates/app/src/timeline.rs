@@ -66,7 +66,7 @@ pub struct ClipRef {
 
 #[derive(Clone, Debug)]
 pub enum Gesture {
-    Select(ClipRef),
+    Select(ClipRef, Option<Micros>),
     Gain(ClipRef, Vec<GainPoint>),
     /// A click on an empty lane: nothing selected, playhead moved there.
     Background(Micros),
@@ -304,7 +304,8 @@ impl Timeline<'_> {
             end,
             lane,
         });
-        Some(canvas::Action::publish(Gesture::Select(clip)).and_capture())
+        // Opening the inspector on press would rebuild the canvas and lose the drag.
+        Some(canvas::Action::request_redraw().and_capture())
     }
 
     fn point_position(&self, clip: &Clip, lane: usize, point: GainPoint) -> Point {
@@ -777,9 +778,11 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 state.scrubbing = false;
                 let drag = state.drag.take()?;
                 if !drag.moved {
-                    return matches!(drag.grab, Grab::Move { .. }).then(|| {
-                        canvas::Action::publish(Gesture::Seek(self.us(drag.press_x))).and_capture()
-                    });
+                    let time =
+                        matches!(drag.grab, Grab::Move { .. }).then(|| self.us(drag.press_x));
+                    return Some(
+                        canvas::Action::publish(Gesture::Select(drag.clip, time)).and_capture(),
+                    );
                 }
                 let event = match drag.grab {
                     Grab::Move { .. } => Gesture::Move {

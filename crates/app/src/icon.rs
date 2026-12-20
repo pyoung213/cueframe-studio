@@ -171,13 +171,26 @@ impl Icon {
         canvas(Glyph(self, color)).width(16).height(16).into()
     }
     pub fn tool<'a>(self, label: &'static str, action: Message) -> Element<'a, Message> {
+        self.optional_tool(label, Some(action))
+    }
+    pub fn optional_tool<'a>(
+        self,
+        label: &'static str,
+        action: Option<Message>,
+    ) -> Element<'a, Message> {
         let play = matches!(self, Self::Play | Self::Pause);
-        let icon = self.view(if play { style::BACKGROUND } else { style::TEXT });
+        let icon = self.view(if action.is_none() {
+            style::MUTED
+        } else if play {
+            style::BACKGROUND
+        } else {
+            style::TEXT
+        });
         tooltip(
             button(icon)
                 .padding(7)
                 .style(if play { style::primary } else { style::ghost })
-                .on_press(action),
+                .on_press_maybe(action),
             text(label).size(12),
             tooltip::Position::Top,
         )

@@ -269,6 +269,16 @@ impl ClipColor {
 pub const MAX_LABEL_CHARS: usize = 60;
 
 impl Clip {
+    pub fn split_blocker(&self, at: Micros) -> Option<&'static str> {
+        if at < self.start_us || at > self.end_us() {
+            Some("Move the playhead inside the selected clip.")
+        } else if at - self.start_us < MIN_CLIP_US || self.end_us() - at < MIN_CLIP_US {
+            Some("Split at least 10 ms inside the clip.")
+        } else {
+            None
+        }
+    }
+
     pub fn new(
         asset_id: Uuid,
         start_us: Micros,
@@ -646,8 +656,8 @@ impl Project {
         let track = self.track_mut(track)?;
         let index = track.clip_index(clip)?;
         let left = &track.clips[index];
-        if at_us < left.start_us + MIN_CLIP_US || at_us > left.end_us() - MIN_CLIP_US {
-            return invalid("Split at least 10 ms inside the clip.");
+        if let Some(reason) = left.split_blocker(at_us) {
+            return invalid(reason);
         }
         let left_duration = at_us - left.start_us;
         let mut right = left.clone();

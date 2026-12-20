@@ -63,3 +63,68 @@ fn drawer_actions_fit() {
         )));
     }
 }
+
+#[test]
+fn waveform_release_seeks_then_splits_without_losing_the_right_half() {
+    let mut project = Project::new("Northern lights");
+    let track = project.tracks[1].id;
+    let clip = project
+        .insert_clip(
+            track,
+            Media::Audio,
+            Clip::new(Uuid::new_v4(), 12_600_000, 0, 5_000_000),
+        )
+        .unwrap();
+    let mut studio = Studio::with_session(session::Session::in_memory(project));
+    studio.window_width = 1280.;
+    studio.seek(1_000_000);
+    let mut renderer = iced::futures::executor::block_on(iced::Renderer::new(
+        iced::Font::DEFAULT,
+        iced::Pixels(16.),
+        Some("tiny-skia"),
+    ))
+    .unwrap();
+    let mut cache = iced_runtime::user_interface::Cache::default();
+    for event in [
+        mouse::Event::ButtonPressed(mouse::Button::Left),
+        mouse::Event::ButtonReleased(mouse::Button::Left),
+    ] {
+        let mut ui = iced_runtime::UserInterface::build(
+            studio.view(),
+            iced::Size::new(1280., 800.),
+            cache,
+            &mut renderer,
+        );
+        let mut messages = Vec::new();
+        let _ = ui.update(
+            &[iced::Event::Mouse(event)],
+            mouse::Cursor::Available(iced::Point::new(758., 628.)),
+            &mut renderer,
+            &mut iced_runtime::core::clipboard::Null,
+            &mut messages,
+        );
+        cache = ui.into_cache();
+        for message in messages {
+            let _ = studio.update(message);
+        }
+    }
+    assert_eq!(studio.selected, Some(ClipRef { track, clip }));
+    assert_eq!(studio.playhead, 14_500_000);
+    assert!(studio.applies(palette::Act::Split));
+    let _ = studio.update(Message::Split);
+    let right = studio.selected.unwrap();
+    assert_ne!(right.clip, clip);
+    assert_eq!(studio.clip(right).unwrap().1.source_in_us, 1_900_000);
+    assert!(!studio.applies(palette::Act::Split));
+    studio.gesture(Gesture::Move {
+        clip: right,
+        to: track,
+        start: 15_000_000,
+    });
+    assert_eq!(studio.clip(right).unwrap().1.start_us, 15_000_000);
+    let _ = studio.update(Message::Undo);
+    assert_eq!(studio.clip(right).unwrap().1.start_us, 14_500_000);
+    let _ = studio.update(Message::Undo);
+    assert_eq!(studio.session.project().tracks[1].clips[0].id, clip);
+    assert_eq!(studio.session.project().tracks[1].clips.len(), 1);
+}

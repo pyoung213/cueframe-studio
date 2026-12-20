@@ -889,3 +889,5 @@ Story reuses cached thumbnails and renders timed words as links. The preview cla
 ### Drawer layout
 
 The narration drawer stacks its script and take below 1200 logical pixels. The voice picker shares a row only with Browse. Headless Iced pointer tests exercise drawer actions with the engine offline.
+
+Timeline selection commits on release so mounting the inspector cannot interrupt the gesture. Clip::split_blocker supplies the core and UI boundary rule. A paused seek invalidates the pending frame, and stale results cannot clear a newer decode.

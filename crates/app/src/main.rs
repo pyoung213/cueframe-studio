@@ -708,6 +708,9 @@ impl Studio {
                 }
             }
             Message::FrameDecoded(look, result) => {
+                if self.decoding.as_ref() != Some(&look) {
+                    return Task::none();
+                }
                 self.decoding = None;
                 match result {
                     Ok(frame) => {
@@ -1541,7 +1544,18 @@ impl Studio {
         }
         match palette::bound(key, *modifiers) {
             Some(act) if self.applies(act) => self.act(act),
+            Some(palette::Act::Split) if self.review.is_none() => {
+                self.notice = self.split_blocker().map(str::to_owned);
+                Task::none()
+            }
             _ => Task::none(),
+        }
+    }
+
+    fn split_blocker(&self) -> Option<&'static str> {
+        match self.selected.and_then(|target| self.clip(target)) {
+            Some((_, clip)) => clip.split_blocker(self.playhead),
+            None => Some("Select a clip to split."),
         }
     }
 
@@ -1565,7 +1579,8 @@ impl Studio {
         }
         let project = self.session.project();
         match act {
-            Act::Split | Act::Delete | Act::TrimStart | Act::TrimEnd => {
+            Act::Split => self.split_blocker().is_none(),
+            Act::Delete | Act::TrimStart | Act::TrimEnd => {
                 self.selected.and_then(|s| self.clip(s)).is_some()
             }
             Act::ClearMarks => self.marks != (None, None),
@@ -1991,6 +2006,7 @@ impl Studio {
         else {
             // Nothing to show here: drop the old picture rather than leave it standing in a gap.
             self.frame = None;
+            self.decoding = None;
             return Task::none();
         };
         let brand = &self.shown().brand;
@@ -2173,7 +2189,10 @@ impl Studio {
                     points,
                 });
             }
-            Gesture::Select(clip) => {
+            Gesture::Select(clip, time) => {
+                if let Some(at) = time {
+                    self.seek(at);
+                }
                 self.story_pick = None;
                 if self.drawing != Some(clip.clip) {
                     self.drawing = None;
@@ -2205,6 +2224,7 @@ impl Studio {
                 }
             }
             Gesture::Trim { clip, start, end } => {
+                self.selected = Some(clip);
                 self.command(Command::Trim {
                     track: clip.track,
                     clip: clip.clip,
@@ -3409,6 +3429,9 @@ impl Studio {
     }
 
     fn seek(&mut self, at: Micros) {
+        if self.playhead != at && self.playing.is_none() {
+            self.decoding = None;
+        }
         self.playhead = at;
         self.restart();
     }
@@ -4366,7 +4389,10 @@ impl Studio {
         .spacing(6);
         if self.selected.is_some() && self.review.is_none() {
             bar = bar
-                .push(Icon::Cut.tool("Split at playhead · S", Message::Split))
+                .push(Icon::Cut.optional_tool(
+                    self.split_blocker().unwrap_or("Split at playhead · S"),
+                    self.applies(palette::Act::Split).then_some(Message::Split),
+                ))
                 .push(Icon::Trash.tool("Delete clip", Message::Delete))
                 .push(Space::new().width(8));
         }
