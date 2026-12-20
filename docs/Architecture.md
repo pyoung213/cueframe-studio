@@ -211,7 +211,17 @@ equals the one the draft was forked from; otherwise it is refused as stale and t
 
 **Storage.** `~/Movies/Cueframe Studio/<title>-<id>/project.json` plus `media/` and `exports/`.
 Every change saves by writing `project.json.tmp` and renaming it. A file from a newer build is
-refused on open and never rewritten.
+refused on open and never rewritten, even when it replaced ours while the project was open; a locked
+file is refused too. `Session::durable` is the last revision on disk. A gesture saves once, on release.
+
+**Recovery.** `recovery.rs` keeps one copy of each cut's last complete save in `recovery/`, written
+after the save itself. At open, a `.json.tmp` that reads and differs is an interrupted save and moves
+there too. Projects lists both with title, time and length before restoring. A damaged file is moved
+to `recovery/<cut>-<time>.damaged` and the last save put back under the same ID, so checkpoints and
+other cuts still fit; an interrupted save opens as a new cut. This is about files: undo is the
+session's history, and checkpoints are the person's named versions. `saving.rs` holds a close or
+switch while the last save has failed, after trying once more. Save a copy makes a separate project
+of the cut and its media.
 
 **Checkpoints.** The Projects page saves a named checkpoint of the open project to
 `checkpoints/<id>.json` (name, time and the project JSON; media stays in `media/` and is never

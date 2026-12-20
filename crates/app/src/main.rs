@@ -52,9 +52,11 @@ mod plan;
 mod points;
 mod rack;
 mod record;
+mod recovery;
 mod render;
 mod retake;
 mod sample_trim;
+mod saving;
 mod script;
 mod session;
 mod speech;
@@ -361,6 +363,7 @@ struct Studio {
     speaker: Option<Speaker>,
     notice: Option<String>,
     delivery: delivery::Delivery,
+    saving: saving::Saving,
     projects: Vec<store::Listed>,
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
@@ -502,6 +505,7 @@ enum Message {
     Export,
     Delivery(delivery::Action),
     Captions(captions::Action),
+    Saving(saving::Action),
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -640,6 +644,7 @@ impl Studio {
             speaker: None,
             notice: None,
             delivery: delivery::Delivery::default(),
+            saving: saving::Saving::default(),
             projects: Vec::new(),
             new_title: String::new(),
             checkpoints: Vec::new(),
@@ -687,10 +692,17 @@ impl Studio {
     }
 
     fn new() -> (Self, Task<Message>) {
-        let (dir, project, notice) = match store::last() {
-            Some((dir, project)) => (dir, project, None),
-            None => match store::create("Untitled project") {
-                Ok((dir, project)) => (dir, project, None),
+        let last = store::last();
+        let damage = match &last {
+            store::Last::Damaged(problem) => Some(format!(
+                "The project you had open could not be read: {problem}. See Recover below, or open another."
+            )),
+            _ => None,
+        };
+        let (dir, project, notice) = match last {
+            store::Last::Open(dir, project) => (dir, *project, None),
+            _ => match store::create("Untitled project") {
+                Ok((dir, project)) => (dir, project, damage.clone()),
                 Err(error) => (
                     std::env::temp_dir(),
                     Project::new("Untitled project"),
@@ -701,6 +713,9 @@ impl Studio {
         let mut studio = Self::with_session(session::Session::new(dir, project));
         studio.widths = layout::Widths::read(&store::root());
         studio.heights = lanes::Heights::read(&store::root());
+        if damage.is_some() {
+            studio.navigate(Page::Projects);
+        }
         studio.notice = notice;
         studio.styles = store::styles();
         if speech::installed() {
@@ -833,6 +848,9 @@ impl Studio {
                 | Message::OpenProject(_)
         ) {
             self.pending_rack = None;
+        }
+        if self.hold_unsaved(&message) {
+            return Task::none();
         }
         let previous = self.selected;
         let revision = self.session.revision();
@@ -1144,6 +1162,7 @@ impl Studio {
                 }
             }
             Message::Export => return self.open_delivery(),
+            Message::Saving(action) => return self.saving_action(action),
             Message::Captions(action) => self.caption_action(action),
             Message::Delivery(action) => return self.delivery_action(action),
             Message::NameFocused(true) => {}
@@ -1756,6 +1775,7 @@ impl Studio {
         if page == Page::Projects {
             self.projects = store::list();
             self.cuts = store::cuts(self.session.dir());
+            self.look_for_recoveries();
             self.checkpoints = store::checkpoints(self.session.dir());
         }
         self.page = page;
@@ -2213,6 +2233,7 @@ impl Studio {
         self.header_drag = None;
         self.rename = None;
         self.delivery.switch();
+        self.saving = saving::Saving::default();
         self.sound_check = None;
         self.stop_asset();
         self.bank = candidates::Bank::default();
@@ -4594,7 +4615,7 @@ impl Studio {
                     button(
                         text(style::fit(
                             &self.session.project().title,
-                            (self.window_width - 655.).max(90.),
+                            (self.window_width - 715.).max(90.),
                             style::TITLE
                         ))
                         .size(style::TITLE)
@@ -4603,12 +4624,12 @@ impl Studio {
                     .style(style::nav(self.page == Page::Projects))
                     .on_press(Message::Page(Page::Projects))
                 )
-                .clip(true)
-                .width(Length::Fill),
+                .clip(true),
                 text(&self.session.project().title).size(style::SMALL),
                 iced::widget::tooltip::Position::Bottom
             )
             .style(style::card),
+            container(self.saved_label()).width(Length::Fill),
             button(text("Editor").size(13).font(style::BOLD))
                 .style(style::nav(editor))
                 .on_press(Message::Page(Page::Editor)),
@@ -4659,9 +4680,7 @@ impl Studio {
         if editor && !self.session.drafts().is_empty() {
             header = header.push(self.draft_bar());
         }
-        if let Err(error) = self.session.saved() {
-            header = header.push(text(error).size(12).color(style::DANGER));
-        }
+        header = header.extend(self.unsaved_view());
         container(header)
             .padding([8, 16])
             .width(Length::Fill)
@@ -6281,6 +6300,8 @@ impl Studio {
             .fold(column![].spacing(8), |c, listed| {
                 let action: Element<'_, Message> = if listed.dir == self.session.dir() {
                     style::label("Open now")
+                } else if let Some(problem) = &listed.problem {
+                    text(problem).size(12).color(style::WARNING).into()
                 } else {
                     button(text("Open").size(12))
                         .style(style::ghost)
@@ -6356,10 +6377,9 @@ impl Studio {
                     .on_press(Message::CreateProject),
             ]
             .spacing(8),
-            cuts,
-            checkpoints,
-            list,
         ]
+        .extend(self.recoveries_view())
+        .extend([cuts, checkpoints.into(), list.into()])
         .spacing(18)
         .max_width(760);
         scrollable(container(page).padding(28).width(Length::Fill))

@@ -275,6 +275,17 @@ fn captioning(size: Size) -> Desk {
     desk
 }
 
+/// Quitting while the last change could not be saved.
+fn not_saved() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    desk.studio.session.fail_saves(true);
+    let track = track_at(&desk, 2);
+    let mute = cueframe_core::Command::Mute { track, muted: true };
+    desk.studio.command(mute);
+    desk.apply(vec![Message::Close]);
+    desk
+}
+
 /// The export line, while the file is made or when its place can't be written.
 fn exporting(failed: bool) -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
@@ -291,9 +302,10 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 8] = [
+const MADE: [Made; 9] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
+    ("not-saved", not_saved),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),

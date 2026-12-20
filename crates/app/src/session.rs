@@ -283,6 +283,8 @@ pub struct Session {
     /// The project before a slider or knob drag began.
     gesture: Option<Project>,
     saved: Result<(), String>,
+    /// The last revision that reached the disk.
+    durable: u64,
     subscribers: Vec<mpsc::Sender<Change>>,
     save: Save,
     drafts: std::collections::HashMap<uuid::Uuid, Draft>,
@@ -300,6 +302,16 @@ impl Session {
         Self::with_save(PathBuf::new(), project, |_, _| Ok(()))
     }
 
+    /// Makes every later save fail, or work again.
+    #[cfg(test)]
+    pub fn fail_saves(&mut self, fail: bool) {
+        self.save = if fail {
+            |_, _| Err("Could not save: the disk is full".into())
+        } else {
+            |_, _| Ok(())
+        };
+    }
+
     fn with_save(dir: PathBuf, project: Project, save: Save) -> Self {
         Self {
             dir,
@@ -310,6 +322,7 @@ impl Session {
             future: Vec::new(),
             gesture: None,
             saved: Ok(()),
+            durable: 1,
             subscribers: Vec::new(),
             save,
             drafts: std::collections::HashMap::new(),
@@ -334,6 +347,23 @@ impl Session {
 
     pub fn saved(&self) -> &Result<(), String> {
         &self.saved
+    }
+
+    pub fn durable(&self) -> u64 {
+        self.durable
+    }
+
+    /// Whether a slider or knob is held, its change not yet saved.
+    pub fn adjusting(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    /// Tries a failed save again, without making a new revision.
+    pub fn retry_save(&mut self) {
+        self.saved = (self.save)(&self.dir, &self.project);
+        if self.saved.is_ok() {
+            self.durable = self.revision;
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -672,6 +702,9 @@ impl Session {
 
     fn announce(&mut self) {
         self.revision += 1;
+        if self.saved.is_ok() {
+            self.durable = self.revision;
+        }
         let change = Change {
             revision: self.revision,
             save_error: self.saved.clone().err(),
@@ -858,6 +891,43 @@ mod tests {
         let stale = session.apply(Some(seen + 1), Command::Mute { track, muted: true });
         assert!(matches!(stale, Err(SessionError::Stale { .. })));
         assert_eq!(session.project(), &before);
+    }
+
+    #[test]
+    fn a_drag_is_saved_once_let_go_and_a_failed_save_stays_behind() {
+        let (mut session, track, _) = session(counted);
+        let before = session.durable();
+        for step in 1..=5 {
+            let gain = -f32::from(u8::try_from(step).unwrap());
+            session
+                .adjust(|p| {
+                    p.apply(Command::TrackGain {
+                        track,
+                        gain_db: gain,
+                    })
+                    .map(|_| ())
+                })
+                .unwrap();
+            assert!(session.adjusting() && session.durable() == before);
+        }
+        session.finish_gesture();
+        assert!(!session.adjusting());
+        assert_eq!(session.durable(), session.revision());
+        session.save = failing;
+        session
+            .apply(None, Command::Mute { track, muted: true })
+            .unwrap();
+        assert_eq!(session.durable(), session.revision() - 1);
+        session.retry_save();
+        assert!(session.saved().is_err() && session.durable() < session.revision());
+        let revision = session.revision();
+        session.save = counted;
+        session.retry_save();
+        assert!(session.saved().is_ok());
+        assert_eq!(
+            (session.durable(), session.revision()),
+            (revision, revision)
+        );
     }
 
     #[test]

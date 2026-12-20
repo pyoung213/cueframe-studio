@@ -172,6 +172,18 @@ pub fn time(us: u64) -> String {
 }
 
 /// A time to the millisecond, for placing edits.
+/// How long ago something happened, as people say it.
+pub fn ago(when: std::time::SystemTime) -> String {
+    let seconds = when.elapsed().map_or(0, |d| d.as_secs());
+    let (count, unit) = match seconds {
+        0..60 => return "just now".into(),
+        60..3_600 => (seconds / 60, "minute"),
+        3_600..86_400 => (seconds / 3_600, "hour"),
+        _ => (seconds / 86_400, "day"),
+    };
+    format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
 pub fn exact_time(us: u64) -> String {
     let ms = us.saturating_add(500) / 1000;
     format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)

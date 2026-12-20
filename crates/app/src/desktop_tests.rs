@@ -49,6 +49,37 @@ fn states(size: Size) -> Vec<(&'static str, Desk)> {
 }
 
 #[test]
+fn leaving_waits_for_changes_that_could_not_be_saved() {
+    let mut desk = Desk::new(finished_cut(), layout::SMALLEST);
+    desk.at("Saved");
+    desk.studio.session.fail_saves(true);
+    let track = desk.studio.session.project().tracks[2].id;
+    desk.studio
+        .command(Command::Mute { track, muted: true })
+        .unwrap();
+    desk.at("Not saved");
+    for (message, way) in [
+        (Message::Close, "Quit without saving"),
+        (Message::CreateProject, "Leave without saving"),
+    ] {
+        let before = desk.studio.session.opened();
+        desk.apply(vec![message]);
+        desk.at(way);
+        desk.at("Save a copy…");
+        assert_eq!(desk.studio.session.opened(), before, "nothing was lost");
+        desk.click("Stay");
+        assert!(desk.find(way).is_err());
+    }
+    // Trying again saves and goes where it was going.
+    desk.apply(vec![Message::CreateProject]);
+    desk.studio.session.fail_saves(false);
+    let before = desk.studio.session.opened();
+    desk.click("Try again");
+    assert_eq!(desk.studio.session.opened(), before + 1);
+    desk.at("Saved");
+}
+
+#[test]
 fn main_controls_are_whole_at_every_supported_size() {
     for size in SIZES {
         for (state, mut desk) in states(size) {

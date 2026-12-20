@@ -235,7 +235,36 @@ fn project_file(dir: &Path, id: Uuid) -> PathBuf {
     }
 }
 
-fn write_project(path: &Path, project: &Project) -> Result<(), String> {
+/// The schema a project file says it has, from its first bytes: it is always written first.
+fn schema_of(file: &Path) -> Option<u32> {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let file = std::fs::File::open(file).ok()?;
+    file.take(200).read_to_end(&mut start).ok()?;
+    let start = String::from_utf8_lossy(&start);
+    let after = start.split_once("\"schema_version\"")?.1;
+    let digits = after.trim_start_matches([':', ' ']);
+    digits
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Whether a project file was saved by a newer Studio than this one.
+pub fn is_newer(file: &Path) -> bool {
+    schema_of(file).is_some_and(|schema| schema > cueframe_core::SCHEMA_VERSION)
+}
+
+/// Puts a project in its file in one step. A file that is locked or from a newer Studio is
+/// refused, since replacing it would not need its permission.
+pub fn write_project(path: &Path, project: &Project) -> Result<Vec<u8>, String> {
+    if is_newer(path) {
+        return Err("Could not save: a newer Cueframe Studio saved this project".into());
+    }
+    if std::fs::metadata(path).is_ok_and(|file| file.permissions().readonly()) {
+        return Err("Could not save: the project file is locked".into());
+    }
     let bytes = project.to_json().map_err(|e| e.to_string())?;
     let temp = path.with_extension("json.tmp");
     let write = || -> std::io::Result<()> {
@@ -245,55 +274,121 @@ fn write_project(path: &Path, project: &Project) -> Result<(), String> {
         file.sync_all()?;
         std::fs::rename(&temp, path)
     };
-    write().map_err(|e| format!("Could not save: {e}"))
+    write().map_err(|e| format!("Could not save: {e}"))?;
+    Ok(bytes)
 }
 
 pub fn save(dir: &Path, project: &Project) -> Result<(), String> {
-    write_project(&project_file(dir, project.id), project)?;
+    let file = project_file(dir, project.id);
+    let bytes = write_project(&file, project)?;
+    crate::recovery::keep(dir, &file, &bytes);
     remember(dir, project.id);
     Ok(())
 }
 
 /// The project's main cut.
 pub fn open(dir: &Path) -> Result<Project, String> {
-    let project = read_project(&dir.join(PROJECT_FILE))?;
+    let file = main_file(dir);
+    let project = read_project(&file)?;
+    crate::recovery::set_aside_unfinished(dir, &file);
     remember(dir, project.id);
     Ok(project)
 }
 
-fn read_project(path: &Path) -> Result<Project, String> {
+pub fn read_project(path: &Path) -> Result<Project, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Could not open: {e}"))?;
     Project::from_json(&bytes).map_err(|e| e.to_string())
 }
 
 /// One cut of a project: the main one or an alternate.
 pub fn open_cut(dir: &Path, id: Uuid) -> Result<Project, String> {
-    let project = read_project(&project_file(dir, id))?;
+    let file = project_file(dir, id);
+    let project = read_project(&file)?;
     if project.id != id {
         return Err("That cut is gone.".into());
     }
+    crate::recovery::set_aside_unfinished(dir, &file);
     remember(dir, id);
     Ok(project)
 }
 
-fn remember(dir: &Path, cut: Uuid) {
+pub fn main_file(dir: &Path) -> PathBuf {
+    dir.join(PROJECT_FILE)
+}
+
+/// The files of a project's alternate cuts.
+pub fn cut_files(dir: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(dir.join(CUTS))
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|file| file.extension().is_some_and(|e| e == "json"))
+        .collect()
+}
+
+/// Saves one cut as a project of its own, with the media it uses, in a new folder in `place`.
+pub fn save_copy(dir: &Path, project: &Project, place: &Path) -> Result<PathBuf, String> {
+    let mut copy = project.clone();
+    copy.id = Uuid::new_v4();
+    let folder = place.join(folder_name(&copy.title, copy.id));
+    let fill = || -> Result<(), String> {
+        std::fs::create_dir_all(media_dir(&folder))
+            .map_err(|e| format!("Could not save a copy: {e}"))?;
+        for asset in &copy.assets {
+            let from = media_path(dir, asset);
+            // Media already missing here is missing there too.
+            if from.exists() {
+                std::fs::copy(&from, media_path(&folder, asset))
+                    .map_err(|e| format!("Could not copy {}: {e}", asset.name))?;
+                let _ = std::fs::copy(events_file(dir, asset), events_file(&folder, asset));
+            }
+        }
+        write_project(&main_file(&folder), &copy).map(|_| ())
+    };
+    fill().inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&folder);
+    })?;
+    Ok(folder)
+}
+
+pub fn remember(dir: &Path, cut: Uuid) {
     let _ = std::fs::write(
         root().join(".last"),
         format!("{}\n{cut}", dir.to_string_lossy()),
     );
 }
 
-/// The project and cut opened last, if it still opens.
-pub fn last() -> Option<(PathBuf, Project)> {
+/// What was open last time.
+pub enum Last {
+    Nothing,
+    Open(PathBuf, Box<Project>),
+    /// It no longer opens, and why.
+    Damaged(String),
+}
+
+pub fn last() -> Last {
+    let Some((dir, cut)) = last_place() else {
+        return Last::Nothing;
+    };
+    let project = match cut {
+        Some(id) if cut_file(&dir, id).is_file() => open_cut(&dir, id),
+        _ => open(&dir),
+    };
+    match project {
+        Ok(project) => Last::Open(dir, Box::new(project)),
+        // Moved or thrown away: nothing to recover.
+        Err(_) if !dir.is_dir() => Last::Nothing,
+        Err(problem) => Last::Damaged(problem),
+    }
+}
+
+fn last_place() -> Option<(PathBuf, Option<Uuid>)> {
     let text = std::fs::read_to_string(root().join(".last")).ok()?;
     let mut lines = text.lines();
     let dir = PathBuf::from(lines.next()?);
     let cut = lines.next().and_then(|id| id.parse().ok());
-    let project = match cut {
-        Some(id) => open_cut(&dir, id).or_else(|_| open(&dir)),
-        None => open(&dir),
-    };
-    project.ok().map(|project| (dir, project))
+    Some((dir, cut))
 }
 
 #[derive(Clone, Debug)]
@@ -359,7 +454,9 @@ fn media_in_use(dir: &Path, except: Uuid) -> std::collections::BTreeSet<String> 
                 serde_json::from_slice(&std::fs::read(entry.path()).ok()?).ok()?;
             serde_json::from_value::<Project>(file.project).ok()
         });
-    for project in projects.chain(saved) {
+    let recoverable = crate::recovery::kept(dir);
+    let recoverable = recoverable.into_iter().filter(|p| p.id != except);
+    for project in projects.chain(saved).chain(recoverable) {
         used.extend(project.assets.into_iter().map(|a| a.file));
     }
     used
@@ -375,6 +472,7 @@ pub fn remove_cut(dir: &Path, id: Uuid, open: Uuid) -> Result<Vec<String>, Strin
     let cut = read_project(&file).map_err(|_| "Only alternate cuts can be removed.".to_owned())?;
     let used = media_in_use(dir, id);
     std::fs::remove_file(&file).map_err(|e| format!("Could not remove the cut: {e}"))?;
+    crate::recovery::forget(dir, &file);
     let mut removed = Vec::new();
     for asset in cut.assets {
         if !used.contains(&asset.file)
@@ -391,6 +489,8 @@ pub struct Listed {
     pub dir: PathBuf,
     pub title: String,
     pub modified: SystemTime,
+    /// Why it can't be opened, if it can't.
+    pub problem: Option<String>,
 }
 
 /// Every project in the projects folder, newest first.
@@ -402,12 +502,22 @@ pub fn list() -> Vec<Listed> {
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let file = entry.path().join(PROJECT_FILE);
-            let modified = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
-            let project = Project::from_json(&std::fs::read(&file).ok()?).ok()?;
+            // Listed even when its file is gone, if there is a copy to go back to.
+            let modified = [file.clone(), crate::recovery::copy_of(&entry.path(), &file)]
+                .iter()
+                .find_map(|file| std::fs::metadata(file).and_then(|m| m.modified()).ok())?;
+            let (title, problem) = match read_project(&file) {
+                Ok(project) => (project.title, None),
+                Err(problem) => (
+                    entry.file_name().to_string_lossy().into_owned(),
+                    Some(problem),
+                ),
+            };
             Some(Listed {
                 dir: entry.path(),
-                title: project.title,
+                title,
                 modified,
+                problem,
             })
         })
         .collect();
