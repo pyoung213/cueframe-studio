@@ -194,3 +194,42 @@ fn the_inspector_and_expanded_automation_leave_the_timeline_in_reach() {
         desk.at("Play");
     }
 }
+
+#[test]
+fn action_states_and_transport_anchors() {
+    use iced::widget::{button::Status, text_editor};
+    let theme = style::theme();
+    let active = style::ghost(&theme, Status::Active);
+    assert_ne!(
+        active.background,
+        style::ghost(&theme, Status::Hovered).background
+    );
+    assert_ne!(
+        active.text_color,
+        style::ghost(&theme, Status::Disabled).text_color
+    );
+    assert!(style::nav(true)(&theme, Status::Active).border.width > active.border.width);
+    assert!(style::primary(&theme, Status::Pressed).border.width > active.border.width);
+    assert!(
+        style::editor(&theme, text_editor::Status::Focused { is_hovered: false })
+            .border
+            .width
+            > 1.
+    );
+    let mut project = finished_cut();
+    project.title = "Wide W 漢字 ".repeat(48);
+    for size in [12., 18., 24.] {
+        let fitted = style::fit(&project.title, 120., size);
+        assert!(fitted.ends_with('…'));
+        assert!(style::measure(&fitted, size) <= 120.);
+    }
+    let mut desk = Desk::new(project, layout::SMALLEST);
+    let play = desk.at("Play");
+    let line = desk.lane_point(1, 14 * S, 30.);
+    desk.click_at(line);
+    assert_eq!(desk.at("Play"), play);
+    desk.at("Settings");
+    let mut desk = Desk::new(finished_cut(), Size::new(1280., 800.));
+    desk.click("Narration");
+    assert!(desk.asks("Listen").is_empty());
+}

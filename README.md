@@ -198,3 +198,5 @@ Click the body of a waveform to select and seek. Press S to split, leaving at le
 Export starts with Full mix, honoring mutes. Choose a named track for an isolated delivery. Sound check follows that choice while monitor solo stays independent.
 
 Narration reports elapsed time, playback and take length. Cancel targets a single generation. Detach stops waiting while a request or transfer is pending. Retry reuses the unchanged script and voice. A failed regeneration can restore the last good take.
+
+Hover a shortened clip title to read more. The playback controls stay in place when you select a clip. Tab and Shift+Tab move between focusable fields.

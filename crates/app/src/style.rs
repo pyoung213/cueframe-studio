@@ -3,6 +3,12 @@
 use iced::widget::{button, container, text_editor};
 use iced::{Background, Border, Color, Element, Font, Theme, color};
 
+pub const SMALL: f32 = 12.;
+pub const TITLE: f32 = 14.;
+pub const GAP: f32 = 6.;
+pub const CONTROL: f32 = 30.;
+const RADIUS: f32 = 5.;
+
 pub const BACKGROUND: Color = color!(0x0010_1216);
 pub const PANEL: Color = color!(0x18_1b_21);
 pub const RAISED: Color = color!(0x0024_2932);
@@ -52,88 +58,111 @@ pub fn card(_: &Theme) -> container::Style {
 pub fn editor(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let mut style = text_editor::default(theme, status);
     style.background = Background::Color(RAISED);
-    style.border = Border::default().rounded(7).color(LINE).width(1);
+    style.border = if matches!(status, text_editor::Status::Focused { .. }) {
+        Border::default().rounded(RADIUS).color(ACCENT).width(2)
+    } else {
+        Border::default().rounded(RADIUS).color(LINE).width(1)
+    };
     style
 }
 
-/// A quiet button that lights up teal when it is the current choice.
+fn control(status: button::Status, fill: Color, ink: Color, selected: bool) -> button::Style {
+    let (surface, text_color, edge, width) = match status {
+        button::Status::Disabled => (PANEL, color!(0x78_82_91), LINE, 1.),
+        button::Status::Pressed => (BACKGROUND, ACCENT, ACCENT, 2.),
+        button::Status::Hovered => (
+            if ink == BACKGROUND {
+                color!(0x81_eb_d6)
+            } else {
+                LINE
+            },
+            if ink == BACKGROUND { BACKGROUND } else { TEXT },
+            MUTED,
+            1.,
+        ),
+        button::Status::Active if selected => (fill, ink, ACCENT, 1.5),
+        button::Status::Active => (fill, ink, if fill == PANEL { PANEL } else { LINE }, 1.),
+    };
+    button::Style {
+        background: Some(surface.into()),
+        text_color,
+        border: Border::default().rounded(RADIUS).width(width).color(edge),
+        ..button::Style::default()
+    }
+}
+
 pub fn nav(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        let mut style = button::text(theme, status);
-        style.border = Border::default().rounded(5);
-        style.text_color = MUTED;
+    move |_, status| {
         if active {
-            style.background = Some(Background::Color(ACCENT_DIM));
-            style.text_color = ACCENT;
-        } else if matches!(status, button::Status::Hovered) {
-            style.text_color = TEXT;
-            style.background = Some(Background::Color(RAISED));
+            control(status, ACCENT_DIM, ACCENT, true)
+        } else {
+            control(status, PANEL, TEXT, false)
         }
-        style
     }
 }
 
 pub fn switch(active: bool, accent: Color) -> impl Fn(&Theme, button::Status) -> button::Style {
     move |theme, status| {
-        let mut style = ghost(theme, status);
         if active {
-            style.background = Some(Background::Color(accent));
-            style.text_color = BACKGROUND;
-            style.border.color = accent;
-        }
-        style
-    }
-}
-
-pub fn ghost(theme: &Theme, status: button::Status) -> button::Style {
-    let mut style = button::secondary(theme, status);
-    style.background = Some(Background::Color(match status {
-        button::Status::Hovered => LINE,
-        _ => RAISED,
-    }));
-    style.text_color = if matches!(status, button::Status::Disabled) {
-        MUTED
-    } else {
-        TEXT
-    };
-    style.border = Border::default().rounded(5).color(LINE).width(1);
-    style
-}
-
-pub fn primary(theme: &Theme, status: button::Status) -> button::Style {
-    let mut style = button::primary(theme, status);
-    style.border = Border::default().rounded(5);
-    if !matches!(status, button::Status::Disabled) {
-        style.background = Some(Background::Color(
-            if matches!(status, button::Status::Hovered) {
-                color!(0x81_eb_d6)
-            } else {
-                ACCENT
-            },
-        ));
-        style.text_color = BACKGROUND;
-    }
-    style
-}
-
-pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        let mut style = if active {
-            primary(theme, status)
+            control(status, accent, BACKGROUND, true)
         } else {
             ghost(theme, status)
-        };
-        style.border = style.border.rounded(5);
-        style
+        }
     }
+}
+
+pub fn ghost(_: &Theme, status: button::Status) -> button::Style {
+    control(status, RAISED, TEXT, false)
+}
+pub fn primary(_: &Theme, status: button::Status) -> button::Style {
+    control(status, ACCENT, BACKGROUND, true)
+}
+pub fn chip(active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |theme, status| {
+        if active {
+            nav(true)(theme, status)
+        } else {
+            ghost(theme, status)
+        }
+    }
+}
+
+pub fn measure(content: &str, size: f32) -> f32 {
+    use iced::advanced::text::{self, Paragraph};
+    <iced::Renderer as text::Renderer>::Paragraph::with_text(text::Text {
+        content,
+        bounds: iced::Size::INFINITE,
+        size: size.into(),
+        line_height: text::LineHeight::default(),
+        font: Font::DEFAULT,
+        align_x: text::Alignment::Left,
+        align_y: iced::alignment::Vertical::Top,
+        shaping: text::Shaping::Basic,
+        wrapping: text::Wrapping::None,
+    })
+    .min_width()
+}
+
+pub fn fit(label: &str, width: f32, size: f32) -> String {
+    let line = label.lines().next().unwrap_or_default();
+    if measure(line, size) <= width {
+        return line.into();
+    }
+    let available = width - measure("…", size);
+    if available < 0. {
+        return String::new();
+    }
+    let ends: Vec<_> = line.char_indices().map(|(start, _)| start).collect();
+    let count = ends.partition_point(|end| measure(&line[..*end], size) <= available);
+    format!("{}…", line[..ends[count.saturating_sub(1)]].trim_end())
 }
 
 pub fn label<'a, M: 'a>(content: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, M> {
-    iced::widget::text(content).size(12).color(MUTED).into()
+    iced::widget::text(content).size(SMALL).color(MUTED).into()
 }
 
 pub fn heading<'a, M: 'a>(content: impl iced::widget::text::IntoFragment<'a>) -> Element<'a, M> {
-    iced::widget::text(content).size(14).font(BOLD).into()
+    iced::widget::text(content).size(TITLE).font(BOLD).into()
 }
 
 /// 83.4 s as "1:23.4".

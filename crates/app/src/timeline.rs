@@ -814,7 +814,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         renderer: &Renderer,
         _theme: &Theme,
         bounds: Rectangle,
-        _cursor: mouse::Cursor,
+        cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         let mut frame = Frame::new(renderer, bounds.size());
         let width = bounds.width;
@@ -875,6 +875,18 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }),
             style::ACCENT,
         );
+        if state.drag.is_none()
+            && state.gain.is_none()
+            && let Some(at) = cursor.position_in(bounds)
+            && let Some((lane, target, _)) = self.hit(at)
+            && at.y < self.lane_top(lane) + 24.
+            && let Some(clip) = self.project.tracks[lane]
+                .clips
+                .iter()
+                .find(|clip| clip.id == target.clip)
+        {
+            self.hover_name(&mut frame, clip, at);
+        }
         vec![frame.into_geometry()]
     }
 
@@ -1069,6 +1081,40 @@ impl Timeline<'_> {
         }
     }
 
+    fn hover_name(&self, frame: &mut Frame, clip: &Clip, at: Point) {
+        let title = clip
+            .label
+            .clone()
+            .or_else(|| {
+                clip.performance
+                    .as_ref()
+                    .map(cueframe_core::Performance::plain_text)
+            })
+            .or_else(|| {
+                self.project
+                    .asset(clip.asset_id)
+                    .map(|asset| asset.name.clone())
+            })
+            .unwrap_or_default();
+        let width = style::measure(&title, style::SMALL);
+        if width < self.x(clip.duration_us) - 14. {
+            return;
+        }
+        let position = Point::new((at.x - width.min(420.) / 2.).max(0.), at.y - 28.);
+        frame.fill_rectangle(
+            position,
+            Size::new(width.min(420.) + 16., 24.),
+            style::BACKGROUND,
+        );
+        frame.fill_text(Text {
+            content: style::fit(&title, 420., style::SMALL),
+            position: Point::new(position.x + 8., position.y + 4.),
+            size: style::SMALL.into(),
+            color: style::TEXT,
+            ..Text::default()
+        });
+    }
+
     fn draw_clip(
         &self,
         frame: &mut Frame,
@@ -1156,19 +1202,13 @@ impl Timeline<'_> {
             (None, None) => "Missing media".into(),
         };
         if size.width > 20.0 {
-            let name = name
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .take(((size.width - 12.0) / 7.0) as usize)
-                .collect::<String>();
+            let title = if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
+                format!("{state} · {name}")
+            } else {
+                name
+            };
             frame.fill_text(Text {
-                content: if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
-                    format!("{state} · {name}")
-                } else {
-                    name.lines().next().unwrap_or_default().to_owned()
-                },
+                content: style::fit(&title, size.width - 14., 11.),
                 position: Point::new(left + 7.0, top + 2.0),
                 color: style::TEXT,
                 size: 11.0.into(),

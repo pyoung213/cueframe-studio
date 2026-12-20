@@ -905,3 +905,5 @@ Timeline selection commits on release so mounting the inspector cannot interrupt
 Desktop delivery snapshots the session opening, revision and output scope across the save picker. Sound check, WAV and WebM resolve that same scope. The monitor solo stays local to playback. Caption sidecars do not require unmuted audio.
 
 Narration invalidates its request UUID on cancellation. A late queue receipt cancels only its own job. Polls never overlap and WAV validation precedes preview and placement. Results arriving on another page stay available without interrupting playback.
+
+Shared button states live in style.rs. The timeline measures title runs with the renderer paragraph API before adding an ellipsis. Desktop tests protect focus borders, disabled actions and the transport anchor at minimum width.

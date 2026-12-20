@@ -1534,6 +1534,13 @@ impl Studio {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
+        if matches!(key.as_ref(), Key::Named(Named::Tab)) {
+            return if modifiers.shift() {
+                iced::widget::operation::focus_previous()
+            } else {
+                iced::widget::operation::focus_next()
+            };
+        }
         if matches!(key.as_ref(), Key::Named(Named::Escape))
             && (self.rename.is_some() || self.header_drag.is_some())
         {
@@ -4023,17 +4030,26 @@ impl Studio {
     fn top_bar(&self) -> Element<'_, Message> {
         let editor = matches!(self.page, Page::Editor | Page::Narration | Page::Media);
         let bar = row![
-            container(
-                button(
-                    text(&self.session.project().title)
-                        .size(14)
+            iced::widget::tooltip(
+                container(
+                    button(
+                        text(style::fit(
+                            &self.session.project().title,
+                            (self.window_width - 655.).max(90.),
+                            style::TITLE
+                        ))
+                        .size(style::TITLE)
                         .wrapping(iced::widget::text::Wrapping::None)
+                    )
+                    .style(style::nav(self.page == Page::Projects))
+                    .on_press(Message::Page(Page::Projects))
                 )
-                .style(style::nav(self.page == Page::Projects))
-                .on_press(Message::Page(Page::Projects))
+                .clip(true)
+                .width(Length::Fill),
+                text(&self.session.project().title).size(style::SMALL),
+                iced::widget::tooltip::Position::Bottom
             )
-            .clip(true)
-            .width(Length::Fill),
+            .style(style::card),
             button(text("Editor").size(13).font(style::BOLD))
                 .style(style::nav(editor))
                 .on_press(Message::Page(Page::Editor)),
@@ -4463,7 +4479,7 @@ impl Studio {
             Space::new().width(Length::Fill),
         ]
         .align_y(Alignment::Center)
-        .spacing(6);
+        .spacing(style::GAP);
         if self.selected.is_some() && self.review.is_none() {
             bar = bar
                 .push(Icon::Cut.optional_tool(
@@ -4472,6 +4488,8 @@ impl Studio {
                 ))
                 .push(Icon::Trash.tool("Delete clip", Message::Delete))
                 .push(Space::new().width(8));
+        } else {
+            bar = bar.push(Space::new().width(2. * style::CONTROL + 2. * style::GAP + 8.));
         }
         bar.push(Icon::Minus.tool("Zoom out", Message::Zoom(self.px_per_s / 1.25)))
             .push(slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(80))
@@ -4621,8 +4639,7 @@ impl Studio {
         if shown.inspector {
             top = top.push(self.inspector());
         }
-        let mut main =
-            column![top, container(self.transport()).padding([8, 16])].width(Length::Fill);
+        let mut main = column![top].width(Length::Fill);
         if let Some((track, clip)) = audio {
             main = main.push(audio_strip(
                 track,
@@ -4634,7 +4651,9 @@ impl Studio {
                 self.track_editor == Some(track.id),
             ));
         }
-        let main = main.push(self.timeline());
+        let main = main
+            .push(container(self.transport()).padding([8, 16]))
+            .push(self.timeline());
         if let Some((_, drawer)) = drawer {
             row![drawer, main].into()
         } else {

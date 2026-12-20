@@ -187,12 +187,20 @@ impl Icon {
             style::TEXT
         });
         let button = button(icon)
+            .width(style::CONTROL)
+            .height(style::CONTROL)
             .padding(7)
             .style(if play { style::primary } else { style::ghost })
             .on_press_maybe(action);
         tooltip(
             container(button).id(label),
-            text(label).size(12),
+            text(match label {
+                "Play" => "Play · Space",
+                "Pause" => "Pause · Space",
+                "Delete clip" => "Delete clip · Delete",
+                _ => label,
+            })
+            .size(style::SMALL),
             tooltip::Position::Top,
         )
         .style(style::card)
