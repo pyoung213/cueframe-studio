@@ -211,3 +211,5 @@ In Media, filter by type or search by name. Preview leaves the playhead alone. D
 Select an audio track header or Track mix to open the lower rack. Compare dry affects monitoring only. Drag device titles or select one and use Alt+Left/Right. Bypass preserves the slot and its settings.
 
 Track and master meters show live stereo peaks. Hover for held dBFS and click the bars to reset clipping. Click the master dBFS value to analyze loudness in LUFS and seek to findings. A mix finding selects the loudest estimated contributing clip at that instant.
+
+Edit a narration clip and generate alternate readings. A and B loop the line with one second of context and the rest of the mix. Keep timing leaves later clips in place. Ripple shifts later lines on that track. Discard removes the take from the list and retains the recording for history.

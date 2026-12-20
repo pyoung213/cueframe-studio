@@ -504,7 +504,9 @@ impl Narration {
         (task, None)
     }
 
-    /// Says the take is on the timeline now, as this clip.
+    pub fn generated(&self) -> Option<(Performance, Profile)> {
+        Some((self.performance.clone(), self.take_voice.clone()?))
+    }
     pub fn placed(&mut self, target: ClipRef) {
         self.target = Some(target);
         self.notice = Some("On the timeline. Select the speaker lane to adjust its sound.".into());
@@ -1500,7 +1502,9 @@ mod placement_tests {
         assert_eq!(studio.session.project(), &original);
         let _ = studio.handle(crate::Message::EditNarration);
         let _ = studio.narration.update(Message::Generate);
-        let _ = studio.narration.update(Message::Audio(Ok(bytes)));
+        studio.page = Page::Editor;
+        let _ = studio.narration_update(Message::Audio(Ok(bytes)));
+        assert!(studio.bank.available());
         let _ = studio.narration_update(Message::Place);
         assert_eq!(studio.session.project().tracks.len(), original.tracks.len());
         assert_eq!(studio.session.project().tracks[1].clips.len(), 1);

@@ -935,3 +935,5 @@ The Media browser uses shared PCM, cached peaks and bounded poster decoding. Pre
 Preset order and bypass are independent. Absent bypass lists preserve older projects. Rack edits preflight a chain before the session command. Monitor comparison omits the selected track’s de-esser, tone and preset while retaining level and ducking. Offline delivery always uses stored settings.
 
 Live playback attaches one preallocated stereo peak tap per audible lane and one before the master clamp. The mixer posts per-block maxima through relaxed atomics. The UI drains them at 20 Hz and clears the display when playback ends. Offline renders omit the taps.
+
+Replacement candidates live in .takes/<cut> as request records referencing a single project WAV and a snapshot of the target clip. A/B renders a temporary project through the timeline mixer. Commit validates the snapshot through the core retake operation and writes one session edit. Unplaced takes never enter delivery.

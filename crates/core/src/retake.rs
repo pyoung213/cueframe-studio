@@ -14,6 +14,19 @@ pub struct Sentence {
     splits: [uuid::Uuid; 2],
 }
 
+impl Sentence {
+    pub fn whole(at: ClipAt, original: Clip) -> Self {
+        Self {
+            at,
+            start_us: original.start_us,
+            end_us: original.end_us(),
+            script: original.performance.clone().unwrap_or_default(),
+            original,
+            splits: [uuid::Uuid::new_v4(), uuid::Uuid::new_v4()],
+        }
+    }
+}
+
 impl Project {
     pub fn sentence(&self, at: ClipAt, word: usize) -> Result<Sentence, EditError> {
         let lane = self.track(at.track)?;

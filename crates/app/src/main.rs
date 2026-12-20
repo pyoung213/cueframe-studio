@@ -4,6 +4,7 @@
 
 mod audition;
 mod burn;
+mod candidates;
 mod capture;
 mod clip_menu;
 mod compose;
@@ -339,7 +340,7 @@ struct Studio {
     preview_until: Option<Micros>,
     /// Whether the story panel is open. Hiding it keeps the selection.
     story_open: bool,
-    /// The window's width, to decide which side panels fit.
+    bank: candidates::Bank,
     library: library::Library,
     widths: layout::Widths,
     resizing: Option<layout::Side>,
@@ -379,6 +380,7 @@ enum Message {
     CachedPeaks(Uuid, Option<Arc<[f32]>>),
     Probed(Uuid, Result<Arc<video::VideoInfo>, String>),
     FrameDecoded(Look, Result<Arc<video::Frame>, String>),
+    Candidate(candidates::Action),
     Library(library::Action),
     Import,
     Imported(Vec<Imported>),
@@ -583,6 +585,7 @@ impl Studio {
             suggesting: false,
             preview_until: None,
             story_open: true,
+            bank: candidates::Bank::default(),
             library: library::Library::default(),
             widths: layout::Widths::default(),
             resizing: None,
@@ -860,6 +863,11 @@ impl Studio {
                     Err(error) => self.notice = Some(error),
                 }
             }
+            Message::Candidate(action) => {
+                if let Err(reason) = self.candidate_action(action) {
+                    self.notice = Some(reason);
+                }
+            }
             Message::Library(action) => return self.library_action(action),
             Message::Import => return Self::import(),
             Message::Imported(results) => {
@@ -901,20 +909,7 @@ impl Studio {
                 self.stop();
                 self.playhead = self.step_target(forward);
             }
-            Message::Frame => {
-                if let Some(playing) = &mut self.playing {
-                    playing.levels.refresh();
-                    self.playhead = playing.clock.now(playing.from);
-                    let end = self
-                        .preview_until
-                        .unwrap_or(Micros::MAX)
-                        .min(self.session.project().duration_us());
-                    if self.playhead >= end {
-                        self.playhead = end;
-                        self.stop();
-                    }
-                }
-            }
+            Message::Frame => self.advance_playback(),
             Message::Zoom(px) => self.px_per_s = px.clamp(5.0, 400.0),
             Message::Split => {
                 if let Some(ClipRef { track, clip }) = self.selected
@@ -1026,6 +1021,14 @@ impl Studio {
                     Some((target, clip.performance.clone()?, clip.voice_id.clone()))
                 });
                 if let Some((target, performance, voice_id)) = opened {
+                    if let Some((_, original)) = self.clip(target) {
+                        self.bank.open(
+                            self.session.dir(),
+                            self.session.project(),
+                            target,
+                            original.clone(),
+                        );
+                    }
                     self.page = Page::Narration;
                     return self
                         .narration
@@ -1683,7 +1686,32 @@ impl Studio {
         }
     }
 
+    fn advance_playback(&mut self) {
+        if let Some(playing) = &mut self.playing {
+            playing.levels.refresh();
+            self.playhead = playing.clock.now(playing.from);
+            let end = self
+                .preview_until
+                .unwrap_or_else(|| self.session.project().duration_us());
+            if self.playhead >= end {
+                if let Some(take) = self.bank.playing {
+                    self.stop();
+                    if let Err(error) = self.candidate_action(candidates::Action::Compare(
+                        (!take.is_nil()).then_some(take),
+                    )) {
+                        self.notice = Some(error);
+                    }
+                    return;
+                }
+                self.playhead = end;
+                self.stop();
+            }
+        }
+    }
     fn navigate(&mut self, page: Page) {
+        if self.bank.playing.is_some() && page != Page::Narration {
+            self.stop();
+        }
         self.stop_asset();
         self.library.dragging = None;
         self.header_drag = None;
@@ -2127,6 +2155,7 @@ impl Studio {
         self.delivery = None;
         self.sound_check = None;
         self.stop_asset();
+        self.bank = candidates::Bank::default();
         self.library = library::Library::default();
         self.session.open(dir, project);
         self.agents.jobs_mut().cancel_all();
@@ -3983,6 +4012,8 @@ impl Studio {
 
     fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
         if matches!(message, narration::Message::CancelEdit) {
+            self.stop();
+            self.bank = candidates::Bank::default();
             self.selected = self
                 .narration
                 .target
@@ -4010,6 +4041,8 @@ impl Studio {
             }
             self.narration.playing = false;
         }
+        let generated = matches!(message, narration::Message::Audio(Ok(_)))
+            && self.narration.sentence.is_none();
         let (task, event) = self.narration.update(message);
         match event {
             Some(narration::Event::SaveTurn) => {
@@ -4043,6 +4076,12 @@ impl Studio {
                 }
             }
             Some(narration::Event::Preview(audio)) => {
+                if self.bank.playing.is_some() {
+                    self.stop();
+                }
+                if generated && let Err(error) = self.save_candidate(&audio) {
+                    self.notice = Some(error);
+                }
                 if self.page == Page::Narration {
                     self.preview(audio.to_vec());
                     self.narration.playing = self
@@ -4157,6 +4196,15 @@ impl Studio {
         performance: cueframe_core::Performance,
         voice: &engine::Profile,
     ) {
+        if self.bank.active() && self.narration.target.is_some() {
+            if let Err(error) = self.candidate_action(candidates::Action::Commit(
+                self.narration.request,
+                cueframe_core::TurnTiming::Keep,
+            )) {
+                self.notice = Some(error);
+            }
+            return;
+        }
         let name = if voice.name.is_empty() {
             "Narration".to_owned()
         } else {
@@ -4260,6 +4308,7 @@ impl Studio {
             speaker.timeline = None;
         }
         self.playing = None;
+        self.bank.playing = None;
         self.preview_until = None;
     }
 
@@ -4550,6 +4599,14 @@ impl Studio {
                     .map(Message::Narration),
             ),
             Page::Settings(_) | Page::Voices | Page::Editor | Page::Projects => return None,
+        };
+        let content: Element<'_, Message> = if self.page == Page::Narration
+            && self.bank.available()
+            && self.narration.sentence.is_none()
+        {
+            column![content, container(self.bank.view()).padding(8)].into()
+        } else {
+            content
         };
         let panel = container(content)
             .width(width)
