@@ -2,6 +2,7 @@
 //! either edge and snap to other edges and the playhead.
 
 mod fade;
+pub mod scale;
 
 use crate::mixer::Audio;
 use crate::style;
@@ -13,6 +14,8 @@ use iced::widget::canvas::{self, Event, Frame, Geometry, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, color};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+pub use scale::Scale;
 
 pub fn speaker_color(project: &Project, id: Option<Uuid>) -> Option<Color> {
     let id = id?;
@@ -55,6 +58,8 @@ pub fn display_value(parameter: Parameter, level: f32) -> String {
 }
 const EDGE_PX: f32 = 7.0;
 const SNAP_PX: f32 = 8.0;
+/// Grid lines hold less firmly than clip edges and the playhead, so there is room between them.
+const GRID_SNAP_PX: f32 = 4.0;
 const DRAG_PX: f32 = 3.0;
 /// The band along the bottom of a picture clip that shows its camera moves.
 const CAMERA_H: f32 = 10.0;
@@ -84,6 +89,12 @@ pub enum Gesture {
     /// A click on an empty lane: nothing selected, playhead moved there.
     Background(Micros),
     Seek(Micros),
+    /// Zoom by this factor around this pixel.
+    Zoom(f32, f32),
+    /// Scroll to this many pixels into the edit.
+    Scroll(f64),
+    /// Frame the whole project.
+    Fit,
     Move {
         clip: ClipRef,
         to: Uuid,
@@ -111,7 +122,10 @@ pub struct Timeline<'a> {
     pub cached_peaks: &'a std::collections::HashMap<Uuid, std::sync::Arc<[f32]>>,
     pub thumbs: &'a crate::thumbs::Thumbs,
     pub videos: &'a std::collections::HashMap<Uuid, std::sync::Arc<crate::video::VideoInfo>>,
-    pub px_per_s: f32,
+    pub scale: Scale,
+    pub heights: &'a crate::lanes::Heights,
+    /// Dragged clips and edges stick to nearby edges, the playhead and the grid.
+    pub snapping: bool,
     pub playhead: Micros,
     pub selected: Option<ClipRef>,
     pub drawing: Option<Uuid>,
@@ -147,12 +161,13 @@ struct Drag {
     start: Micros,
     end: Micros,
     lane: usize,
+    /// The time it stuck to, drawn as a guide.
+    guide: Option<Micros>,
 }
 
 #[derive(Default)]
 pub struct State {
-    alt: bool,
-    shift: bool,
+    modifiers: iced::keyboard::Modifiers,
     /// The pointer in the window, where a menu opens.
     window: Point,
     clicked: Option<(Point, Instant)>,
@@ -162,6 +177,14 @@ pub struct State {
     gain: Option<GainDrag>,
     drag: Option<Drag>,
     scrubbing: bool,
+}
+
+impl State {
+    /// A press here would be the second of a double-click.
+    fn again(&self, at: Point) -> bool {
+        self.clicked
+            .is_some_and(|(place, when)| place.distance(at) < 6.0 && when.elapsed() <= TWICE)
+    }
 }
 
 struct GainDrag {
@@ -190,7 +213,7 @@ const TWICE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 30
 const ON_LINE_PX: f32 = 8.0;
 
 impl Timeline<'_> {
-    fn expanded(&self) -> Option<usize> {
+    pub fn expanded(&self) -> Option<usize> {
         let at = self.selected.filter(|s| Some(s.clip) == self.drawing)?;
         self.project
             .tracks
@@ -198,20 +221,16 @@ impl Timeline<'_> {
             .position(|track| track.id == at.track)
     }
     fn lane_top(&self, lane: usize) -> f32 {
-        RULER_H
-            + lane as f32 * LANE_H
-            + if self.expanded().is_some_and(|index| index < lane) {
+        RULER_H + (0..lane).map(|index| self.lane_height(index)).sum::<f32>()
+    }
+    pub fn lane_height(&self, lane: usize) -> f32 {
+        let track = self.project.tracks.get(lane);
+        track.map_or(LANE_H, |track| self.heights.of(track.id))
+            + if self.expanded() == Some(lane) {
                 EXTRA_HEIGHT
             } else {
                 0.0
             }
-    }
-    pub fn lane_height(&self, lane: usize) -> f32 {
-        if self.expanded() == Some(lane) {
-            LANE_H + EXTRA_HEIGHT
-        } else {
-            LANE_H
-        }
     }
     fn gain_top(&self, lane: usize) -> f32 {
         self.lane_top(lane) + 29.0
@@ -288,7 +307,7 @@ impl Timeline<'_> {
         let baseline = self.project.tracks[lane].baseline(self.parameter);
         let mut points = clip.visible_curve(self.parameter, baseline);
         let before = points.clone();
-        let (near, segment) = self.grabbed(clip, lane, &points, at, state.alt);
+        let (near, segment) = self.grabbed(clip, lane, &points, at, state.modifiers.alt());
         let edited = |points| {
             Some(canvas::Action::publish(Gesture::Gain(target, points, None)).and_capture())
         };
@@ -309,9 +328,7 @@ impl Timeline<'_> {
             }
             return edited(points);
         }
-        let again = state
-            .clicked
-            .is_some_and(|(place, when)| place.distance(at) < 6.0 && when.elapsed() <= TWICE);
+        let again = state.again(at);
         // A point just added by the first click is left alone by the second.
         state.clicked = (segment.is_some() || near.is_some()).then(|| (at, Instant::now()));
         if again && let Some(index) = segment {
@@ -426,6 +443,7 @@ impl Timeline<'_> {
             start,
             end,
             lane,
+            guide: None,
         });
         // Opening the inspector on press would rebuild the canvas and lose the drag.
         Some(canvas::Action::request_redraw().and_capture())
@@ -467,7 +485,7 @@ impl Timeline<'_> {
                 .source_at(self.us(at.x))
                 .clamp(clip.source_in_us, clip.source_in_us + clip.source_len());
             let previous = points[drag.index].source_us;
-            if self.x(clip.unscaled(previous.abs_diff(source_us))) < 4.0
+            if self.scale.span(clip.unscaled(previous.abs_diff(source_us))) < 4.0
                 && source_us != clip.source_in_us
                 && source_us != clip.source_in_us + clip.source_len()
             {
@@ -587,7 +605,7 @@ impl Timeline<'_> {
             let y = self.gain_top(lane) + self.gain_height(lane) * division as f32 / 4.0;
             frame.fill_rectangle(
                 Point::new(self.x(clip.start_us), y),
-                Size::new(self.x(clip.duration_us), 1.0),
+                Size::new(self.scale.span(clip.duration_us), 1.0),
                 Color {
                     a: if division == 2 { 0.24 } else { 0.09 },
                     ..style::TEXT
@@ -651,16 +669,11 @@ impl Timeline<'_> {
     }
 
     fn x(&self, us: Micros) -> f32 {
-        us as f32 / 1e6 * self.px_per_s
+        self.scale.x(us)
     }
 
     fn us(&self, x: f32) -> Micros {
-        (x.max(0.0) / self.px_per_s * 1e6) as Micros
-    }
-
-    pub fn width(&self) -> f32 {
-        let seconds = (self.project.duration_us() as f32 / 1e6 + 30.0).max(90.0);
-        seconds * self.px_per_s
+        self.scale.us(x)
     }
 
     pub fn height(&self) -> f32 {
@@ -735,8 +748,9 @@ impl Timeline<'_> {
         points
     }
 
-    fn snap(&self, value: Micros, points: &[Micros]) -> Option<Micros> {
-        let reach = self.us(SNAP_PX);
+    /// The nearest of these times within reach of the pointer.
+    fn near(&self, value: Micros, points: &[Micros]) -> Option<Micros> {
+        let reach = self.scale.length(SNAP_PX);
         points
             .iter()
             .copied()
@@ -744,30 +758,53 @@ impl Timeline<'_> {
             .min_by_key(|p| p.abs_diff(value))
     }
 
-    fn proposed(&self, drag: &mut Drag, x: f32, y: f32) {
+    /// Where an edge at `value` sticks: an edge or the playhead first, then the grid.
+    fn snap(&self, value: Micros, points: &[Micros]) -> Option<Micros> {
+        self.near(value, points).or_else(|| {
+            let line = self.scale.nearest_line(value);
+            (line.abs_diff(value) <= self.scale.length(GRID_SNAP_PX)).then_some(line)
+        })
+    }
+
+    /// Moves what is dragged to the pointer, sticking unless `free`.
+    fn proposed(&self, drag: &mut Drag, at: Point, free: bool) {
         let track = self.project.tracks.iter().find(|t| t.id == drag.clip.track);
         let Some(clip) = track.and_then(|t| t.clips.iter().find(|c| c.id == drag.clip.clip)) else {
             return;
         };
+        let sticks = self.snapping && !free;
         let points = self.snap_points(clip.id);
-        let pointer = self.us(x);
+        let pointer = self.us(at.x);
         let source_len = self
             .project
             .asset(clip.asset_id)
             .and_then(|a| a.duration_us);
+        drag.guide = None;
         match drag.grab {
             Grab::Move { offset } => {
-                let mut start = pointer.saturating_sub(offset);
+                let start = pointer.saturating_sub(offset);
                 let len = clip.duration_us;
-                if let Some(p) = self.snap(start, &points) {
-                    start = p;
-                } else if let Some(p) = self.snap(start + len, &points) {
-                    start = p.saturating_sub(len);
+                let mut place = start;
+                if sticks {
+                    let lead = self.near(start, &points);
+                    let tail = self.near(start + len, &points).filter(|p| *p >= len);
+                    let nearer = |lead: &Micros| {
+                        tail.is_none_or(|t| lead.abs_diff(start) <= t.abs_diff(start + len))
+                    };
+                    (place, drag.guide) = if let Some(lead) = lead.filter(nearer) {
+                        (lead, Some(lead))
+                    } else if let Some(tail) = tail {
+                        (tail - len, Some(tail))
+                    } else if let Some(line) = self.snap(start, &[]) {
+                        (line, Some(line))
+                    } else {
+                        (start, None)
+                    };
                 }
-                drag.start = start;
-                drag.end = start + len;
+                drag.start = place;
+                drag.end = place + len;
                 let media = track.map(|t| t.kind.media());
-                if let Some(lane) = self.lane_at(y)
+                if let Some(lane) = self.lane_at(at.y)
                     && Some(self.project.tracks[lane].kind.media()) == media
                 {
                     drag.lane = lane;
@@ -777,26 +814,34 @@ impl Timeline<'_> {
                 let earliest = clip
                     .start_us
                     .saturating_sub(clip.unscaled(clip.source_in_us));
-                let start = self.snap(pointer, &points).unwrap_or(pointer);
-                drag.start = start.clamp(earliest, clip.end_us() - MIN_CLIP_US);
+                let stuck = self.snap(pointer, &points).filter(|_| sticks);
+                drag.start = stuck
+                    .unwrap_or(pointer)
+                    .clamp(earliest, clip.end_us() - MIN_CLIP_US);
+                drag.guide = stuck.filter(|at| *at == drag.start);
             }
             Grab::Camera { end, .. } => {
-                let pointer = self.snap(pointer, &[self.playhead]).unwrap_or(pointer);
-                if end {
-                    drag.end = pointer.clamp(drag.start + MIN_CAMERA_US, clip.end_us());
+                let stuck = self.snap(pointer, &[self.playhead]).filter(|_| sticks);
+                let to = stuck.unwrap_or(pointer);
+                let edge = if end {
+                    drag.end = to.clamp(drag.start + MIN_CAMERA_US, clip.end_us());
+                    drag.end
                 } else {
-                    drag.start = pointer.clamp(clip.start_us, drag.end - MIN_CAMERA_US);
-                }
+                    drag.start = to.clamp(clip.start_us, drag.end - MIN_CAMERA_US);
+                    drag.start
+                };
+                drag.guide = stuck.filter(|at| *at == edge);
             }
             Grab::End => {
                 let latest = source_len.map_or(Micros::MAX, |len| {
                     clip.start_us + clip.unscaled(len.saturating_sub(clip.source_in_us))
                 });
-                let end = self.snap(pointer, &points).unwrap_or(pointer);
-                drag.end = end.clamp(
+                let stuck = self.snap(pointer, &points).filter(|_| sticks);
+                drag.end = stuck.unwrap_or(pointer).clamp(
                     clip.start_us + MIN_CLIP_US,
                     latest.max(clip.start_us + MIN_CLIP_US),
                 );
+                drag.guide = stuck.filter(|at| *at == drag.end);
             }
         }
     }
@@ -845,6 +890,97 @@ impl Timeline<'_> {
     }
 }
 
+impl Timeline<'_> {
+    fn hold(
+        &self,
+        state: &mut State,
+        modifiers: iced::keyboard::Modifiers,
+        at: Option<Point>,
+    ) -> Option<canvas::Action<Gesture>> {
+        let before = std::mem::replace(&mut state.modifiers, modifiers);
+        // A drag lets go of what it is stuck to, or sticks again, without waiting for a move.
+        let mut drag = state
+            .drag
+            .filter(|drag| drag.moved && before.command() != modifiers.command())?;
+        self.proposed(&mut drag, at?, modifiers.command());
+        state.drag = Some(drag);
+        Some(canvas::Action::request_redraw())
+    }
+
+    /// Cmd with the wheel zooms where the pointer is. Sideways movement scrolls through time;
+    /// up and down is left to the list of tracks.
+    fn wheel(
+        &self,
+        state: &State,
+        at: Point,
+        delta: mouse::ScrollDelta,
+    ) -> Option<canvas::Action<Gesture>> {
+        let (mut across, mut down) = match delta {
+            mouse::ScrollDelta::Lines { x, y } => (x * 60.0, y * 60.0),
+            mouse::ScrollDelta::Pixels { x, y } => (x, y),
+        };
+        if state.modifiers.command() {
+            let factor = (down / 240.0).clamp(-1.0, 1.0).exp();
+            return Some(canvas::Action::publish(Gesture::Zoom(factor, at.x)).and_capture());
+        }
+        // macOS already turns Shift and a wheel sideways.
+        if state.modifiers.shift() && !cfg!(target_os = "macos") {
+            std::mem::swap(&mut across, &mut down);
+        }
+        (across != 0.0 && across.abs() >= down.abs()).then(|| {
+            let to = self.scale.scroll - f64::from(across);
+            canvas::Action::publish(Gesture::Scroll(to)).and_capture()
+        })
+    }
+
+    /// What the drag is stuck to, and the times it would leave, beside the dragged clip.
+    fn draw_drag(&self, frame: &mut Frame, drag: &Drag, height: f32) {
+        if let Some(at) = drag.guide {
+            frame.fill_rectangle(
+                Point::new(self.x(at) - 0.5, 0.0),
+                Size::new(1.0, height),
+                style::TEXT,
+            );
+        }
+        let clip = self
+            .project
+            .tracks
+            .iter()
+            .flat_map(|track| &track.clips)
+            .find(|clip| clip.id == drag.clip.clip);
+        let Some(clip) = clip else { return };
+        let change = match drag.grab {
+            Grab::Start => Some((drag.start, clip.start_us)),
+            Grab::End => Some((drag.end, clip.end_us())),
+            Grab::Move { .. } | Grab::Camera { .. } => None,
+        };
+        let change = change.map_or(String::new(), |(now, before)| {
+            let sign = if now < before { '−' } else { '+' };
+            format!(" · {sign}{:.3} s", now.abs_diff(before) as f64 / 1e6)
+        });
+        let words = format!(
+            "{} – {} · {:.3} s{change}",
+            style::exact_time(drag.start),
+            style::exact_time(drag.end),
+            (drag.end - drag.start) as f64 / 1e6,
+        );
+        let width = style::measure(&words, style::SMALL) + 16.0;
+        let left = self.x(drag.start).min(self.scale.width - width).max(0.0);
+        let top = self.lane_top(drag.lane) - 20.0;
+        frame.fill(
+            &Path::rounded_rectangle(Point::new(left, top), Size::new(width, 24.0), 4.0.into()),
+            style::BACKGROUND,
+        );
+        frame.fill_text(Text {
+            content: words,
+            position: Point::new(left + 8.0, top + 4.0),
+            size: style::SMALL.into(),
+            color: style::TEXT,
+            ..Text::default()
+        });
+    }
+}
+
 impl canvas::Program<Gesture> for Timeline<'_> {
     type State = State;
 
@@ -860,9 +996,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         }
         match event {
             Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)) => {
-                state.alt = modifiers.alt();
-                state.shift = modifiers.shift();
-                None
+                self.hold(state, *modifiers, cursor.position_from(bounds.position()))
             }
             Event::Window(iced::window::Event::Unfocused) => {
                 *state = State::default();
@@ -898,6 +1032,11 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     );
                 }
                 if at.y < RULER_H {
+                    if state.again(at) {
+                        state.scrubbing = false;
+                        return Some(canvas::Action::publish(Gesture::Fit).and_capture());
+                    }
+                    state.clicked = Some((at, Instant::now()));
                     state.scrubbing = true;
                     return Some(
                         canvas::Action::publish(Gesture::Seek(self.us(at.x))).and_capture(),
@@ -909,7 +1048,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 state.window = *position;
                 let at = cursor.position_from(bounds.position())?;
                 if let Some(drag) = &mut state.fade {
-                    self.move_fade(drag, at);
+                    self.move_fade(drag, at, self.snapping && !state.modifiers.command());
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if let Some(drag) = &mut state.gain {
@@ -920,7 +1059,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                         .clips
                         .iter()
                         .find(|clip| clip.id == drag.target.clip)?;
-                    self.follow(clip, drag, at, state.shift);
+                    self.follow(clip, drag, at, state.modifiers.shift());
                     return Some(canvas::Action::request_redraw().and_capture());
                 }
                 if state.scrubbing {
@@ -940,11 +1079,14 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     return None;
                 }
                 drag.moved = true;
-                self.proposed(&mut drag, at.x, at.y);
+                self.proposed(&mut drag, at, state.modifiers.command());
                 state.drag = Some(drag);
                 Some(canvas::Action::request_redraw().and_capture())
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => self.release(state),
+            Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
+                self.wheel(state, cursor.position_in(bounds)?, *delta)
+            }
             _ => None,
         }
     }
@@ -998,6 +1140,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
         }
 
+        if let Some(drag) = state.drag.filter(|drag| drag.moved) {
+            self.draw_drag(&mut frame, &drag, bounds.height);
+        }
         self.draw_marks(&mut frame, bounds.height);
         let x = self.x(self.playhead);
         frame.fill_rectangle(
@@ -1035,7 +1180,11 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             let valid = crate::library::compatible(self.project, asset, track.id, time);
             let top = self.lane_top(lane);
             let color = if valid { style::ACCENT } else { style::DANGER };
-            frame.fill_rectangle(Point::new(at.x, top), Size::new(3., LANE_H), color);
+            frame.fill_rectangle(
+                Point::new(at.x, top),
+                Size::new(3., self.lane_height(lane)),
+                color,
+            );
             frame.fill_text(Text {
                 content: if valid {
                     format!("{} · {}", track.name, style::time(time))
@@ -1070,7 +1219,7 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             Some((lane, target, _))
                 if self.drawing == Some(target.clip) && at.y >= self.gain_top(lane) - 5.0 =>
             {
-                if state.alt
+                if state.modifiers.alt()
                     || state
                         .gain
                         .as_ref()
@@ -1110,15 +1259,14 @@ impl Timeline<'_> {
 
     fn draw_ruler(&self, frame: &mut Frame, width: f32) {
         frame.fill_rectangle(Point::ORIGIN, Size::new(width, RULER_H), style::BACKGROUND);
-        let step = [1, 2, 5, 10, 15, 30, 60, 120, 300]
-            .into_iter()
-            .find(|s| *s as f32 * self.px_per_s >= 70.0)
-            .unwrap_or(600);
-        let minor = if step >= 5 { step / 5 } else { 1 };
-        let seconds = (width / self.px_per_s) as u64;
-        for s in (0..=seconds).step_by(minor as usize) {
-            let x = s as f32 * self.px_per_s;
-            let major = s % step == 0;
+        let (fine, labelled) = self.scale.grid();
+        let first = self.us(0.0) * 30 / 1_000_000 / labelled * labelled;
+        for frames in (first..).step_by(fine as usize) {
+            let x = self.x(scale::frame_us(frames));
+            if x > width {
+                break;
+            }
+            let major = frames % labelled == 0;
             let h = if major { 10.0 } else { 5.0 };
             frame.fill_rectangle(Point::new(x, RULER_H - h), Size::new(1.0, h), style::LINE);
             frame.fill_rectangle(
@@ -1130,8 +1278,15 @@ impl Timeline<'_> {
                 },
             );
             if major {
+                let seconds = frames / 30;
+                let tenths = if labelled < 30 {
+                    format!(".{}", frames % 30 / 3)
+                } else {
+                    String::new()
+                };
+                let content = format!("{}:{:02}{tenths}", seconds / 60, seconds % 60);
                 frame.fill_text(Text {
-                    content: format!("{}:{:02}", s / 60, s % 60),
+                    content,
                     position: Point::new(x + 4.0, 5.0),
                     color: style::MUTED,
                     size: 11.0.into(),
@@ -1215,8 +1370,8 @@ impl Timeline<'_> {
                 end,
                 source_in,
                 clip.speed,
-                self.px_per_s,
-                (0.0, f32::MAX),
+                self.scale.px_per_s,
+                self.scale.view(),
             ) {
                 let pts = info.frames[info.frame_index(source).unwrap_or(0)];
                 let Some(handle) = self.thumbs.get((clip.asset_id, pts)) else {
@@ -1263,7 +1418,7 @@ impl Timeline<'_> {
             })
             .unwrap_or_default();
         let width = style::measure(&title, style::SMALL);
-        if width < self.x(clip.duration_us) - 14. {
+        if width < self.scale.span(clip.duration_us) - 14. {
             return;
         }
         let position = Point::new((at.x - width.min(420.) / 2.).max(0.), at.y - 28.);
@@ -1294,6 +1449,9 @@ impl Timeline<'_> {
         let height = self.lane_height(lane) - 12.0;
         let left = self.x(start);
         let size = Size::new((self.x(end) - left).max(2.0), height);
+        if left > self.scale.width || left + size.width < 0.0 {
+            return;
+        }
         let accent =
             speaker_color(self.project, clip.speaker_id).unwrap_or_else(|| lane_color(kind));
         let base = clip.color.map_or(
@@ -1343,11 +1501,12 @@ impl Timeline<'_> {
                 },
                 ..accent
             };
-            let mut x = 1.0;
-            while x < size.width - 1.0 {
-                let source = source_in + clip.scaled(self.us(x));
+            // Only what shows: a long clip zoomed in is far wider than the window.
+            let mut x = (-left).floor().max(1.0);
+            while x < (size.width - 1.0).min(self.scale.width - left) {
+                let source = source_in + clip.scaled(self.scale.length(x));
                 let index = (source / 10_000) as usize;
-                let next = (source_in + clip.scaled(self.us(x + 1.0))) / 10_000;
+                let next = (source_in + clip.scaled(self.scale.length(x + 1.0))) / 10_000;
                 let peak = peaks
                     .get(index..(next as usize).max(index + 1).min(peaks.len()))
                     .unwrap_or_default()
@@ -1387,8 +1546,91 @@ impl Timeline<'_> {
     }
 }
 
+/// The strip under the lanes that shows how much of the edit is in view, and drags it.
+pub struct Scrollbar {
+    pub scale: Scale,
+    pub duration: Micros,
+}
+
+pub const SCROLLBAR_H: f32 = 10.0;
+
+impl Scrollbar {
+    /// The thumb's left edge and width, or nothing when all of it shows.
+    fn thumb(&self) -> Option<(f32, f32)> {
+        let (seen, all) = (
+            f64::from(self.scale.width),
+            self.scale.content(self.duration),
+        );
+        let width = (seen * seen / all).max(28.0);
+        (all - seen > 0.5).then(|| {
+            let left = self.scale.scroll / (all - seen) * (seen - width);
+            (left as f32, width as f32)
+        })
+    }
+}
+
+impl canvas::Program<Gesture> for Scrollbar {
+    /// Where on the thumb it is held.
+    type State = Option<f32>;
+
+    fn update(
+        &self,
+        held: &mut Option<f32>,
+        event: &Event,
+        bounds: Rectangle,
+        cursor: mouse::Cursor,
+    ) -> Option<canvas::Action<Gesture>> {
+        let (left, width) = self.thumb()?;
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+                let at = cursor.position_in(bounds)?;
+                let on = (left..=left + width).contains(&at.x);
+                *held = Some(if on { at.x - left } else { width / 2.0 });
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if held.is_some() => {}
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+            | Event::Window(iced::window::Event::Unfocused) => {
+                *held = None;
+                return None;
+            }
+            _ => return None,
+        }
+        let x = cursor.position_from(bounds.position())?.x - (*held)?;
+        let (seen, all) = (
+            f64::from(self.scale.width),
+            self.scale.content(self.duration),
+        );
+        let to = f64::from(x) / (seen - f64::from(width)).max(1.0) * (all - seen);
+        Some(canvas::Action::publish(Gesture::Scroll(to)).and_capture())
+    }
+
+    fn draw(
+        &self,
+        _: &Option<f32>,
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        frame.fill_rectangle(Point::ORIGIN, bounds.size(), style::PANEL);
+        if let Some((left, width)) = self.thumb() {
+            frame.fill(
+                &Path::rounded_rectangle(
+                    Point::new(left, 1.0),
+                    Size::new(width, bounds.height - 2.0),
+                    4.0.into(),
+                ),
+                style::LINE,
+            );
+        }
+        vec![frame.into_geometry()]
+    }
+}
+
 #[test]
 fn waveform_handles_freehand_and_bends_follow_source_time() {
+    use iced::keyboard::Modifiers;
     let mut project = Project::new("Fade");
     let track = project.tracks[1].id;
     let id = project
@@ -1406,7 +1648,12 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         cached_peaks: &std::collections::HashMap::new(),
         thumbs: &crate::thumbs::Thumbs::default(),
         videos: &std::collections::HashMap::new(),
-        px_per_s: 100.0,
+        scale: Scale {
+            px_per_s: 100.0,
+            ..Scale::new(1000.0)
+        },
+        heights: &crate::lanes::Heights::default(),
+        snapping: true,
         playhead: 0,
         selected: Some(ClipRef { track, clip: id }),
         drawing: Some(id),
@@ -1466,9 +1713,9 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
     };
     let clip = &bent_project.tracks[1].clips[0];
     let middle_y = top + timeline.gain_height(1) / 2.0;
-    for (alt, x) in [(false, 50.0), (true, 18.0)] {
+    for (modifiers, x) in [(Modifiers::empty(), 50.0), (Modifiers::ALT, 18.0)] {
         let mut state = State {
-            alt,
+            modifiers,
             ..State::default()
         };
         timeline

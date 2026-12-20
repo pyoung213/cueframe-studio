@@ -27,6 +27,7 @@ mod jobs;
 use cueframe_core::Parameter;
 use icon::Icon;
 mod knob;
+mod lanes;
 mod layout;
 mod library;
 mod mcp;
@@ -74,7 +75,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-use timeline::{ClipRef, Gesture, LANE_H, Timeline};
+use timeline::{ClipRef, Gesture, Timeline};
+
+/// How wide the track headers beside the lanes are.
+const HEADERS: f32 = 178.0;
 use uuid::Uuid;
 
 const IMAGE_US: Micros = 5_000_000;
@@ -91,6 +95,16 @@ fn hold_last_frame_only_at_end() {
     assert_eq!(preview_time(0, 0), 0);
     assert_eq!(preview_time(99, 200), 99);
     assert_eq!(preview_time(200, 200), 199);
+}
+
+/// The column left of the lanes, for the track headers.
+fn beside_lanes(content: Element<'_, Message>) -> container::Container<'_, Message> {
+    container(content)
+        .width(HEADERS)
+        .style(|_| container::Style {
+            background: Some(style::LINE.into()),
+            ..Default::default()
+        })
 }
 
 fn main() -> iced::Result {
@@ -285,7 +299,10 @@ struct Studio {
     /// Dragging on the preview draws a focus: zoom in to it, or only highlight it.
     focus_tool: Option<FocusTool>,
     playhead: Micros,
-    px_per_s: f32,
+    scale: timeline::Scale,
+    snapping: bool,
+    heights: lanes::Heights,
+    lane_resize: Option<lanes::Resize>,
     playing: Option<Playing>,
     speaker: Option<Speaker>,
     notice: Option<String>,
@@ -356,8 +373,6 @@ struct Studio {
     /// On-device speech recognition: installed, or being installed.
     speech: SpeechModel,
     words_problem: Option<String>,
-    /// The visible part of the timeline, in timeline pixels.
-    timeline_view: (f32, f32),
 }
 
 #[derive(Clone, Debug)]
@@ -449,7 +464,7 @@ enum Message {
     CheckSound,
     ToggleStory,
     ResizeStart(layout::Side),
-    ResizePanel(f32),
+    ResizePanel(iced::Point),
     ResizeEnd,
     ResetPanel(layout::Side),
     Resized(f32),
@@ -509,7 +524,9 @@ enum Message {
         Result<cueframe_audio::analysis::Report, String>,
     ),
     Seek(Micros),
-    TimelineScrolled(scrollable::Viewport),
+    Fit,
+    ToggleSnap,
+    Lane(lanes::Change),
     Thumb(thumbs::Key, Result<Arc<video::Frame>, String>),
     Dismiss,
     Close,
@@ -551,7 +568,10 @@ impl Studio {
             rack: rack::Rack::default(),
             focus_tool: None,
             playhead: 0,
-            px_per_s: 40.0,
+            scale: timeline::Scale::new(1440.0 - HEADERS),
+            snapping: true,
+            heights: lanes::Heights::default(),
+            lane_resize: None,
             playing: None,
             speaker: None,
             notice: None,
@@ -599,7 +619,6 @@ impl Studio {
             stop_words: std::sync::Arc::default(),
             speech: SpeechModel::Missing,
             words_problem: None,
-            timeline_view: (0.0, 1600.0),
         }
     }
 
@@ -617,6 +636,7 @@ impl Studio {
         };
         let mut studio = Self::with_session(session::Session::new(dir, project));
         studio.widths = layout::Widths::read(&store::root());
+        studio.heights = lanes::Heights::read(&store::root());
         studio.notice = notice;
         studio.styles = store::styles();
         if speech::installed() {
@@ -670,10 +690,10 @@ impl Studio {
                 _ => None,
             }));
         }
-        if self.resizing.is_some() {
+        if self.resizing.is_some() || self.lane_resize.is_some() {
             subscriptions.push(iced::event::listen_with(|event, _, _| match event {
                 iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
-                    Some(Message::ResizePanel(position.x))
+                    Some(Message::ResizePanel(position))
                 }
                 iced::Event::Mouse(
                     iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)
@@ -914,7 +934,10 @@ impl Studio {
                 self.playhead = self.step_target(forward);
             }
             Message::Frame => self.advance_playback(),
-            Message::Zoom(px) => self.px_per_s = px.clamp(5.0, 400.0),
+            Message::Zoom(px) => self.zoom_at_playhead(px),
+            Message::Fit => self.scale = self.scale.fitted(self.shown().duration_us()),
+            Message::ToggleSnap => self.snapping = !self.snapping,
+            Message::Lane(change) => self.resize_lane(change),
             Message::Split => {
                 if let Some(ClipRef { track, clip }) = self.selected
                     && let Some(result) = self.command(Command::Split {
@@ -1281,9 +1304,12 @@ impl Studio {
             }
             Message::Seek(at) => self.seek(at),
             Message::ToggleStory => self.story_open = !self.story_open,
-            Message::Resized(width) => self.window_width = width,
+            Message::Resized(width) => {
+                self.window_width = width;
+                self.scale.width = (width - HEADERS).max(1.0);
+            }
             Message::ResizeStart(side) => self.resizing = Some(side),
-            Message::ResizePanel(x) => self.resize_panel(x),
+            Message::ResizePanel(at) => self.resize_panel(at),
             Message::ResetPanel(side) => {
                 self.widths.set(side, None);
                 self.finish_resize();
@@ -1362,10 +1388,6 @@ impl Studio {
             Message::Act(act) => {
                 self.palette = None;
                 return self.act(act);
-            }
-            Message::TimelineScrolled(viewport) => {
-                let left = viewport.absolute_offset().x;
-                self.timeline_view = (left, left + viewport.bounds().width);
             }
             Message::Thumb(key, result) => {
                 self.thumbs.decoding = None;
@@ -1673,7 +1695,53 @@ impl Studio {
         Task::none()
     }
 
-    fn resize_panel(&mut self, x: f32) {
+    /// The timeline's zoom and scroll, kept within the project as it is now.
+    fn view_scale(&self) -> timeline::Scale {
+        self.scale.within(self.shown().duration_us())
+    }
+
+    /// Zooms around the playhead, bringing it to the middle when it was out of view.
+    fn zoom_at_playhead(&mut self, px_per_s: f32) {
+        let duration = self.shown().duration_us();
+        let mut scale = self.view_scale();
+        let mut x = scale.x(self.playhead);
+        if !(0.0..=scale.width).contains(&x) {
+            let middle = f64::from(scale.width / 2.0);
+            scale = scale.scrolled(scale.scroll + f64::from(x) - middle, duration);
+            x = scale.x(self.playhead);
+        }
+        self.scale = scale.zoomed(px_per_s, x, duration);
+    }
+
+    fn resize_lane(&mut self, change: lanes::Change) {
+        match change {
+            lanes::Change::Start(track) => {
+                self.lane_resize = Some(lanes::Resize {
+                    track,
+                    height: self.heights.of(track),
+                    from: None,
+                });
+            }
+            lanes::Change::Reset(track) => {
+                self.heights.reset(track);
+                self.finish_lane();
+            }
+        }
+    }
+
+    fn finish_lane(&mut self) {
+        self.lane_resize = None;
+        if let Err(error) = self.heights.save(&store::root()) {
+            self.notice = Some(format!("Could not save track heights · {error}"));
+        }
+    }
+
+    fn resize_panel(&mut self, at: iced::Point) {
+        let x = at.x;
+        if let Some(resize) = &mut self.lane_resize {
+            let from = *resize.from.get_or_insert(at.y);
+            self.heights.set(resize.track, resize.height + at.y - from);
+        }
         if let Some(side) = self.resizing {
             let width = if side == layout::Side::Inspector {
                 self.window_width - x
@@ -1684,6 +1752,9 @@ impl Studio {
         }
     }
     fn finish_resize(&mut self) {
+        if self.lane_resize.is_some() {
+            return self.finish_lane();
+        }
         self.resizing = None;
         if let Err(error) = self.widths.save(&store::root()) {
             self.notice = Some(format!("Could not save panel widths · {error}"));
@@ -1903,8 +1974,10 @@ impl Studio {
             Act::Redo => Message::Redo,
             Act::Import => Message::Import,
             Act::Export => Message::Export,
-            Act::ZoomIn => Message::Zoom(self.px_per_s * 1.25),
-            Act::ZoomOut => Message::Zoom(self.px_per_s / 1.25),
+            Act::ZoomIn => Message::Zoom(self.scale.px_per_s * 1.25),
+            Act::ZoomOut => Message::Zoom(self.scale.px_per_s / 1.25),
+            Act::Fit => Message::Fit,
+            Act::Snap => Message::ToggleSnap,
             Act::Story => Message::ToggleStory,
             Act::Media => Message::Page(Page::Media),
             Act::Narration => Message::Page(Page::Narration),
@@ -2261,8 +2334,8 @@ impl Studio {
         let mut wanted = thumbs::wanted(
             self.session.project(),
             &self.videos,
-            self.px_per_s,
-            self.timeline_view,
+            self.scale.px_per_s,
+            self.view_scale().view(),
         );
         if self.story_open {
             for scene in &self.shown().scenes {
@@ -2557,6 +2630,15 @@ impl Studio {
         self.adding_track = false;
         match gesture {
             Gesture::Dropped => {}
+            Gesture::Zoom(factor, x) => {
+                let scale = self.view_scale();
+                let duration = self.shown().duration_us();
+                self.scale = scale.zoomed(scale.px_per_s * factor, x, duration);
+            }
+            Gesture::Scroll(to) => {
+                self.scale = self.view_scale().scrolled(to, self.shown().duration_us());
+            }
+            Gesture::Fit => self.scale = self.scale.fitted(self.shown().duration_us()),
             Gesture::Fade(target, points) => {
                 self.selected = Some(target);
                 self.scene = None;
@@ -4754,6 +4836,7 @@ impl Studio {
         &'a self,
         track: &'a cueframe_core::Track,
         height: f32,
+        expanded: bool,
     ) -> Element<'a, Message> {
         let color = timeline::speaker_color(self.session.project(), track.speaker_id)
             .unwrap_or_else(|| timeline::lane_color(track.kind));
@@ -4767,7 +4850,7 @@ impl Studio {
         if track.kind.media() == Media::Audio {
             body = body.push(self.lane_switches(track));
         }
-        if height > LANE_H {
+        if expanded {
             let level = self.selected.and_then(|at| self.clip(at)).map_or(
                 track.baseline(self.parameter),
                 |(_, clip)| {
@@ -4837,7 +4920,8 @@ impl Studio {
         if self.header_drag.is_some() {
             area.on_enter(Message::HeaderOver(Some(track.id))).into()
         } else {
-            area.into()
+            let divider = column![Space::new().height(Length::Fill), lanes::divider(track.id)];
+            iced::widget::stack![area, divider].into()
         }
     }
 
@@ -4910,9 +4994,19 @@ impl Studio {
         } else {
             bar = bar.push(Space::new().width(2. * style::CONTROL + 2. * style::GAP + 8.));
         }
-        bar.push(Icon::Minus.tool("Zoom out", Message::Zoom(self.px_per_s / 1.25)))
-            .push(slider(5.0..=400.0, self.px_per_s, Message::Zoom).width(80))
-            .push(Icon::Plus.tool("Zoom in", Message::Zoom(self.px_per_s * 1.25)))
+        let widest = self.scale.widest(self.shown().duration_us()).ln();
+        let closest = timeline::scale::CLOSEST.ln();
+        let zoom = slider(
+            widest..=closest,
+            self.scale.px_per_s.ln().clamp(widest, closest),
+            |zoom| Message::Zoom(zoom.exp()),
+        )
+        .step(0.01_f32);
+        bar.push(Icon::Magnet.toggle("Snapping · N", self.snapping, Message::ToggleSnap))
+            .push(Icon::Minus.tool("Zoom out", Message::Zoom(self.scale.px_per_s / 1.25)))
+            .push(zoom.width(80))
+            .push(Icon::Plus.tool("Zoom in", Message::Zoom(self.scale.px_per_s * 1.25)))
+            .push(Icon::Fit.tool("Fit project · 0", Message::Fit))
             .into()
     }
 
@@ -4940,14 +5034,20 @@ impl Studio {
             project: self.shown(),
             audio: &self.audio,
             cached_peaks: &self.cached_peaks,
-            px_per_s: self.px_per_s,
+            scale: self.view_scale(),
+            heights: &self.heights,
+            snapping: self.snapping,
             playhead: self.playhead,
             selected: self.selected,
             marks: self.marks,
             thumbs: &self.thumbs,
             videos: &self.videos,
         };
-        let (width, height) = (program.width(), program.height());
+        let height = program.height();
+        let bar = timeline::Scrollbar {
+            scale: program.scale,
+            duration: program.project.duration_us(),
+        };
         let add = button(
             row![Icon::Plus.view(style::TEXT), text("Add track").size(12)]
                 .spacing(7)
@@ -4967,7 +5067,11 @@ impl Studio {
             (from != to).then_some(to + usize::from(from < to))
         });
         for (index, track) in tracks.iter().enumerate() {
-            let header = self.lane_header(track, program.lane_height(index));
+            let header = self.lane_header(
+                track,
+                program.lane_height(index),
+                program.expanded() == Some(index),
+            );
             headers = if insertion == Some(index)
                 || insertion == Some(index + 1) && index + 1 == tracks.len()
             {
@@ -4989,26 +5093,22 @@ impl Studio {
             };
         }
         let headers = iced::widget::mouse_area(headers).on_exit(Message::HeaderOver(None));
-        let lanes =
-            Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
-        let lanes = container(lanes).id("timeline");
+        let lanes = Element::from(canvas(program).width(Length::Fill).height(height))
+            .map(Message::Timeline);
         let timeline = row![
-            container(headers).width(178).style(|_| container::Style {
-                background: Some(style::LINE.into()),
-                ..Default::default()
-            }),
-            scrollable(lanes)
-                .direction(scrollable::Direction::Horizontal(
-                    scrollable::Scrollbar::new().spacing(2)
-                ))
-                .on_scroll(Message::TimelineScrolled)
-                .width(Length::Fill),
+            beside_lanes(headers.into()),
+            container(lanes).id("timeline")
         ]
-        .height(height + 12.0);
-
-        scrollable(timeline)
-            .height((height + 12.0).min(if self.drawing.is_some() { 392.0 } else { 340.0 }))
-            .into()
+        .height(height);
+        let bar = canvas(bar)
+            .width(Length::Fill)
+            .height(timeline::SCROLLBAR_H);
+        let bar = row![
+            beside_lanes(Space::new().height(timeline::SCROLLBAR_H).into()),
+            container(Element::from(bar).map(Message::Timeline)).id("timeline-scroll"),
+        ];
+        let room = if self.drawing.is_some() { 380.0 } else { 328.0 };
+        column![scrollable(timeline).height(height.min(room)), bar].into()
     }
 
     fn editor(&self) -> Element<'_, Message> {

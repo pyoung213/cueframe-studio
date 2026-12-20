@@ -23,6 +23,8 @@ pub enum Icon {
     Minus,
     Mixer,
     Close,
+    Fit,
+    Magnet,
 }
 
 struct Glyph(Icon, Color);
@@ -174,6 +176,28 @@ impl Glyph {
                     dot(frame, x, y, 2.5);
                 }
             }
+            Icon::Fit => {
+                line(frame, &[(2., 4.), (2., 16.)]);
+                line(frame, &[(18., 4.), (18., 16.)]);
+                line(frame, &[(5., 10.), (15., 10.)]);
+                line(frame, &[(8., 7.), (5., 10.), (8., 13.)]);
+                line(frame, &[(12., 7.), (15., 10.), (12., 13.)]);
+            }
+            Icon::Magnet => {
+                frame.stroke(
+                    &Path::new(|p| {
+                        p.move_to(Point::new(4., 3.));
+                        p.line_to(Point::new(4., 10.));
+                        p.bezier_curve_to(
+                            Point::new(4., 18.),
+                            Point::new(16., 18.),
+                            Point::new(16., 10.),
+                        );
+                        p.line_to(Point::new(16., 3.));
+                    }),
+                    stroke.with_width(3.),
+                );
+            }
             Icon::Close => {
                 line(frame, &[(5., 5.), (15., 15.)]);
                 line(frame, &[(5., 15.), (15., 5.)]);
@@ -208,6 +232,28 @@ impl Icon {
             .padding(7)
             .style(if play { style::primary } else { style::ghost })
             .on_press_maybe(action);
+        Self::labelled(button, label)
+    }
+    /// A tool that stays on until pressed again.
+    pub fn toggle<'a>(
+        self,
+        label: &'static str,
+        on: bool,
+        action: Message,
+    ) -> Element<'a, Message> {
+        let icon = self.view(if on { style::ACCENT } else { style::MUTED });
+        let button = button(icon)
+            .width(style::CONTROL)
+            .height(style::CONTROL)
+            .padding(7)
+            .style(style::nav(on))
+            .on_press(action);
+        Self::labelled(button, label)
+    }
+    fn labelled<'a>(
+        button: button::Button<'a, Message>,
+        label: &'static str,
+    ) -> Element<'a, Message> {
         tooltip(
             container(button).id(label),
             text(match label {

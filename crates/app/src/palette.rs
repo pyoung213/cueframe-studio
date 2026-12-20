@@ -33,6 +33,8 @@ pub enum Act {
     Export,
     ZoomIn,
     ZoomOut,
+    Fit,
+    Snap,
     Story,
     Media,
     Narration,
@@ -250,6 +252,18 @@ pub const ACTIONS: &[Entry] = &[
         name: "Zoom out",
         also: "timeline farther",
         keys: Some(plain("-")),
+    },
+    Entry {
+        act: Act::Fit,
+        name: "Fit project in timeline",
+        also: "zoom all whole everything",
+        keys: Some(plain("0")),
+    },
+    Entry {
+        act: Act::Snap,
+        name: "Turn snapping on or off",
+        also: "magnet grid guides",
+        keys: Some(plain("n")),
     },
     Entry {
         act: Act::Story,

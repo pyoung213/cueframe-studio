@@ -382,13 +382,6 @@ impl Desk {
         }
     }
 
-    /// How far an area has been scrolled sideways past its container's left edge.
-    pub fn scrolled_x(&mut self, name: &str) -> f32 {
-        let area = self.survey().into_iter().find(|f| f.name == name);
-        let area = area.expect("an area with this name");
-        area.visible.map_or(0.0, |seen| seen.x) - area.bounds.x
-    }
-
     pub fn focused(&mut self) -> Option<String> {
         let found = self.survey();
         found.into_iter().find(|f| f.focused).map(|f| f.name)
@@ -402,9 +395,11 @@ impl Desk {
             .into_iter()
             .find(|f| f.name == "timeline")
             .expect("the timeline is on screen");
-        let top = super::timeline::RULER_H + track as f32 * super::timeline::LANE_H;
+        let above = &self.studio.shown().tracks[..track];
+        let above = above.iter().map(|t| self.studio.heights.of(t.id));
+        let top = super::timeline::RULER_H + above.sum::<f32>();
         let point = Point::new(
-            lanes.bounds.x + at as f32 / 1e6 * self.studio.px_per_s,
+            lanes.bounds.x + self.studio.view_scale().x(at),
             lanes.bounds.y + top + height,
         );
         assert!(

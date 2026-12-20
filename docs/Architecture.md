@@ -732,7 +732,16 @@ travel with Shift. The pencil replaces what it passes over, in either direction.
 changes nothing picks the point for `points.rs`, which reads and writes the units shown. Each clip
 remembers its last control. The clip menu (`clip_menu.rs`) lists registered palette actions, so
 eligibility and shortcuts cannot differ. The editor keeps its tree shape as panels come and go:
-removing a sibling above the timeline would reset its scroll and break double-clicks.
+removing a sibling above the timeline would break double-clicks.
+
+**Timeline view.** `timeline/scale.rs` holds the zoom, scroll and lane width in one `Scale`, and every
+time-to-pixel conversion goes through it. The lanes canvas is only as wide as the window and draws
+only what shows, so zoom and scroll change in the same frame and a long edit costs no more than a
+short one. `view_scale` keeps the scroll inside the project as it is now. The widest zoom always
+reaches the whole project. The ruler and snapping share `Scale::grid`, counted in 30 fps frames.
+Edges and the playhead hold within 8 px and win over the grid, which holds within 4 px. Track
+heights (`lanes.rs`) are a preference in `.lanes.json` beside the panel widths; headers, lanes and
+hit tests all read them through `Timeline::lane_height`. In tests `store::root` is a temporary folder.
 
 ## Timeline model
 

@@ -171,6 +171,12 @@ pub fn time(us: u64) -> String {
     format!("{}:{:02}.{}", tenths / 600, tenths / 10 % 60, tenths % 10)
 }
 
+/// A time to the millisecond, for placing edits.
+pub fn exact_time(us: u64) -> String {
+    let ms = us.saturating_add(500) / 1000;
+    format!("{}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}
+
 /// A marked clip's fill: dark enough that white names and waveforms stay readable on it.
 pub fn clip_color(color: cueframe_core::ClipColor) -> Color {
     use cueframe_core::ClipColor;

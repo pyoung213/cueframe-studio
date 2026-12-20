@@ -204,6 +204,10 @@ Hover a shortened clip title to read more. The playback controls stay in place w
 
 Drag a panel edge to resize it. Double-click its divider to restore the default width. Media and Narration share the preview area while the timeline stays full width.
 
+Hold **Command/Ctrl** and scroll over the timeline to zoom where the pointer is. The zoom buttons, **=** and **-** zoom around the playhead. Press **0**, choose **Fit project** or double-click the ruler to see the whole edit.
+Drag the line under a track's header to make that track taller, and double-click it to put it back.
+Clips and edges stick to nearby edges, the playhead and the grid, which gets finer as you zoom in, down to single frames. A line shows what they stuck to, beside the exact start, end and length. Press **N** to turn snapping off, or hold **Command/Ctrl** while dragging to place something freely.
+
 Narration starts with one line. Choose a voice, write the line, generate and listen, then Place. The destination shows where it will land. Script opens the cast and multi-turn tools. Select a generated clip and choose Edit narration to replace it or Cancel edit to leave it unchanged.
 
 In Media, filter by type or search by name. Preview leaves the playhead alone. Drag the poster or name onto an empty compatible lane. Enter in Search adds the first match to Music or Video. Dropping files from Finder imports them into the library only.

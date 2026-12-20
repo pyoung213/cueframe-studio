@@ -129,6 +129,10 @@ fn compare(name: &str, desk: &mut Desk, scale: f32) -> Result<(), String> {
     ))
 }
 
+fn track_at(desk: &Desk, index: usize) -> uuid::Uuid {
+    desk.studio.session.project().tracks[index].id
+}
+
 #[test]
 #[ignore = "slow; run with cargo x screens"]
 fn the_editor_looks_as_reviewed() {
@@ -192,6 +196,17 @@ fn the_editor_looks_as_reviewed() {
     let middle = desk.lane_point(1, 15 * S, 29.0 + 49.5);
     desk.drag(middle, &[middle - iced::Vector::new(0.0, 25.0)]);
     check("automation-point", &mut desk, 1.0);
+
+    // A start being trimmed onto the playhead, zoomed in, on a taller track.
+    let mut desk = Desk::new(finished_cut(), laptop);
+    desk.studio.heights.set(track_at(&desk, 1), 140.0);
+    desk.studio.seek(8 * S);
+    desk.studio.scale.px_per_s = 220.0;
+    desk.studio.scale.scroll = 220.0 * 5.5;
+    let edge = desk.lane_point(1, 7 * S, 60.0) + iced::Vector::new(2.0, 0.0);
+    desk.press_down(edge);
+    desk.hover(edge + iced::Vector::new(216.0, 0.0));
+    check("trimming", &mut desk, 1.0);
 
     let mut desk = Desk::new(finished_cut(), laptop);
     desk.click("Media");

@@ -57,21 +57,21 @@ impl Timeline<'_> {
     }
 
     fn has_handles(&self, clip: &Clip) -> bool {
-        self.drawing != Some(clip.id) && self.x(clip.duration_us) >= MIN_WIDTH
+        self.drawing != Some(clip.id) && self.scale.span(clip.duration_us) >= MIN_WIDTH
     }
 
     fn fade_grip(&self, clip: &Clip, lane: usize, edge: Edge, length_us: Micros) -> Point {
         let (left, right) = (self.x(clip.start_us), self.x(clip.end_us()));
         let x = match edge {
-            Edge::In => left + self.x(length_us),
-            Edge::Out => right - self.x(length_us),
+            Edge::In => left + self.scale.span(length_us),
+            Edge::Out => right - self.scale.span(length_us),
         };
         Point::new(x.clamp(left + INSET, right - INSET), self.fade_top(lane))
     }
 
     /// The fade's middle on its curve, where it can be bent.
     fn fade_middle(&self, clip: &Clip, lane: usize, edge: Edge, fade: Fade) -> Option<Point> {
-        let width = self.x(fade.length_us);
+        let width = self.scale.span(fade.length_us);
         if width < MIN_BEND_PX {
             return None;
         }
@@ -122,10 +122,10 @@ impl Timeline<'_> {
             let fade = fade?;
             let middle = self.fade_middle(clip, lane, edge, fade)?;
             let inside = match edge {
-                Edge::In => at.x - self.x(clip.start_us) < self.x(fade.length_us),
-                Edge::Out => self.x(clip.end_us()) - at.x < self.x(fade.length_us),
+                Edge::In => at.x - self.x(clip.start_us) < self.scale.span(fade.length_us),
+                Edge::Out => self.x(clip.end_us()) - at.x < self.scale.span(fade.length_us),
             };
-            let anywhere = state.alt && inside && at.y >= self.gain_top(lane) - 5.0;
+            let anywhere = state.modifiers.alt() && inside && at.y >= self.gain_top(lane) - 5.0;
             (middle.distance(at) <= REACH || anywhere).then_some((
                 clip,
                 lane,
@@ -164,7 +164,7 @@ impl Timeline<'_> {
         Some(canvas::Action::request_redraw().and_capture())
     }
 
-    pub(super) fn move_fade(&self, drag: &mut FadeDrag, at: Point) {
+    pub(super) fn move_fade(&self, drag: &mut FadeDrag, at: Point, sticks: bool) {
         let Some((lane, clip)) = self
             .project
             .tracks
@@ -187,16 +187,16 @@ impl Timeline<'_> {
                     Edge::In => at.x - drag.from.x,
                     Edge::Out => drag.from.x - at.x,
                 };
-                let mut length = (self.x(drag.original.length_us) + travel).max(0.0);
+                let mut length = (self.scale.span(drag.original.length_us) + travel).max(0.0);
                 if length < 2.0 {
                     length = 0.0;
                 }
-                let mut length_us = self.us(length);
+                let mut length_us = self.scale.length(length);
                 let knee = match edge {
                     Edge::In => clip.start_us + length_us,
                     Edge::Out => clip.end_us().saturating_sub(length_us),
                 };
-                if length_us > 0 && self.snap(knee, &[self.playhead]).is_some() {
+                if sticks && length_us > 0 && self.near(knee, &[self.playhead]).is_some() {
                     length_us = match edge {
                         Edge::In => self.playhead.saturating_sub(clip.start_us),
                         Edge::Out => clip.end_us().saturating_sub(self.playhead),

@@ -250,7 +250,7 @@ fn panel_changes_preserve_the_time_axis_and_the_active_edit() {
         }
         desk.apply(vec![
             Message::ResizeStart(layout::Side::Inspector),
-            Message::ResizePanel(size.width - 400.),
+            Message::ResizePanel(iced::Point::new(size.width - 400., 0.)),
         ]);
         assert_eq!(desk.lane_point(1, 2 * S, 30.), line);
         assert_eq!(desk.studio.session.revision(), revision);

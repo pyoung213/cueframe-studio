@@ -21,7 +21,7 @@ fn music(desk: &Desk) -> (Option<f64>, Option<f64>, Micros, Micros) {
 fn corner_handles_fade_and_bend_without_automation_and_edges_still_trim() {
     use iced::Vector;
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
-    let px = desk.studio.px_per_s;
+    let px = desk.studio.scale.px_per_s;
     // With no fade the grip rests 15 px inside the corner; the drag counts from the press.
     let grip = desk.lane_point(2, 18 * S, 29.0) - Vector::new(15.0, 0.0);
     desk.drag(
@@ -285,12 +285,12 @@ fn choosing_a_clip_keeps_the_timeline_scrolled() {
         delta: ScrollDelta::Pixels { x: -200.0, y: 0.0 },
     })]);
     desk.apply(scrolled);
-    let before = desk.scrolled_x("timeline");
+    let before = desk.studio.scale.scroll;
     let line = desk.lane_point(1, 14 * S, 45.0);
     desk.click_at(line);
     assert!(desk.studio.selected.is_some());
     assert!(before > 150.0, "{before}");
-    assert_eq!(desk.scrolled_x("timeline"), before);
+    assert_eq!(desk.studio.scale.scroll, before);
 }
 
 #[test]
@@ -321,4 +321,144 @@ fn the_clip_menu_runs_the_same_actions_as_the_keyboard() {
     desk.right_click(line);
     desk.click_top("Delete clip");
     assert_eq!(desk.studio.session.project().tracks[1].clips.len(), 3);
+}
+
+/// Turns the wheel over a point, as a trackpad would.
+fn wheel(desk: &mut Desk, x: f32, y: f32) {
+    let delta = iced::mouse::ScrollDelta::Pixels { x, y };
+    let turned = desk.send(&[iced::Event::Mouse(iced::mouse::Event::WheelScrolled {
+        delta,
+    })]);
+    desk.apply(turned);
+}
+
+#[test]
+fn zooming_holds_the_time_under_the_pointer_and_fit_brings_everything_back() {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let cut = 14 * S + S / 2;
+    let place = desk.lane_point(2, cut, 45.0);
+    desk.hover(place);
+    desk.hold(iced::keyboard::Modifiers::COMMAND);
+    for turn in [40.0, 130.0, 300.0, 90.0, -60.0] {
+        let before = desk.studio.scale.px_per_s;
+        wheel(&mut desk, 0.0, turn);
+        assert_eq!(desk.studio.scale.px_per_s > before, turn > 0.0);
+        assert!((desk.lane_point(2, cut, 45.0).x - place.x).abs() < 1.0);
+    }
+    desk.hold(iced::keyboard::Modifiers::empty());
+    // The buttons hold the playhead instead, and bring it into view first.
+    desk.studio.seek(2 * S);
+    desk.click("Zoom in");
+    let playhead = desk.lane_point(2, 2 * S, 45.0);
+    desk.click("Zoom out");
+    assert!((desk.lane_point(2, 2 * S, 45.0).x - playhead.x).abs() < 1.0);
+
+    for by_button in [true, false] {
+        desk.studio.scale.px_per_s = 300.0;
+        desk.studio.scale.scroll = 900.0;
+        if by_button {
+            desk.click("Fit project · 0");
+        } else {
+            let ruler = desk.at("timeline");
+            let ruler = iced::Point::new(ruler.x + 500.0, ruler.y + 10.0);
+            desk.double_click(ruler);
+        }
+        desk.lane_point(0, 0, 30.0);
+        let last = desk.lane_point(2, 18 * S, 45.0);
+        assert!(last.x > 1200.0, "the edit fills the lanes: {last:?}");
+    }
+}
+
+#[test]
+fn a_taller_track_moves_the_lanes_below_and_keeps_hits_aligned() {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let edge = desk.lane_point(2, 0, 0.0);
+    let divider = iced::Point::new(edge.x - 60.0, edge.y - 3.0);
+    desk.press_down(divider);
+    // The window reports the pointer while a divider is held.
+    for y in [divider.y, divider.y + 40.0, divider.y + 61.0] {
+        desk.apply(vec![Message::ResizePanel(iced::Point::new(divider.x, y))]);
+    }
+    desk.apply(vec![Message::ResizeEnd]);
+    desk.let_go();
+    let voice = desk.studio.session.project().tracks[1].id;
+    assert_eq!(desk.studio.heights.of(voice), timeline::LANE_H + 61.0);
+    assert!(desk.studio.header_drag.is_none(), "resizing never reorders");
+
+    // Automation opens on the tall lane and the list of tracks scrolls.
+    let line = desk.lane_point(1, 14 * S, 45.0);
+    desk.click_at(line);
+    desk.click("Automation");
+    let over = desk.lane_point(1, 8 * S, 45.0);
+    desk.hover(over);
+    wheel(&mut desk, 0.0, -100.0);
+    // Automation makes the lane above it 76 px taller still.
+    let music = desk.lane_point(2, 9 * S, 40.0 + 76.0);
+    desk.click_at(music);
+    let project = desk.studio.session.project();
+    assert_eq!(
+        desk.studio.selected.map(|at| at.track),
+        Some(project.tracks[2].id),
+        "the click lands on the track drawn there"
+    );
+    desk.apply(vec![Message::Lane(lanes::Change::Reset(voice))]);
+    assert_eq!(desk.studio.heights.of(voice), timeline::LANE_H);
+}
+
+#[test]
+fn snapping_reaches_as_far_at_any_zoom_and_lets_go_when_asked() {
+    use iced::Vector;
+    for px in [12.0, 60.0, 330.0] {
+        let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+        // The last line starts at 13 s; the playhead is just before it.
+        desk.studio.scale.px_per_s = px;
+        desk.studio.scale.scroll = f64::from(px) * 11.7;
+        let target = 12 * S + 13_000;
+        desk.studio.playhead = target;
+        let held = desk.lane_point(1, 14 * S + S / 2, 12.0);
+        let start = |desk: &Desk| desk.studio.session.project().tracks[1].clips[2].start_us;
+        let travel = desk.studio.scale.span(13 * S - target);
+        let near = held - Vector::new(travel - 7.0, 0.0);
+        desk.drag(held, &[held - Vector::new(4.0, 0.0), near]);
+        assert_eq!(start(&desk), target, "7 px away sticks at {px} px/s");
+        desk.apply(vec![Message::Undo]);
+
+        desk.press_down(held);
+        desk.hover(near);
+        desk.hold(iced::keyboard::Modifiers::COMMAND);
+        desk.let_go();
+        desk.hold(iced::keyboard::Modifiers::empty());
+        let off = desk.studio.scale.span(start(&desk).abs_diff(target));
+        assert!((off - 7.0).abs() < 1.0, "held free at {px} px/s: {off}");
+        desk.apply(vec![Message::Undo]);
+
+        desk.click("Snapping · N");
+        desk.drag(held, &[held - Vector::new(4.0, 0.0), near]);
+        let off = desk.studio.scale.span(start(&desk).abs_diff(target));
+        assert!((off - 7.0).abs() < 1.0, "snapping off at {px} px/s: {off}");
+    }
+}
+
+#[test]
+fn an_empty_project_and_a_scrollbar_keep_the_view_usable() {
+    let mut desk = Desk::new(Project::new("Empty"), Size::new(900.0, 650.0));
+    for _ in 0..40 {
+        desk.click("Zoom out");
+    }
+    for _ in 0..40 {
+        desk.click("Zoom in");
+    }
+    desk.click("Fit project · 0");
+    assert!(desk.studio.view_scale().scroll.abs() < f64::EPSILON);
+    let bar = desk.at("timeline-scroll");
+    let left = iced::Point::new(bar.x + 5.0, bar.center_y());
+    desk.drag(left, &[iced::Point::new(bar.x + 4000.0, left.y)]);
+    let scale = desk.studio.view_scale();
+    let last = scale.content(0) - f64::from(scale.width);
+    assert!((scale.scroll - last).abs() < 1.0);
+    desk.drag(
+        iced::Point::new(bar.x + bar.width - 5.0, left.y),
+        &[iced::Point::new(-500.0, left.y)],
+    );
+    assert!(desk.studio.view_scale().scroll.abs() < f64::EPSILON);
 }

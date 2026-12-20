@@ -19,6 +19,10 @@ pub fn root() -> PathBuf {
     if let Some(dir) = std::env::var_os("CUEFRAME_PROJECTS") {
         return PathBuf::from(dir);
     }
+    if cfg!(test) {
+        // Tests must never touch the person's own projects or preferences.
+        return std::env::temp_dir().join(format!("cueframe-tests-{}", std::process::id()));
+    }
     let home = std::env::var_os("HOME")
         .or_else(|| std::env::var_os("USERPROFILE"))
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
