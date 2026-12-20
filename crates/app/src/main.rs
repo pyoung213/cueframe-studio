@@ -600,7 +600,7 @@ impl Studio {
                 _ => None,
             }));
         }
-        if self.voices.playing {
+        if self.voices.playing || self.narration.playing {
             subscriptions.push(
                 iced::time::every(Duration::from_millis(100)).map(|_| Message::VoicePlayback),
             );
@@ -665,11 +665,7 @@ impl Studio {
             Message::Narration(narration::Message::Dialogue(message)) => {
                 return self.dialogue_update(message);
             }
-            Message::NarrationResult(id, message) => {
-                if id == self.narration.request {
-                    return self.handle(Message::Narration(message));
-                }
-            }
+            Message::NarrationResult(id, message) => return self.narration_result(id, message),
             Message::Narration(message) => return self.narration_update(message),
             Message::Voices(message) => return self.voice_update(message),
             Message::VoicePlayback => return self.voice_playback(),
@@ -1381,6 +1377,13 @@ impl Studio {
     }
 
     fn voice_playback(&mut self) -> Task<Message> {
+        if self.narration.playing {
+            self.narration.playing = self
+                .speaker
+                .as_ref()
+                .and_then(|speaker| speaker.preview.as_ref())
+                .is_some_and(|player| !player.empty());
+        }
         if self.voices.playing {
             if let Some(player) = self
                 .speaker
@@ -3645,11 +3648,33 @@ impl Studio {
         }
     }
 
+    fn narration_result(&mut self, id: Uuid, message: narration::Message) -> Task<Message> {
+        if id == self.narration.request {
+            return self.handle(Message::Narration(message));
+        }
+        if let narration::Message::Queued(Ok(job)) = message {
+            return Task::perform(engine::cancel_generation(job), move |result| {
+                Message::NarrationResult(id, narration::Message::CancelResult(result))
+            });
+        }
+        Task::none()
+    }
+
     fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
         if matches!(message, narration::Message::BrowseVoices) {
             self.navigate(Page::Voices);
             self.voices.picking = true;
             return Task::none();
+        }
+        if matches!(
+            message,
+            narration::Message::Stop | narration::Message::Generate
+        ) && self.narration.playing
+        {
+            if let Some(speaker) = &mut self.speaker {
+                speaker.preview = None;
+            }
+            self.narration.playing = false;
         }
         let (task, event) = self.narration.update(message);
         match event {
@@ -3683,7 +3708,15 @@ impl Studio {
                     self.notice = Some(error);
                 }
             }
-            Some(narration::Event::Preview(audio)) => self.preview(audio.to_vec()),
+            Some(narration::Event::Preview(audio)) => {
+                if self.page == Page::Narration {
+                    self.preview(audio.to_vec());
+                    self.narration.playing = self
+                        .speaker
+                        .as_ref()
+                        .is_some_and(|speaker| speaker.preview.is_some());
+                }
+            }
             Some(narration::Event::Place {
                 audio,
                 performance,

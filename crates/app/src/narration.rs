@@ -48,6 +48,8 @@ pub enum Mode {
 pub enum Take {
     Empty,
     Queuing,
+    Canceled,
+    Fetching,
     NeedsModel(MissingModel),
     Downloading(MissingModel),
     Generating(String),
@@ -57,6 +59,12 @@ pub enum Take {
 
 pub struct Narration {
     pub ready: bool,
+    pub playing: bool,
+    started: std::time::Instant,
+    stage: &'static str,
+    previous: Option<Arc<Vec<u8>>>,
+    polling: bool,
+    duration: f32,
     /// The narration clip being edited, if it was opened from the timeline.
     pub target: Option<ClipRef>,
     pub sentence: Option<cueframe_core::retake::Sentence>,
@@ -104,6 +112,10 @@ pub enum Message {
     RemoveCue,
     Unsupported(Result<Vec<String>, String>),
     Generate,
+    Cancel,
+    CancelResult(Result<(), String>),
+    Restore,
+    Stop,
     Queued(Result<String, GenerateError>),
     Download,
     DownloadStarted(Result<(), String>),
@@ -136,10 +148,27 @@ pub enum Event {
     },
 }
 
+fn take_duration(bytes: &[u8]) -> Option<f32> {
+    let reader = hound::WavReader::new(std::io::Cursor::new(bytes)).ok()?;
+    let spec = reader.spec();
+    let seconds = reader.duration() as f32 / spec.sample_rate as f32;
+    let payload = u64::from(reader.len()) * u64::from(spec.bits_per_sample.div_ceil(8));
+    (seconds.is_finite()
+        && seconds > 0.
+        && payload <= bytes.len() as u64 - reader.into_inner().position())
+    .then_some(seconds)
+}
+
 impl Narration {
     pub fn new() -> Self {
         Self {
             ready: false,
+            playing: false,
+            started: std::time::Instant::now(),
+            stage: "Queued",
+            previous: None,
+            polling: false,
+            duration: 0.,
             target: None,
             sentence: None,
             request: Uuid::new_v4(),
@@ -205,11 +234,17 @@ impl Narration {
     }
 
     pub fn waiting(&self) -> bool {
-        matches!(self.take, Take::Generating(_) | Take::Downloading(_))
+        matches!(
+            self.take,
+            Take::Queuing | Take::Fetching | Take::Generating(_) | Take::Downloading(_)
+        )
     }
 
     #[allow(clippy::too_many_lines)]
     pub fn update(&mut self, message: Message) -> (Task<Message>, Option<Event>) {
+        if matches!(message, Message::Progress(_)) {
+            self.polling = false;
+        }
         let task = match message {
             Message::SentenceTake(preview, timing) => {
                 if let (Take::Ready(audio), Some(voice)) = (&self.take, &self.take_voice) {
@@ -239,6 +274,7 @@ impl Narration {
                 self.voice = voice;
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
+                self.previous = None;
                 self.check()
             }
             Message::RoleName(name) => {
@@ -250,12 +286,14 @@ impl Narration {
                 self.role_name.clear();
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
+                self.previous = None;
                 Task::none()
             }
 
             Message::PickVoice(voice) => {
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
+                self.previous = None;
                 self.linked_id = Some(voice.id.clone());
                 self.voice = Some(voice);
                 self.check()
@@ -280,6 +318,7 @@ impl Narration {
                 if action.is_edit() {
                     self.request = Uuid::new_v4();
                     self.take = Take::Empty;
+                    self.previous = None;
                 }
                 self.words.perform(action);
                 Task::none()
@@ -317,6 +356,29 @@ impl Narration {
                 Task::none()
             }
             Message::Generate => self.generate(),
+
+            Message::Restore => {
+                if let Some(audio) = self.previous.take() {
+                    self.take = Take::Ready(audio);
+                }
+                Task::none()
+            }
+            Message::Cancel => {
+                self.request = Uuid::new_v4();
+                match std::mem::replace(&mut self.take, Take::Canceled) {
+                    Take::Generating(id) => {
+                        Task::perform(engine::cancel_generation(id), Message::CancelResult)
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::CancelResult(result) => {
+                if let Err(error) = result {
+                    self.notice =
+                        Some(format!("Take detached. Cancellation unconfirmed · {error}"));
+                }
+                Task::none()
+            }
             Message::Queued(Ok(id)) => {
                 self.take = Take::Generating(id);
                 Task::none()
@@ -341,8 +403,10 @@ impl Narration {
                 }
                 _ => Task::none(),
             },
+            Message::Tick if self.polling => Task::none(),
             Message::Tick => match &self.take {
                 Take::Generating(id) => {
+                    self.polling = true;
                     Task::perform(engine::generation(id.clone()), Message::Progress)
                 }
                 Take::Downloading(model) => Task::perform(
@@ -353,7 +417,13 @@ impl Narration {
             },
             Message::Progress(Ok(generation)) => match (&self.take, generation.status.as_str()) {
                 (Take::Generating(id), "completed") => {
-                    Task::perform(engine::audio(id.clone()), Message::Audio)
+                    let audio = engine::audio(id.clone());
+                    self.take = Take::Fetching;
+                    Task::perform(audio, Message::Audio)
+                }
+                (Take::Generating(_), "cancelled" | "canceled") => {
+                    self.take = Take::Canceled;
+                    Task::none()
                 }
                 (Take::Generating(_), "failed") => {
                     self.take = Take::Failed(
@@ -363,18 +433,33 @@ impl Narration {
                     );
                     Task::none()
                 }
+                (Take::Generating(_), status) => {
+                    self.stage = match status {
+                        "queued" | "pending" => "Queued",
+                        "loading" | "loading_model" => "Loading voice engine",
+                        _ => "Synthesizing",
+                    };
+                    Task::none()
+                }
                 _ => Task::none(),
             },
             Message::Downloaded(Ok(true)) => {
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
+                self.previous = None;
                 self.generate()
             }
-            Message::BrowseVoices
+            Message::Stop
+            | Message::BrowseVoices
             | Message::Dialogue(_)
             | Message::Downloaded(Ok(false))
             | Message::DownloadStarted(Ok(())) => Task::none(),
             Message::Audio(Ok(bytes)) => {
+                let Some(duration) = take_duration(&bytes) else {
+                    self.take = Take::Failed("The engine returned unreadable audio.".into());
+                    return (Task::none(), None);
+                };
+                self.duration = duration;
                 let audio = Arc::new(bytes);
                 self.take = Take::Ready(audio.clone());
                 return (Task::none(), Some(Event::Preview(audio)));
@@ -425,6 +510,7 @@ impl Narration {
             };
             self.request = Uuid::new_v4();
             self.take = Take::Empty;
+            self.previous = None;
         }
     }
 
@@ -504,6 +590,7 @@ impl Narration {
                 self.notice = None;
                 self.request = Uuid::new_v4();
                 self.take = Take::Empty;
+                self.previous = None;
                 self.refresh();
                 self.select(start, end);
                 self.check()
@@ -541,6 +628,12 @@ impl Narration {
         self.notice = None;
         self.take_voice = Some(voice.clone());
         self.request = Uuid::new_v4();
+        if let Take::Ready(audio) = &self.take {
+            self.previous = Some(audio.clone());
+        }
+        self.polling = false;
+        self.started = std::time::Instant::now();
+        self.stage = "Queued";
         self.take = Take::Queuing;
         Task::perform(
             engine::generate(voice, self.performance.clone()),
@@ -933,9 +1026,56 @@ impl Narration {
                 style::label("Voice engine unavailable. Check Settings to generate audio.")
             }
             Take::Empty => style::label("No take yet."),
-            Take::Queuing | Take::Generating(_) => style::label("Generating…"),
-            Take::Ready(_) => text("Take ready.").size(12).color(style::ACCENT).into(),
-            Take::Failed(error) => text(error).size(12).color(style::DANGER).into(),
+            Take::Queuing | Take::Generating(_) | Take::Fetching => {
+                let stage = if matches!(self.take, Take::Fetching) {
+                    "Receiving audio"
+                } else {
+                    self.stage
+                };
+                row![
+                    style::label(format!("{stage} · {} s", self.started.elapsed().as_secs())),
+                    Space::new().width(Length::Fill),
+                    button(
+                        text(if matches!(self.take, Take::Generating(_)) {
+                            "Cancel"
+                        } else {
+                            "Detach"
+                        })
+                        .size(12)
+                    )
+                    .style(style::ghost)
+                    .on_press(Message::Cancel)
+                ]
+                .align_y(Alignment::Center)
+                .into()
+            }
+            Take::Ready(_) => text(format!(
+                "{} · {:.2} s",
+                if self.playing {
+                    "Playing"
+                } else {
+                    "Take ready"
+                },
+                self.duration
+            ))
+            .size(12)
+            .color(style::ACCENT)
+            .into(),
+            Take::Failed(_) | Take::Canceled => {
+                let mut status = column![match &self.take {
+                    Take::Failed(error) => text(error).size(12).color(style::DANGER),
+                    _ => text("Stopped waiting for this take.").size(12),
+                }]
+                .spacing(4);
+                if self.previous.is_some() {
+                    status = status.push(
+                        button("Restore last take")
+                            .style(style::ghost)
+                            .on_press(Message::Restore),
+                    );
+                }
+                status.into()
+            }
             Take::Downloading(model) => style::label(format!(
                 "Downloading {}. This happens once.",
                 model.display_name
@@ -967,10 +1107,12 @@ impl Narration {
         queue: &'a crate::dialogue::Queue,
     ) -> Element<'a, Message> {
         let ready = matches!(self.take, Take::Ready(_));
-        let busy = matches!(
-            self.take,
-            Take::Queuing | Take::Generating(_) | Take::Downloading(_)
-        );
+        let busy = self.waiting();
+        let generate = if matches!(self.take, Take::Failed(_) | Take::Canceled) {
+            "Retry"
+        } else {
+            "Generate"
+        };
         let status = self.take_status();
         if let Some(sentence) = &self.sentence {
             use cueframe_core::TurnTiming;
@@ -987,7 +1129,7 @@ impl Narration {
                         style::time(sentence.start_us),
                         style::time(sentence.end_us)
                     )),
-                    button("Generate")
+                    button(generate)
                         .style(style::primary)
                         .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
                     status,
@@ -1017,16 +1159,20 @@ impl Narration {
         container(
             column![
                 style::heading("Take"),
-                button(text("Generate").size(14).width(Length::Fill).center())
+                button(text(generate).size(14).width(Length::Fill).center())
                     .padding([10, 18])
                     .width(Length::Fill)
                     .style(style::primary)
                     .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
                 status,
                 row![
-                    button(text("Listen").size(13))
+                    button(text(if self.playing { "Stop" } else { "Listen" }).size(13))
                         .style(style::ghost)
-                        .on_press_maybe(ready.then_some(Message::Preview)),
+                        .on_press_maybe(ready.then_some(if self.playing {
+                            Message::Stop
+                        } else {
+                            Message::Preview
+                        })),
                     button(text(place).size(13))
                         .style(style::ghost)
                         .on_press_maybe(ready.then_some(Message::Place)),
@@ -1132,5 +1278,72 @@ mod dialogue_tests {
         );
         assert_eq!(last, reopened.turns[2]);
         assert_eq!(reopened.assets.len(), 0);
+    }
+}
+
+#[cfg(test)]
+mod generation_tests {
+    use super::*;
+    #[test]
+    fn delayed_engine_results_cannot_replace_a_retry_or_a_new_project() {
+        let mut studio =
+            crate::Studio::with_session(crate::session::Session::in_memory(Project::new("Cold")));
+        let editor = &mut studio.narration;
+        editor.ready = true;
+        editor.voice = Some(Profile {
+            id: "voice".into(),
+            name: "Ryan".into(),
+            language: "en".into(),
+            voice_type: "preset".into(),
+            preset_voice_id: None,
+        });
+        editor.words = text_editor::Content::with_text("Look north.");
+        let _ = editor.update(Message::Generate);
+        let first = editor.request;
+        let _ = editor.update(Message::Queued(Ok("one".into())));
+        for status in ["loading", "generating"] {
+            let _ = editor.update(Message::Progress(Ok(engine::Generation {
+                status: status.into(),
+                error: None,
+            })));
+            assert!(editor.waiting());
+        }
+        let _ = editor.update(Message::Cancel);
+        assert!(!editor.waiting());
+        let _ = editor.update(Message::Generate);
+        assert_ne!(first, editor.request);
+        let audio = crate::record::Recording {
+            samples: vec![0.1; 8000],
+            rate: 8000,
+        }
+        .wav_bytes()
+        .unwrap();
+        let _ = studio.handle(crate::Message::NarrationResult(
+            first,
+            Message::Audio(Ok(audio.clone())),
+        ));
+        assert!(studio.narration.waiting());
+        let second = studio.narration.request;
+        studio.page = crate::Page::Media;
+        let _ = studio.handle(crate::Message::NarrationResult(
+            second,
+            Message::Audio(Ok(audio.clone())),
+        ));
+        assert!(!studio.narration.playing);
+        assert_eq!(studio.narration.duration, 1.);
+        let _ = studio.narration.update(Message::Generate);
+        let _ = studio.narration.update(Message::Audio(Ok(vec![])));
+        assert!(matches!(studio.narration.take, Take::Failed(_)));
+        let _ = studio.narration.update(Message::Restore);
+        assert!(matches!(studio.narration.take, Take::Ready(_)));
+        assert_eq!(studio.narration.performance.plain_text(), "Look north.");
+        let _ = studio.narration.update(Message::Generate);
+        let old = studio.narration.request;
+        let _ = studio.switch(std::env::temp_dir(), Project::new("Another"));
+        let _ = studio.handle(crate::Message::NarrationResult(
+            old,
+            Message::Audio(Ok(audio)),
+        ));
+        assert!(matches!(studio.narration.take, Take::Empty));
     }
 }

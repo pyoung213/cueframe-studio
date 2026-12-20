@@ -903,3 +903,5 @@ The narration drawer stacks its script and take below 1200 logical pixels. The v
 Timeline selection commits on release so mounting the inspector cannot interrupt the gesture. Clip::split_blocker supplies the core and UI boundary rule. A paused seek invalidates the pending frame, and stale results cannot clear a newer decode.
 
 Desktop delivery snapshots the session opening, revision and output scope across the save picker. Sound check, WAV and WebM resolve that same scope. The monitor solo stays local to playback. Caption sidecars do not require unmuted audio.
+
+Narration invalidates its request UUID on cancellation. A late queue receipt cancels only its own job. Polls never overlap and WAV validation precedes preview and placement. Results arriving on another page stay available without interrupting playback.
