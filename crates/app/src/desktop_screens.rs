@@ -133,6 +133,26 @@ fn track_at(desk: &Desk, index: usize) -> uuid::Uuid {
     desk.studio.session.project().tracks[index].id
 }
 
+/// Music cut at 9 s and crossfaded, its later part chosen.
+fn crossfaded() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
+    let music = desk.lane_point(2, 13 * S, 45.0);
+    desk.click_at(music);
+    desk.studio.playhead = 9 * S;
+    desk.typed("s");
+    let music = desk.lane_point(2, 13 * S, 45.0);
+    desk.click_at(music);
+    desk.studio.playhead = 10 * S;
+    desk.typed("c");
+    let cut = desk.lane_point(2, 9 * S, 29.0);
+    desk.drag(
+        cut + iced::Vector::new(14.0, 0.0),
+        &[cut + iced::Vector::new(60.0, 0.0)],
+    );
+    desk.click("Clip");
+    desk
+}
+
 #[test]
 #[ignore = "slow; run with cargo x screens"]
 fn the_editor_looks_as_reviewed() {
@@ -218,6 +238,9 @@ fn the_editor_looks_as_reviewed() {
     desk.hold(iced::keyboard::Modifiers::ALT);
     desk.hover(line + iced::Vector::new(440.0, 0.0));
     check("copying-clips", &mut desk, 1.0);
+
+    let mut desk = crossfaded();
+    check("crossfade", &mut desk, 1.0);
 
     // A marked phrase repeating; exports still run to the end.
     let mut desk = Desk::new(finished_cut(), laptop);

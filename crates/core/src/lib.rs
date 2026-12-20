@@ -21,6 +21,7 @@ mod envelope;
 pub mod fade;
 mod highlight;
 pub mod issues;
+pub mod join;
 mod link;
 pub mod marks;
 pub mod performance;
@@ -45,7 +46,7 @@ pub use scene::Scene;
 pub use tone::{Effects, Preset, Stage, Tone};
 
 /// Newest project file format this build reads and writes.
-pub const SCHEMA_VERSION: u32 = 26;
+pub const SCHEMA_VERSION: u32 = 27;
 /// Timeline positions and lengths, in microseconds.
 pub type Micros = u64;
 
@@ -237,6 +238,9 @@ pub struct Clip {
     /// placement or camera is adjusted. Schema 21.
     #[serde(default, skip_serializing_if = "reframe::is_false")]
     pub check_framing: bool,
+    /// The crossfade into this clip from the one before it. Schema 27.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub join: Option<join::Join>,
 }
 
 /// The colours a clip can be marked with, chosen to stay readable with white text.
@@ -310,6 +314,7 @@ impl Clip {
             picture: Picture::default(),
             masks: Vec::new(),
             check_framing: false,
+            join: None,
         }
     }
 
@@ -444,6 +449,7 @@ impl Track {
     /// Inserts in start order, refusing any overlap.
     fn place(&mut self, clip: Clip) -> Result<(), EditError> {
         clip.validate()?;
+        clip.check_join(self.kind.media())?;
         if self.kind != TrackKind::Video && !clip.camera.is_empty() {
             return invalid("Camera moves require a picture track.");
         }
@@ -496,6 +502,7 @@ impl Track {
         }
         for clip in &self.clips {
             clip.validate()?;
+            clip.check_join(self.kind.media())?;
             if self.kind != TrackKind::Video && !clip.camera.is_empty() {
                 return invalid("Camera moves require a picture track.");
             }
@@ -838,7 +845,7 @@ impl Project {
         // 10 caption corrections, 11 the caption style, 12 clip labels and colours, 13 camera
         // moves, 14 track effect presets, 15 clip speed and picture placement, 16 music ducking,
         // 17 dimming around a camera focus, 18 scene transitions, 19 hidden areas, 20 brand
-        // styles, 21 output shapes and 22 script links; older projects have none of them.
+        // styles, 21 output shapes, 22 script links and 27 crossfades; older projects have none of them.
         if header.schema_version == 25 {
             for track in &mut project.tracks {
                 if track.effects.is_some() {

@@ -105,7 +105,10 @@ impl Timeline<'_> {
         if track.kind.media() != Media::Audio || !self.has_handles(clip) {
             return None;
         }
-        let edges = [Edge::In, Edge::Out].map(|edge| (edge, clip.fade(edge)));
+        // A crossfaded edge has the crossfade's handles instead.
+        let mut edges = vec![Edge::In, Edge::Out];
+        edges.retain(|edge| !self.joined(lane, clip.id, *edge));
+        let edges: Vec<_> = edges.iter().map(|edge| (*edge, clip.fade(*edge))).collect();
         let grip = edges
             .iter()
             .map(|(edge, fade)| {
@@ -261,6 +264,9 @@ impl Timeline<'_> {
             return;
         }
         for edge in [Edge::In, Edge::Out] {
+            if self.joined(lane, clip.id, edge) {
+                continue;
+            }
             let fade = clip.fade(edge);
             if let Some(middle) = fade.and_then(|fade| self.fade_middle(clip, lane, edge, fade)) {
                 Self::draw_diamond(frame, middle);
@@ -334,7 +340,7 @@ impl Timeline<'_> {
         );
     }
 
-    fn draw_bubble(frame: &mut Frame, near: Point, label: String) {
+    pub(super) fn draw_bubble(frame: &mut Frame, near: Point, label: String) {
         let width = label.chars().count() as f32 * 6.5 + 14.0;
         let corner = Point::new((near.x - width / 2.0).max(0.0), near.y - 26.0);
         frame.fill(

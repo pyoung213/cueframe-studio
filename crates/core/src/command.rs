@@ -214,6 +214,22 @@ pub enum Command {
         track: Uuid,
         clip: Uuid,
     },
+    /// Crosses into a sound clip from the one it touches; `None` cuts straight again.
+    Crossfade {
+        track: Uuid,
+        clip: Uuid,
+        #[serde(default)]
+        crossfade: Option<crate::join::Crossfade>,
+    },
+    /// Moves a sound clip partly over one neighbour and crosses them over the overlap.
+    MoveOver {
+        track: Uuid,
+        clip: Uuid,
+        to: Uuid,
+        start_us: Micros,
+        #[serde(default)]
+        shape: crate::join::Shape,
+    },
     /// Moves clips, and what is linked to them, by one amount of time, each to a lane of its
     /// kind. All of them land or none do.
     MoveClips {
@@ -601,8 +617,15 @@ impl Project {
         Ok(())
     }
 
-    #[allow(clippy::too_many_lines)] // One arm per command.
     pub fn apply(&mut self, command: Command) -> Result<CommandResult, EditError> {
+        let before = self.clone();
+        let result = self.run(command)?;
+        self.settle_joins(&before);
+        Ok(result)
+    }
+
+    #[allow(clippy::too_many_lines)] // One arm per command.
+    fn run(&mut self, command: Command) -> Result<CommandResult, EditError> {
         self.check_chosen_id(&command)?;
         let mut result = CommandResult::default();
         match command {
@@ -737,6 +760,18 @@ impl Project {
                 start_us,
             } => self.move_linked(track, clip, to, start_us)?,
             Command::Delete { track, clip } => self.delete_linked(track, clip)?,
+            Command::Crossfade {
+                track,
+                clip,
+                crossfade,
+            } => self.set_crossfade(track, clip, crossfade)?,
+            Command::MoveOver {
+                track,
+                clip,
+                to,
+                start_us,
+                shape,
+            } => self.move_over(ClipAt { track, clip }, to, start_us, shape)?,
             Command::MoveClips { clips, by_us } => {
                 self.shift_together(&clips, by_us, false)?;
             }

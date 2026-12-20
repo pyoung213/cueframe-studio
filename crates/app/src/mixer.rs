@@ -7,6 +7,7 @@ use cueframe_audio::{
     Chain,
     tone::{preset_chain, voice_chain},
 };
+use cueframe_core::join::{Crossfade, Splice};
 use cueframe_core::{Media, Micros, Parameter, Project, Tone, Track};
 use std::collections::HashMap;
 use std::num::NonZero;
@@ -57,6 +58,30 @@ fn gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
+/// A crossfade into or out of a clip: `half` frames each side of `cut`.
+#[derive(Clone, Copy)]
+struct Cross {
+    cut: u64,
+    half: u64,
+    fade: Crossfade,
+}
+
+impl Cross {
+    fn new(splice: &Splice) -> Self {
+        Self {
+            cut: to_frames(splice.at_us),
+            half: to_frames(splice.half_us),
+            fade: splice.fade,
+        }
+    }
+
+    fn weights(self, at: u64) -> (f32, f32) {
+        let into = (at + self.half).saturating_sub(self.cut) as f32;
+        self.fade
+            .weights((into + 0.5) / (2 * self.half).max(1) as f32)
+    }
+}
+
 struct ClipMix {
     automation: Vec<cueframe_core::GainPoint>,
     curves: Vec<(Parameter, Vec<cueframe_core::GainPoint>)>,
@@ -68,63 +93,105 @@ struct ClipMix {
     gain: f32,
     fade_in: u64,
     fade_out: u64,
+    /// Crossfades from the clip before and into the clip after.
+    join_in: Option<Cross>,
+    join_out: Option<Cross>,
     /// Source frames per timeline frame.
     speed: f64,
 }
 
 impl ClipMix {
-    /// The source sound `t` frames into the clip. At another speed the source is read faster
-    /// or slower, interpolating between frames, so pitch follows speed.
-    fn sample(&self, t: u64) -> Option<Frame> {
+    /// The timeline frames this clip sounds in: its own, and its part of any crossfade.
+    fn frames(&self) -> std::ops::Range<u64> {
+        self.join_in.map_or(self.start, |join| join.cut - join.half)
+            ..self
+                .join_out
+                .map_or(self.start + self.len, |join| join.cut + join.half)
+    }
+
+    /// Source frames from the clip's in-point to what plays at a timeline frame.
+    fn offset(&self, at: u64) -> f64 {
+        (at as f64 - self.start as f64) * self.speed
+    }
+
+    /// The source sound at a timeline frame. At another speed the source is read faster or
+    /// slower, interpolating between frames, so pitch follows speed.
+    fn sample(&self, at: u64) -> Option<Frame> {
         let frames = &self.pcm.frames;
         if (self.speed - 1.0).abs() < f64::EPSILON {
-            return frames.get((self.source_in + t) as usize).copied();
+            return frames
+                .get((self.source_in + at).saturating_sub(self.start) as usize)
+                .copied();
         }
-        let at = self.source_in as f64 + t as f64 * self.speed;
+        let at = (self.source_in as f64 + self.offset(at)).max(0.0);
         let (index, part) = (at.floor() as usize, (at.fract()) as f32);
         let [l, r] = *frames.get(index)?;
         let [nl, nr] = frames.get(index + 1).copied().unwrap_or([l, r]);
         Some([l + (nl - l) * part, r + (nr - r) * part])
     }
 
-    fn source_time(&self, t: u64) -> Micros {
-        self.source_us + (t as f64 * self.speed * 1e6 / f64::from(RATE)).round() as u64
+    fn source_time(&self, at: u64) -> Micros {
+        (self.source_us as f64 + (self.offset(at) * 1e6 / f64::from(RATE)).round()).max(0.0) as u64
     }
 
-    fn automate(&self, t: u64, frame: &mut Frame, voice: &mut VoiceControls) {
-        if self.curves.is_empty() {
+    /// This clip's sound at a timeline frame with its gain, fades, crossfades and pan.
+    fn heard(&self, at: u64) -> Option<Frame> {
+        let level = self.envelope(at);
+        let mut frame = self.sample(at)?.map(|value| value * level);
+        if let Some((_, points)) = self.curves.iter().find(|(p, _)| *p == Parameter::Pan) {
+            let pan = 2.0 * cueframe_core::gain_at(points, self.source_time(at)) - 1.0;
+            frame[0] *= 1.0 - pan.max(0.0);
+            frame[1] *= 1.0 + pan.min(0.0);
+        }
+        Some(frame)
+    }
+
+    /// Sets the voice controls this clip draws. `voice` holds the outgoing clip's during a
+    /// crossfade, which hands them over as it hands over the sound.
+    fn automate(&self, at: u64, voice: &mut VoiceControls, defaults: VoiceControls) {
+        let part = self
+            .join_in
+            .filter(|join| at < join.cut + join.half)
+            .map_or(1.0, |join| join.weights(at).1);
+        if self.curves.is_empty() && part >= 1.0 {
             return;
         }
-        let source = self.source_time(t);
+        let source = self.source_time(at);
+        let mut own = defaults;
         for (parameter, points) in &self.curves {
             let value = cueframe_core::gain_at(points, source);
             let bipolar = 2.0 * value - 1.0;
             match parameter {
                 Parameter::Volume => unreachable!("volume is evaluated with fades"),
-                Parameter::Pan => {
-                    frame[0] *= 1.0 - bipolar.max(0.0);
-                    frame[1] *= 1.0 + bipolar.min(0.0);
-                }
-                Parameter::DeEss => voice.de_ess = value,
-                Parameter::Warmth => voice.tone.warmth = bipolar,
-                Parameter::Clarity => voice.tone.clarity = bipolar,
-                Parameter::Air => voice.tone.air = bipolar,
-                Parameter::Evenness => voice.tone.evenness = value,
+                Parameter::Pan => {}
+                Parameter::DeEss => own.de_ess = value,
+                Parameter::Warmth => own.tone.warmth = bipolar,
+                Parameter::Clarity => own.tone.clarity = bipolar,
+                Parameter::Air => own.tone.air = bipolar,
+                Parameter::Evenness => own.tone.evenness = value,
             }
         }
+        voice.toward(own, part);
     }
 
-    fn envelope(&self, t: u64) -> f32 {
+    fn envelope(&self, at: u64) -> f32 {
         let mut level = self.gain;
+        let t = at.saturating_sub(self.start);
         if t < self.fade_in {
             level *= t as f32 / self.fade_in as f32;
         }
-        let left = self.len - t;
+        let left = (self.start + self.len).saturating_sub(at);
         if left < self.fade_out {
             level *= left as f32 / self.fade_out as f32;
         }
+        if let Some(join) = self.join_in.filter(|join| at < join.cut + join.half) {
+            level *= join.weights(at).1;
+        }
+        if let Some(join) = self.join_out.filter(|join| at + join.half >= join.cut) {
+            level *= join.weights(at).0;
+        }
         if !self.automation.is_empty() {
-            level *= cueframe_core::gain_at(&self.automation, self.source_time(t));
+            level *= cueframe_core::gain_at(&self.automation, self.source_time(at));
         }
         level
     }
@@ -134,6 +201,21 @@ impl ClipMix {
 struct VoiceControls {
     tone: Tone,
     de_ess: f32,
+}
+
+impl VoiceControls {
+    fn toward(&mut self, other: Self, part: f32) {
+        if part >= 1.0 {
+            *self = other;
+            return;
+        }
+        let mix = |from: &mut f32, to: f32| *from += (to - *from) * part;
+        mix(&mut self.de_ess, other.de_ess);
+        mix(&mut self.tone.warmth, other.tone.warmth);
+        mix(&mut self.tone.clarity, other.tone.clarity);
+        mix(&mut self.tone.air, other.tone.air);
+        mix(&mut self.tone.evenness, other.tone.evenness);
+    }
 }
 
 struct TrackMix {
@@ -165,12 +247,12 @@ fn speaking(tracks: &[TrackMix], end: u64) -> Vec<bool> {
     for track in tracks.iter().filter(|t| t.keys) {
         energy.fill(0.0);
         for clip in &track.clips {
-            for t in 0..clip.len {
-                let Some([l, r]) = clip.sample(t) else {
+            for at in clip.frames() {
+                let Some([l, r]) = clip.sample(at) else {
                     break;
                 };
-                let level = clip.envelope(t) * track.gain;
-                let hop = ((clip.start + t) / DUCK_HOP) as usize;
+                let level = clip.envelope(at) * track.gain;
+                let hop = (at / DUCK_HOP) as usize;
                 if let Some(e) = energy.get_mut(hop) {
                     *e += f32::midpoint(l * l, r * r) * level * level;
                 }
@@ -193,14 +275,14 @@ impl TrackMix {
             };
             let mut other = [0.0; 2];
             for clip in &self.clips {
-                let Some(t) = at.checked_sub(clip.start).filter(|t| *t < clip.len) else {
-                    continue;
-                };
-                if let Some([l, r]) = clip.sample(t) {
-                    let level = clip.envelope(t);
-                    other[0] += l * level;
-                    other[1] += r * level;
-                    clip.automate(t, &mut other, &mut VoiceControls::default());
+                if let Some([l, r]) = clip
+                    .frames()
+                    .contains(&at)
+                    .then(|| clip.heard(at))
+                    .flatten()
+                {
+                    other[0] += l;
+                    other[1] += r;
                 }
             }
             for (now, next) in slot.iter_mut().zip(other) {
@@ -248,6 +330,45 @@ fn transition_fade(
         .iter()
         .find(|w| w.at_us == edge)
         .map_or(0, |w| w.half_us.min(clip.duration_us))
+}
+
+fn clip_mix(
+    track: &Track,
+    clip: &cueframe_core::Clip,
+    audio: &Audio,
+    splices: &[Splice],
+    windows: &[cueframe_core::transition::Window],
+) -> Option<ClipMix> {
+    let join_in = splices.iter().find(|s| s.right == clip.id);
+    let join_out = splices.iter().find(|s| s.left == clip.id);
+    // A crossfade is the only fade at its cut, also on a scene boundary.
+    let fade = |joined: bool, edge, own: Micros| {
+        if joined {
+            0
+        } else {
+            to_frames(transition_fade(windows, edge, clip).max(own))
+        }
+    };
+    Some(ClipMix {
+        automation: clip.automation.clone(),
+        curves: clip
+            .curves
+            .iter()
+            .filter(|(parameter, _)| track.parameters().contains(parameter))
+            .map(|(parameter, points)| (*parameter, points.clone()))
+            .collect(),
+        source_us: clip.source_in_us,
+        pcm: audio.get(&clip.asset_id)?.clone(),
+        start: to_frames(clip.start_us),
+        source_in: to_frames(clip.source_in_us),
+        len: to_frames(clip.duration_us),
+        gain: gain(clip.gain_db),
+        fade_in: fade(join_in.is_some(), clip.start_us, clip.fade_in_us),
+        fade_out: fade(join_out.is_some(), clip.end_us(), clip.fade_out_us),
+        join_in: join_in.map(Cross::new),
+        join_out: join_out.map(Cross::new),
+        speed: clip.speed,
+    })
 }
 
 /// A stretch that repeats. The sound just before its end crosses over to the sound just before
@@ -318,34 +439,11 @@ impl Mix {
                     .clips
                     .iter()
                     .any(|clip| clip.curves.keys().any(|key| Parameter::TONE.contains(key)));
+                let splices = project.splices(track);
                 let clips = track
                     .clips
                     .iter()
-                    .filter_map(|clip| {
-                        Some(ClipMix {
-                            automation: clip.automation.clone(),
-                            curves: clip
-                                .curves
-                                .iter()
-                                .filter(|(parameter, _)| track.parameters().contains(parameter))
-                                .map(|(parameter, points)| (*parameter, points.clone()))
-                                .collect(),
-                            source_us: clip.source_in_us,
-                            pcm: audio.get(&clip.asset_id)?.clone(),
-                            start: to_frames(clip.start_us),
-                            source_in: to_frames(clip.source_in_us),
-                            len: to_frames(clip.duration_us),
-                            gain: gain(clip.gain_db),
-                            fade_in: to_frames(
-                                transition_fade(&windows, clip.start_us, clip).max(clip.fade_in_us),
-                            ),
-                            fade_out: to_frames(
-                                transition_fade(&windows, clip.end_us(), clip)
-                                    .max(clip.fade_out_us),
-                            ),
-                            speed: clip.speed,
-                        })
-                    })
+                    .filter_map(|clip| clip_mix(track, clip, audio, &splices, &windows))
                     .collect();
                 let wet = dry != Some(track.id);
                 TrackMix {
@@ -439,17 +537,15 @@ impl Mix {
             let controls = &mut self.controls[..n];
             controls.fill(track.defaults);
             for clip in &track.clips {
-                let (a, b) = (clip.start.max(from), (clip.start + clip.len).min(to));
-                for at in a..b {
-                    let t = at - clip.start;
-                    let Some([l, r]) = clip.sample(t) else {
+                let heard = clip.frames();
+                for at in heard.start.max(from)..heard.end.min(to) {
+                    let Some([l, r]) = clip.heard(at) else {
                         break;
                     };
-                    let level = clip.envelope(t);
-                    let slot = &mut scratch[(at - from) as usize];
-                    slot[0] += l * level;
-                    slot[1] += r * level;
-                    clip.automate(t, slot, &mut controls[(at - from) as usize]);
+                    let i = (at - from) as usize;
+                    scratch[i][0] += l;
+                    scratch[i][1] += r;
+                    clip.automate(at, &mut controls[i], track.defaults);
                 }
             }
             if let Some(seam) = self.looped {
@@ -807,6 +903,134 @@ mod tests {
         let out = render(&project, &audio, S);
         assert_eq!(out.len(), RATE as usize / 2);
         assert!((out[0][0] - 0.5).abs() < 1e-6);
+    }
+
+    /// Two takes of `sounds` that touch at 1 s, crossed over the 0.4 s around it.
+    fn crossed(
+        sounds: [Vec<Frame>; 2],
+        shape: cueframe_core::join::Shape,
+        speed: f64,
+    ) -> (Project, Audio, Uuid) {
+        let mut project = Project::new("Crossfade");
+        let lane = project.tracks[2].id;
+        let mut audio = Audio::new();
+        let mut clips = Vec::new();
+        for (i, sound) in sounds.into_iter().enumerate() {
+            let id = Uuid::new_v4();
+            project
+                .add_asset(cueframe_core::Asset {
+                    id,
+                    name: "Take".into(),
+                    kind: cueframe_core::AssetKind::Audio,
+                    file: format!("{id}.wav"),
+                    duration_us: Some(sound.len() as u64 * S / u64::from(RATE)),
+                    sound: None,
+                })
+                .unwrap();
+            audio.insert(id, Arc::new(Pcm::new(sound)));
+            let source = if i == 0 { 0 } else { S / 2 };
+            let mut clip = Clip::new(id, i as u64 * S, source, S);
+            clip.speed = speed;
+            clips.push(project.insert_clip(lane, Media::Audio, clip).unwrap());
+        }
+        project
+            .apply(cueframe_core::Command::Crossfade {
+                track: lane,
+                clip: clips[1],
+                crossfade: Some(Crossfade {
+                    duration_us: 400_000,
+                    shape,
+                    bend: 0.0,
+                }),
+            })
+            .unwrap();
+        (project, audio, lane)
+    }
+
+    #[test]
+    fn a_crossfade_plays_each_clip_past_the_cut_at_the_expected_weights() {
+        use cueframe_core::join::Shape;
+        // Each frame holds its place in its source, left and right apart by take.
+        let count = RATE as usize * 2;
+        let ramp = |i: usize| i as f32 / count as f32;
+        for shape in [Shape::Linear, Shape::EqualPower] {
+            let sounds = [
+                (0..count).map(|i| [ramp(i), 0.0]).collect(),
+                (0..count).map(|i| [0.0, ramp(i)]).collect(),
+            ];
+            let (project, audio, lane) = crossed(sounds, shape, 1.0);
+            let out = render(&project, &audio, 0);
+            assert_eq!(out.len(), count, "the picture's length is unchanged");
+            let (cut, half) = (RATE as usize, RATE as usize / 5);
+            assert!((cut - half..cut + half).any(|at| at % BLOCK == 0));
+            for (at, [left, right]) in out.iter().enumerate() {
+                let part = (at as f32 + 0.5 - (cut - half) as f32) / (2 * half) as f32;
+                let part = part.clamp(0.0, 1.0);
+                let (a, b) = match shape {
+                    Shape::Linear => (1.0 - part, part),
+                    Shape::EqualPower => {
+                        let turn = part * std::f32::consts::FRAC_PI_2;
+                        (turn.cos(), turn.sin())
+                    }
+                };
+                assert!((left - a * ramp(at)).abs() < 1e-5, "{at}");
+                let source = (at + RATE as usize / 2).saturating_sub(cut);
+                assert!((right - b * ramp(source)).abs() < 1e-5, "{at}");
+            }
+            // Starting inside the crossfade, and an export, give the same samples.
+            assert_eq!(
+                render(&project, &audio, 950_000),
+                out[to_frames(950_000) as usize..]
+            );
+            let progress = crate::jobs::Progress::default();
+            let wav = mix_wav(&project, &audio, None, (0, 2 * S), &progress).unwrap();
+            let saved: Vec<f32> = wav[44..]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
+                .collect();
+            assert_eq!(saved, out.as_flattened());
+            assert_eq!(project.splices(project.track(lane).unwrap()).len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_crossfade_on_a_scene_boundary_fades_once_at_any_speed() {
+        use cueframe_core::join::Shape;
+        for speed in [1.0, 1.25, 0.8] {
+            let steady = vec![[0.25; 2]; RATE as usize * 2];
+            let (mut project, audio, _) = crossed([steady.clone(), steady], Shape::Linear, speed);
+            for (start_us, end_us) in [(0, S), (S, 2 * S)] {
+                let scene = cueframe_core::Command::AddScene {
+                    name: "Scene".into(),
+                    start_us,
+                    end_us,
+                    id: None,
+                };
+                let scene = project.apply(scene).unwrap().created[0];
+                if start_us > 0 {
+                    let transition = cueframe_core::transition::Transition {
+                        kind: cueframe_core::transition::Kind::Dissolve,
+                        duration_us: 400_000,
+                        audio: true,
+                    };
+                    project
+                        .apply(cueframe_core::Command::SceneTransition {
+                            scene,
+                            transition: Some(transition),
+                        })
+                        .unwrap();
+                }
+            }
+            assert!(project.transitions()[0].audio);
+            for [l, r] in render(&project, &audio, 0) {
+                assert!(
+                    (l - 0.25).abs() < 1e-4 && (r - 0.25).abs() < 1e-4,
+                    "{l} {speed}"
+                );
+            }
+        }
     }
 
     #[test]

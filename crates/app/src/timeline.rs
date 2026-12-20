@@ -3,6 +3,7 @@
 
 mod fade;
 mod group;
+mod join;
 pub mod scale;
 
 use crate::mixer::Audio;
@@ -85,6 +86,14 @@ pub enum Gesture {
     Menu(ClipRef, Point),
     /// A fade dragged by its handles: the clip's whole new volume curve.
     Fade(ClipRef, Vec<GainPoint>),
+    /// A crossfade into this clip set or, with nothing, removed.
+    Crossfade(ClipRef, Option<cueframe_core::join::Crossfade>),
+    /// A sound clip dropped partly over a neighbour, to cross over the overlap.
+    MoveOver {
+        clip: ClipRef,
+        to: Uuid,
+        start: Micros,
+    },
     /// Escape dropped the drag under way; nothing changes.
     Dropped,
     /// Shift-click: adds the clip to the selection or takes it out.
@@ -189,6 +198,7 @@ pub struct State {
     /// The audio clip under the pointer, which shows its fade handles.
     hovered: Option<Uuid>,
     fade: Option<fade::FadeDrag>,
+    join: Option<join::JoinDrag>,
     gain: Option<GainDrag>,
     drag: Option<Drag>,
     marquee: Option<group::Marquee>,
@@ -865,6 +875,9 @@ impl Timeline<'_> {
 
     /// Ends whatever was being dragged, as one edit, or a click where nothing moved.
     fn release(&self, state: &mut State) -> Option<canvas::Action<Gesture>> {
+        if let Some(drag) = state.join.take() {
+            return Some(canvas::Action::publish(drag.finish()).and_capture());
+        }
         if let Some(drag) = state.fade.take() {
             return Some(canvas::Action::publish(drag.finish()).and_capture());
         }
@@ -900,6 +913,11 @@ impl Timeline<'_> {
             Grab::Move { .. } if state.modifiers.alt() || self.grouped(drag.clip.clip) => {
                 return self.shifted(&drag, state.modifiers.alt());
             }
+            Grab::Move { .. } if self.overlap(state, &drag).is_some() => Gesture::MoveOver {
+                clip: drag.clip,
+                to: self.project.tracks[drag.lane].id,
+                start: drag.start,
+            },
             Grab::Move { .. } => Gesture::Move {
                 clip: drag.clip,
                 to: self.project.tracks[drag.lane].id,
@@ -946,6 +964,10 @@ impl Timeline<'_> {
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Gesture>> {
         let at = cursor.position_from(bounds.position())?;
+        if let Some(drag) = &mut state.join {
+            self.move_join(drag, at);
+            return Some(canvas::Action::request_redraw().and_capture());
+        }
         if let Some(drag) = &mut state.fade {
             self.move_fade(drag, at, self.snapping && !state.modifiers.command());
             return Some(canvas::Action::request_redraw().and_capture());
@@ -1012,7 +1034,13 @@ impl Timeline<'_> {
     }
 
     /// What the drag is stuck to, and the times it would leave, beside the dragged clip.
-    fn draw_drag(&self, frame: &mut Frame, drag: &Drag, height: f32) {
+    fn draw_drag(
+        &self,
+        frame: &mut Frame,
+        drag: &Drag,
+        over: Option<cueframe_core::join::Overlap>,
+        height: f32,
+    ) {
         if let Some(at) = drag.guide {
             frame.fill_rectangle(
                 Point::new(self.x(at) - 0.5, 0.0),
@@ -1042,6 +1070,9 @@ impl Timeline<'_> {
             style::exact_time(drag.end),
             (drag.end - drag.start) as f64 / 1e6,
         );
+        let words = over.map_or(words, |over| {
+            format!("Crossfade {:.2} s", (over.half_us * 2) as f64 / 1e6)
+        });
         let width = style::measure(&words, style::SMALL) + 16.0;
         let left = self.x(drag.start).min(self.scale.width - width).max(0.0);
         let top = self.lane_top(drag.lane) - 20.0;
@@ -1084,11 +1115,13 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Escape),
                 ..
             }) if state.fade.is_some()
+                || state.join.is_some()
                 || state.gain.is_some()
                 || state.drag.is_some()
                 || state.marquee.is_some() =>
             {
                 state.fade = None;
+                state.join = None;
                 state.gain = None;
                 state.drag = None;
                 state.marquee = None;
@@ -1104,6 +1137,9 @@ impl canvas::Program<Gesture> for Timeline<'_> {
                     })
                 {
                     return self.press_gain(state, at, *button);
+                }
+                if let Some(action) = self.press_join(state, at, *button) {
+                    return Some(action);
                 }
                 if let Some(action) = self.press_fade(state, at, *button) {
                     return Some(action);
@@ -1193,12 +1229,19 @@ impl canvas::Program<Gesture> for Timeline<'_> {
             }
         }
 
+        for lane in 0..self.project.tracks.len() {
+            self.draw_joins(&mut frame, lane, state);
+        }
         self.draw_shifting(&mut frame, state);
         if let Some(marquee) = state.marquee.as_ref().filter(|marquee| marquee.moved) {
             self.draw_marquee(&mut frame, marquee);
         }
         if let Some(drag) = state.drag.filter(|drag| drag.moved) {
-            self.draw_drag(&mut frame, &drag, bounds.height);
+            let over = self.overlap(state, &drag);
+            if let Some(over) = over {
+                self.draw_overlap(&mut frame, drag.lane, over);
+            }
+            self.draw_drag(&mut frame, &drag, over, bounds.height);
         }
         self.draw_marks(&mut frame, bounds.height);
         self.draw_playhead(&mut frame, bounds.height);
@@ -1262,7 +1305,10 @@ impl canvas::Program<Gesture> for Timeline<'_> {
         let Some(at) = cursor.position_in(bounds) else {
             return mouse::Interaction::default();
         };
-        if let Some(over) = self.fade_cursor(state, at) {
+        if let Some(over) = self
+            .join_cursor(state, at)
+            .or_else(|| self.fade_cursor(state, at))
+        {
             return over;
         }
         match self.hit(at) {

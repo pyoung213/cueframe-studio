@@ -462,3 +462,107 @@ fn an_empty_project_and_a_scrollbar_keep_the_view_usable() {
     );
     assert!(desk.studio.view_scale().scroll.abs() < f64::EPSILON);
 }
+
+/// The crossfades on the music lane: length in seconds, then bend.
+fn crossfades(desk: &Desk) -> Vec<(f64, f32)> {
+    let project = desk.studio.session.project();
+    let splices = project.splices(&project.tracks[2]);
+    let each = splices.iter();
+    each.map(|s| ((s.half_us * 2) as f64 / 1e6, s.fade.bend))
+        .collect()
+}
+
+/// The edit with its music cut at 9 s, and the later part chosen.
+fn cut_music() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
+    let at = desk.lane_point(2, 9 * S, 45.0);
+    desk.click_at(at);
+    desk.studio.playhead = 9 * S;
+    desk.typed("s");
+    let at = desk.lane_point(2, 13 * S, 45.0);
+    desk.click_at(at);
+    desk.studio.playhead = 9 * S;
+    desk
+}
+
+#[test]
+fn a_crossfade_is_added_resized_bent_and_removed_one_step_each() {
+    use iced::Vector;
+    let mut desk = cut_music();
+    let places = |desk: &Desk| -> Vec<_> {
+        let clips = &desk.studio.session.project().tracks[2].clips;
+        clips.iter().map(|c| (c.start_us, c.end_us())).collect()
+    };
+    let before = places(&desk);
+    assert_eq!(before, [(0, 9 * S), (9 * S, 18 * S)]);
+    desk.typed("c");
+    assert_eq!(crossfades(&desk), [(0.4, 0.0)], "{:?}", desk.studio.notice);
+
+    // Pulling one end out by 0.8 s moves both, around the cut.
+    let px = desk.studio.scale.px_per_s;
+    let cut = desk.lane_point(2, 9 * S, 29.0);
+    let grip = cut + Vector::new((0.2 * px).max(14.0), 0.0);
+    desk.drag(grip, &[grip + Vector::new(0.8 * px, 0.0)]);
+    let length = crossfades(&desk)[0].0;
+    assert!((length - 2.0).abs() < 0.03, "{length}");
+    // Where the curves cross: 0.71 up the lane.
+    let high = timeline::LANE_H - 41.0;
+    let middle = cut + Vector::new(0.0, high * (1.0 - std::f32::consts::FRAC_1_SQRT_2));
+    desk.drag(middle, &[middle - Vector::new(0.0, 5.0)]);
+    let bend = crossfades(&desk)[0].1;
+    assert!(
+        bend > 0.2,
+        "pulled up, the next clip arrives sooner: {bend}"
+    );
+
+    // Typed in the panel, and refused with the longest there is.
+    desk.studio.fade_typed = Some((Edge::In, "30".into()));
+    desk.apply(vec![Message::FadeSet(Edge::In)]);
+    let notice = desk.studio.notice.take().unwrap();
+    assert!(
+        notice.contains("at most 4") || notice.contains("0.01 to 4"),
+        "{notice}"
+    );
+    desk.click("Clip");
+    desk.click("Linear");
+    assert_eq!(crossfades(&desk).len(), 1);
+    desk.click("Remove");
+    assert_eq!(crossfades(&desk), []);
+    assert_eq!(places(&desk), before, "nothing on the timeline moved");
+
+    for left in [1, 1, 1, 1, 0] {
+        desk.click("Undo");
+        assert_eq!(crossfades(&desk).len(), left);
+    }
+}
+
+#[test]
+fn dropping_a_clip_over_its_neighbour_crosses_the_overlap_unless_it_is_too_much() {
+    use iced::Vector;
+    let mut desk = cut_music();
+    let px = desk.studio.scale.px_per_s;
+    let grab = desk.lane_point(2, 13 * S, 45.0);
+    desk.hold(iced::keyboard::Modifiers::COMMAND);
+    desk.drag(grab, &[grab - Vector::new(2.0 * px, 0.0)]);
+    desk.hold(iced::keyboard::Modifiers::empty());
+    let clips = &desk.studio.session.project().tracks[2].clips;
+    let (cut, end) = (
+        clips[1].start_us as f64 / 1e6,
+        clips[1].end_us() as f64 / 1e6,
+    );
+    assert!(
+        (cut - 8.0).abs() < 0.03 && (end - 16.0).abs() < 0.03,
+        "{cut} {end}"
+    );
+    assert_eq!(clips[0].end_us(), clips[1].start_us);
+    assert!((crossfades(&desk)[0].0 - 2.0).abs() < 0.03);
+    assert_eq!(desk.studio.selected.unwrap().clip, clips[1].id);
+    desk.click("Undo");
+    assert_eq!(crossfades(&desk), []);
+
+    let kept = desk.studio.session.project().clone();
+    let grab = desk.lane_point(2, 17 * S, 45.0);
+    desk.drag(grab, &[grab - Vector::new(7.0 * px, 0.0)]);
+    assert!(desk.studio.notice.is_some());
+    assert_eq!(*desk.studio.session.project(), kept);
+}

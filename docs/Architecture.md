@@ -725,6 +725,19 @@ clear of the trim edges, and a clip under 60 px wide shows none. The clip panelâ
 **Fade in to playhead** (`[`) and **Fade out from playhead** (`]`) always work. A drag commits once,
 on release. Escape drops it and keeps the selection.
 
+**Crossfades (schema 27).** The incoming sound clip stores a `join`: the clip it comes from, a length
+of 0.01â€“4 s, `equal_power` (default) or `linear`, and a bend (`core/join.rs`). Clips still never
+overlap. `Project::splices` centres each crossfade on its cut, like a transition, and each clip plays
+on into the source it has beyond it, at most half of either clip. `Crossfade` refuses more than fits
+and says how much does; later edits that leave less only shorten what plays. `MoveOver` is a clip
+dropped partly over one neighbour: both are trimmed to the middle of the overlap and crossed over it.
+Making a crossfade removes the fades at that cut, and a scene transition's sound fade skips it, so
+sound fades once. Clip gain, drawn volume and pan apply to each side before they are added; voice
+controls pass from one clip to the next with the sound. After every edit `settle_joins` keeps a
+crossfade while its clips touch, hands it to the later half of a split or a copy, and otherwise drops
+it. On the timeline the grips set the length, the diamond bends and right-click removes; `C` adds or
+removes one at the selected clip's nearer joined edge.
+
 **Automation tools.** In the points tool, a press changes the curve only on a point, a bend diamond
 or within 8 px of the line. `insert_on_curve` adds a point without changing what is heard. Anywhere
 else on the waveform seeks. Dragging follows the pointer relative to the point, at a tenth of its

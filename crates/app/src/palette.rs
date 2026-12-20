@@ -16,6 +16,7 @@ pub enum Act {
     TrimEnd,
     FadeIn,
     FadeOut,
+    Crossfade,
     Automation,
     Pencil,
     RenameClip,
@@ -151,6 +152,12 @@ pub const ACTIONS: &[Entry] = &[
         name: "Fade out from playhead",
         also: "end volume ramp",
         keys: Some(plain("]")),
+    },
+    Entry {
+        act: Act::Crossfade,
+        name: "Add or remove crossfade",
+        also: "join splice blend overlap equal power",
+        keys: Some(plain("c")),
     },
     Entry {
         act: Act::Automation,

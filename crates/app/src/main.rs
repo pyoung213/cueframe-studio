@@ -25,6 +25,7 @@ mod group;
 mod handles;
 mod icon;
 mod jobs;
+mod join;
 use cueframe_core::Parameter;
 use icon::Icon;
 mod knob;
@@ -63,6 +64,7 @@ mod voices;
 mod words;
 
 use cueframe_core::fade::{Edge, Fade};
+use cueframe_core::join::Crossfade;
 use cueframe_core::{
     AssetKind, Clip, Command, CommandResult, EditError, Media, Micros, Project, TrackKind,
 };
@@ -514,6 +516,7 @@ enum Message {
     ReviewPlay(bool, Micros, Micros),
     FadeTyped(Edge, String),
     FadeSet(Edge),
+    Crossfade(Edge, join::Change),
     ClipLabelTyped(String),
     ClipLabelSave,
     ClipColor(Option<cueframe_core::ClipColor>),
@@ -987,6 +990,7 @@ impl Studio {
             Message::CloseMenu => self.menu = None,
             Message::FadeTyped(edge, typed) => self.fade_typed = Some((edge, typed)),
             Message::FadeSet(edge) => self.set_typed_fade(edge),
+            Message::Crossfade(edge, change) => self.change_crossfade(edge, change),
             Message::AdjustDone => {
                 self.session.finish_gesture();
                 self.restart();
@@ -1945,6 +1949,7 @@ impl Studio {
             Act::Delete => !self.chosen().is_empty(),
             Act::TrimStart | Act::TrimEnd => self.selected.and_then(|s| self.clip(s)).is_some(),
             Act::FadeIn | Act::FadeOut => self.fade_to_playhead(act == Act::FadeIn).is_some(),
+            Act::Crossfade => self.crossfade_edge().is_some(),
             Act::Automation | Act::Pencil => {
                 self.review.is_none()
                     && self
@@ -2034,6 +2039,17 @@ impl Studio {
             Act::FadeIn | Act::FadeOut => {
                 if let Some((edge, length_us)) = self.fade_to_playhead(act == Act::FadeIn) {
                     self.set_fade(edge, length_us);
+                }
+                return Task::none();
+            }
+            Act::Crossfade => {
+                if let Some(edge) = self.crossfade_edge() {
+                    let change = if self.crossfade(edge).is_some() {
+                        join::Change::Remove
+                    } else {
+                        join::Change::Add
+                    };
+                    self.change_crossfade(edge, change);
                 }
                 return Task::none();
             }
@@ -2523,20 +2539,28 @@ impl Studio {
                 let Some((_, clip)) = self.selected.and_then(|at| self.clip(at)) else {
                     return;
                 };
-                let Some(fade) = clip.fade(edge) else {
-                    return;
-                };
-                let Ok(points) = clip.with_fade(edge, Fade { bend, ..fade }) else {
-                    return;
-                };
-                let Some(ClipRef { track, clip }) = self.selected else {
-                    return;
-                };
-                Command::Automation {
-                    parameter: Parameter::Volume,
-                    track,
-                    clip,
-                    points,
+                if let Some((at, fade)) = self.crossfade(edge) {
+                    Command::Crossfade {
+                        track: at.track,
+                        clip: at.clip,
+                        crossfade: Some(Crossfade { bend, ..fade }),
+                    }
+                } else {
+                    let Some(fade) = clip.fade(edge) else {
+                        return;
+                    };
+                    let Ok(points) = clip.with_fade(edge, Fade { bend, ..fade }) else {
+                        return;
+                    };
+                    let Some(ClipRef { track, clip }) = self.selected else {
+                        return;
+                    };
+                    Command::Automation {
+                        parameter: Parameter::Volume,
+                        track,
+                        clip,
+                        points,
+                    }
                 }
             }
             Adjust::DeEss(track, amount) => Command::DeEss { track, amount },
@@ -2628,6 +2652,8 @@ impl Studio {
                 gesture,
                 Gesture::Gain(..)
                     | Gesture::Fade(..)
+                    | Gesture::Crossfade(..)
+                    | Gesture::MoveOver { .. }
                     | Gesture::Move { .. }
                     | Gesture::Trim { .. }
                     | Gesture::Camera { .. }
@@ -2658,6 +2684,23 @@ impl Studio {
                 self.selected = Some(target);
                 self.scene = None;
                 self.set_curve(target, Parameter::Volume, points);
+            }
+            Gesture::Crossfade(at, crossfade) => {
+                self.selected = Some(at);
+                self.scene = None;
+                self.set_crossfade(at, crossfade);
+            }
+            Gesture::MoveOver { clip, to, start } => {
+                let over = Command::MoveOver {
+                    track: clip.track,
+                    clip: clip.clip,
+                    to,
+                    start_us: start,
+                    shape: cueframe_core::join::Shape::default(),
+                };
+                if self.command(over).is_some() {
+                    self.selected = Some(ClipRef { track: to, ..clip });
+                }
             }
             Gesture::PlaceAsset(id, lane, start) => self.drop_asset(id, lane, start),
             Gesture::Gain(target, points, point) => {
@@ -6138,7 +6181,7 @@ impl Studio {
             parts = parts.push(self.voice_clip(track.id, clip));
         }
         if track.kind.media() == Media::Audio {
-            parts = parts.push(self.fades_view(clip));
+            parts = parts.push(self.edges_view(clip));
         }
         if let Some(turn) = clip.turn_id
             && let Some(gap) = self.shown().turn_gap(turn)

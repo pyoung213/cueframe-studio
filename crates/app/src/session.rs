@@ -408,6 +408,7 @@ impl Session {
         self.finish_gesture();
         let mut draft = self.project.clone();
         let value = change(&mut draft).map_err(SessionError::Edit)?;
+        draft.settle_joins(&self.project);
         let before = std::mem::replace(&mut self.project, draft);
         self.commit(before);
         Ok(value)

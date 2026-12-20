@@ -302,6 +302,9 @@ fn settings_changed(name: &str, was: &Clip, now: &Clip) -> Option<String> {
     if (was.fade_in_us, was.fade_out_us) != (now.fade_in_us, now.fade_out_us) {
         what.push("fades".to_owned());
     }
+    if was.join.map(|join| join.fade) != now.join.map(|join| join.fade) {
+        what.push("crossfade".to_owned());
+    }
     if was.performance != now.performance || was.voice_id != now.voice_id {
         what.push("narration".to_owned());
     }
