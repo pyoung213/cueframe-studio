@@ -202,3 +202,5 @@ Narration reports elapsed time, playback and take length. Cancel targets a singl
 Hover a shortened clip title to read more. The playback controls stay in place when you select a clip. Tab and Shift+Tab move between focusable fields.
 
 Drag a panel edge to resize it. Double-click its divider to restore the default width. Media and Narration share the preview area while the timeline stays full width.
+
+Narration starts with one line. Choose a voice, write the line, generate and listen, then Place. The destination shows where it will land. Script opens the cast and multi-turn tools. Select a generated clip and choose Edit narration to replace it or Cancel edit to leave it unchanged.

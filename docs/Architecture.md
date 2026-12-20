@@ -918,3 +918,5 @@ Narration invalidates its request UUID on cancellation. A late queue receipt can
 Shared button states live in style.rs. The timeline measures title runs with the renderer paragraph API before adding an ellipsis. Desktop tests protect focus borders, disabled actions and the transport anchor at minimum width.
 
 Story, Media, Narration and inspector widths persist locally in .panels.json outside project history. The upper workspace clamps stored dimensions to available space. The audio strip, transport and timeline are independent of the drawers.
+
+One-line and script authoring share the narration draft. Single takes resolve a speaker from the selected voice, while Script enables role overrides. Placement previews occupied lanes and keeps the original clip identity on replacement.

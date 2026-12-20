@@ -3789,6 +3789,19 @@ impl Studio {
     }
 
     fn narration_update(&mut self, message: narration::Message) -> Task<Message> {
+        if matches!(message, narration::Message::CancelEdit) {
+            self.selected = self
+                .narration
+                .target
+                .filter(|target| self.clip(*target).is_some());
+            self.narration = narration::Narration::new();
+            self.narration.ready = matches!(self.engine, EngineState::Ready);
+            self.page = Page::Editor;
+            return self
+                .narration
+                .voices_changed(&self.voices.profiles)
+                .map(Message::Narration);
+        }
         if matches!(message, narration::Message::BrowseVoices) {
             self.navigate(Page::Voices);
             self.voices.picking = true;
@@ -3957,17 +3970,7 @@ impl Studio {
             format!("Narration · {voice}")
         };
         let target = self.narration.target.map(|at| (at.track, at.clip));
-        let role_name = self.narration.role_name.trim();
-        let role_name = if role_name.is_empty() {
-            voice.name.as_str()
-        } else {
-            role_name
-        };
-        let role = self.narration.role.clone().unwrap_or_else(|| {
-            self.session
-                .project()
-                .speaker_for_take(role_name, &voice.id)
-        });
+        let role = self.narration.speaker(self.session.project(), voice);
         let (asset, pcm) = match store::add_wav(self.session.dir(), &name, audio) {
             Ok(stored) => stored,
             Err(error) => {
@@ -4005,6 +4008,7 @@ impl Studio {
             let at = ClipRef { track, clip };
             self.selected = Some(at);
             self.narration.placed(at);
+            self.page = Page::Editor;
         } else {
             let _ = std::fs::remove_file(path);
         }
@@ -4334,6 +4338,7 @@ impl Studio {
                         self.session.project(),
                         &self.dialogue,
                         narration_width < layout::NARRATION,
+                        self.playhead,
                     )
                     .map(Message::Narration),
             ),
@@ -5655,6 +5660,14 @@ impl Studio {
                     .style(style::ghost)
                     .on_press(Message::EditNarration),
             );
+        }
+        if clip.performance.is_none() {
+            return parts
+                .push(actions)
+                .push(style::label(
+                    "Imported audio has no editable narration script.",
+                ))
+                .into();
         }
         parts.push(actions).into()
     }

@@ -57,8 +57,15 @@ pub enum Take {
     Failed(String),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Writing {
+    Line,
+    Script,
+}
+
 pub struct Narration {
     pub ready: bool,
+    writing: Writing,
     pub playing: bool,
     started: std::time::Instant,
     stage: &'static str,
@@ -93,6 +100,8 @@ pub struct Narration {
 pub enum Message {
     Dialogue(crate::dialogue::Message),
     BrowseVoices,
+    ToggleScript,
+    CancelEdit,
     PickVoice(Profile),
     Role(Speaker, Option<Profile>),
     RoleName(String),
@@ -125,7 +134,6 @@ pub enum Message {
     Audio(Result<Vec<u8>, String>),
     Preview,
     Place,
-    New,
 }
 
 /// What the narration page asks of the rest of the app.
@@ -163,6 +171,7 @@ impl Narration {
     pub fn new() -> Self {
         Self {
             ready: false,
+            writing: Writing::Line,
             playing: false,
             started: std::time::Instant::now(),
             stage: "Queued",
@@ -265,6 +274,15 @@ impl Narration {
                 self.style.pitch_semitones = (self.style.pitch_semitones + 2.).min(6.);
                 self.apply_style()
             }
+            Message::ToggleScript => {
+                self.writing = if self.writing == Writing::Script {
+                    Writing::Line
+                } else {
+                    Writing::Script
+                };
+                Task::none()
+            }
+
             Message::SaveTurn => return (Task::none(), Some(Event::SaveTurn)),
             Message::OpenTurn(id) => return (Task::none(), Some(Event::OpenTurn(id))),
             Message::Reorder(id, index) => return (Task::none(), Some(Event::Reorder(id, index))),
@@ -449,7 +467,8 @@ impl Narration {
                 self.previous = None;
                 self.generate()
             }
-            Message::Stop
+            Message::CancelEdit
+            | Message::Stop
             | Message::BrowseVoices
             | Message::Dialogue(_)
             | Message::Downloaded(Ok(false))
@@ -479,14 +498,6 @@ impl Narration {
                     };
                     return (Task::none(), Some(event));
                 }
-                Task::none()
-            }
-            Message::New => {
-                *self = Self {
-                    ready: self.ready,
-                    voice: self.voice.take(),
-                    ..Self::new()
-                };
                 Task::none()
             }
         };
@@ -658,32 +669,92 @@ impl Narration {
         .into()
     }
 
-    fn title(&self) -> Element<'_, Message> {
-        let subtitle = if self.sentence.is_some() {
-            "Retaking one sentence"
-        } else if self.target.is_some() {
-            "Editing a narration clip on the timeline"
-        } else {
-            "A new narration for the timeline"
-        };
-        let mut title = row![
-            column![
-                text("Narration").size(22).font(style::BOLD),
-                style::label(subtitle)
-            ]
-            .spacing(2),
-            Space::new().width(Length::Fill),
-        ]
-        .spacing(10)
-        .align_y(Alignment::Center);
-        if self.target.is_some() {
-            title = title.push(
-                button(text("New narration").size(13))
-                    .style(style::ghost)
-                    .on_press(Message::New),
-            );
+    pub fn speaker(&self, project: &Project, voice: &Profile) -> Speaker {
+        if self.writing == Writing::Script {
+            if let Some(role) = &self.role {
+                return role.clone();
+            }
+            if !self.role_name.trim().is_empty() {
+                return project.speaker_for_take(self.role_name.trim(), &voice.id);
+            }
         }
-        title.into()
+        project.speaker_for_take(&voice.name, &voice.id)
+    }
+
+    fn destination(&self, project: &Project, playhead: u64) -> String {
+        let Some(voice) = &self.voice else {
+            return "Choose a voice in Browse".into();
+        };
+        let duration = (self.duration * 1e6) as u64;
+        let (action, name, lane, start) = if let Some(target) = self.target {
+            let Ok(track) = project.track(target.track) else {
+                return "Original track missing".into();
+            };
+            let Some(clip) = track.clips.iter().find(|clip| clip.id == target.clip) else {
+                return "Original clip missing".into();
+            };
+            ("Replace", track.name.clone(), Some(track), clip.start_us)
+        } else {
+            let role = self.speaker(project, voice);
+            let lane = project
+                .tracks
+                .iter()
+                .find(|track| track.speaker_id == Some(role.id));
+            let name = lane.map_or(role.name, |track| track.name.clone());
+            ("New", name, lane, playhead)
+        };
+        let mut placement = format!("{action} · {name} · {}", style::time(start));
+        if let Some(lane) = lane
+            && let Some(next) = lane
+                .clips
+                .iter()
+                .filter(|clip| {
+                    clip.end_us() > start && self.target.is_none_or(|target| target.clip != clip.id)
+                })
+                .min_by_key(|clip| clip.start_us)
+        {
+            let gap = next.start_us.saturating_sub(start);
+            if self.target.is_none()
+                && (gap == 0 || matches!(self.take, Take::Ready(_)) && duration > gap)
+            {
+                placement = format!("{name} occupied · append at {}", style::time(lane.end_us()));
+            } else {
+                use std::fmt::Write;
+                let _ = write!(placement, " · {:.1} s free", gap as f32 / 1e6);
+            }
+        }
+        placement
+    }
+
+    fn title(&self, project: &Project, playhead: u64) -> Element<'_, Message> {
+        let control = if self.target.is_some() {
+            button(text("Cancel edit").size(12))
+                .style(style::ghost)
+                .on_press(Message::CancelEdit)
+        } else {
+            button(text("Script").size(12))
+                .style(style::chip(self.writing == Writing::Script))
+                .on_press(Message::ToggleScript)
+        };
+        row![
+            container(style::label(self.destination(project, playhead))).width(Length::Fill),
+            control
+        ]
+        .align_y(Alignment::Center)
+        .spacing(6)
+        .into()
+    }
+
+    fn unavailable(&self) -> Option<&'static str> {
+        if !self.ready {
+            Some("Voice engine unavailable. Check Settings.")
+        } else if self.voice.is_none() {
+            Some("Browse to choose a voice.")
+        } else if self.words.text().trim().is_empty() {
+            Some("Write a line to generate audio.")
+        } else {
+            None
+        }
     }
 
     pub fn view<'a>(
@@ -692,6 +763,7 @@ impl Narration {
         project: &'a Project,
         queue: &'a crate::dialogue::Queue,
         stacked: bool,
+        playhead: u64,
     ) -> Element<'a, Message> {
         let cast = &project.cast;
         let voice = row![
@@ -739,8 +811,8 @@ impl Narration {
                 "Select words to give them a feeling or pitch. Click between words to add a cue."
             }
         };
-        let mut main = column![self.modes(), voice, self.title()].spacing(10);
-        if self.target.is_none() {
+        let mut main = column![self.modes(), voice, self.title(project, playhead)].spacing(10);
+        if self.writing == Writing::Script && self.target.is_none() {
             main = main.push(self.speaker_picker(voices, cast));
         }
         main = main.push(editor).push(style::label(hint));
@@ -751,28 +823,33 @@ impl Narration {
             main = main.push(text(notice).size(13).color(style::WARNING));
         }
         let script = container(main).padding(18).width(Length::Fill);
-        if stacked && self.sentence.is_none() {
-            let script = iced::widget::scrollable(column![
-                script.height(if self.mode == Mode::Write { 410 } else { 590 }),
-                container(self.script_panel(project, queue))
-                    .height(320)
-                    .padding(16)
+        if self.sentence.is_some() {
+            return iced::widget::scrollable(column![
+                script.height(580),
+                self.take_panel(project, queue)
             ])
-            .height(Length::Fill);
-            column![script, self.compact_actions()].into()
+            .into();
+        }
+        let script = iced::widget::scrollable(script.height(if self.mode == Mode::Direct {
+            560
+        } else if self.writing == Writing::Script {
+            410
         } else {
-            let take = self.take_panel(project, queue);
+            330
+        }))
+        .height(Length::Fill);
+        let body: Element<'_, Message> = if self.writing == Writing::Script {
+            let turns = container(self.script_panel(project, queue)).padding(12);
             if stacked {
-                iced::widget::scrollable(column![script.height(580), container(take).height(430)])
+                iced::widget::scrollable(column![container(script).height(410), turns.height(320)])
                     .into()
             } else {
-                row![
-                    iced::widget::scrollable(script.height(600)),
-                    iced::widget::scrollable(container(take).height(480))
-                ]
-                .into()
+                row![script, turns.width(320)].into()
             }
-        }
+        } else {
+            script.into()
+        };
+        column![body, self.compact_actions()].into()
     }
 
     fn compact_actions(&self) -> Element<'_, Message> {
@@ -797,15 +874,16 @@ impl Narration {
                 self.take_status(),
                 row![
                     button(text(generate).size(13))
-                        .style(style::primary)
+                        .style(if ready { style::ghost } else { style::primary })
                         .on_press_maybe(
-                            (self.ready && !self.waiting()).then_some(Message::Generate)
+                            (self.unavailable().is_none() && !self.waiting())
+                                .then_some(Message::Generate)
                         ),
                     button(text(preview.0).size(13))
                         .style(style::ghost)
                         .on_press_maybe(ready.then_some(preview.1)),
                     button(text(place).size(13))
-                        .style(style::ghost)
+                        .style(if ready { style::primary } else { style::ghost })
                         .on_press_maybe(ready.then_some(Message::Place)),
                 ]
                 .spacing(8)
@@ -866,6 +944,7 @@ impl Narration {
         project.apply(command)?;
         *self = Self {
             ready: self.ready,
+            writing: Writing::Script,
             voice: self.voice.take(),
             ..Self::new()
         };
@@ -888,6 +967,7 @@ impl Narration {
         }
         *self = Self {
             ready: self.ready,
+            writing: Writing::Script,
             turn: Some(id),
             role: Some(role.clone()),
             linked_id: role.voice_id.clone(),
@@ -1080,10 +1160,7 @@ impl Narration {
 
     fn take_status(&self) -> Element<'_, Message> {
         match &self.take {
-            Take::Empty if !self.ready => {
-                style::label("Voice engine unavailable. Check Settings to generate audio.")
-            }
-            Take::Empty => style::label("No take yet."),
+            Take::Empty => style::label(self.unavailable().unwrap_or("Ready to generate")),
             Take::Queuing | Take::Generating(_) | Take::Fetching => {
                 let stage = if matches!(self.take, Take::Fetching) {
                     "Receiving audio"
@@ -1209,43 +1286,7 @@ impl Narration {
             .style(style::panel)
             .into();
         }
-        let place = if self.target.is_some() {
-            "Replace the clip's take"
-        } else {
-            "Place on timeline"
-        };
-        container(
-            column![
-                style::heading("Take"),
-                button(text(generate).size(14).width(Length::Fill).center())
-                    .padding([10, 18])
-                    .width(Length::Fill)
-                    .style(style::primary)
-                    .on_press_maybe((!busy && self.ready).then_some(Message::Generate)),
-                status,
-                row![
-                    button(text(if self.playing { "Stop" } else { "Listen" }).size(13))
-                        .style(style::ghost)
-                        .on_press_maybe(ready.then_some(if self.playing {
-                            Message::Stop
-                        } else {
-                            Message::Preview
-                        })),
-                    button(text(place).size(13))
-                        .style(style::ghost)
-                        .on_press_maybe(ready.then_some(Message::Place)),
-                ]
-                .spacing(8),
-                Space::new().height(8),
-                self.script_panel(project, queue),
-            ]
-            .spacing(12),
-        )
-        .width(320)
-        .height(Length::Fill)
-        .padding(20)
-        .style(style::panel)
-        .into()
+        self.script_panel(project, queue)
     }
 }
 
@@ -1403,5 +1444,71 @@ mod generation_tests {
             Message::Audio(Ok(audio)),
         ));
         assert!(matches!(studio.narration.take, Take::Empty));
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    use crate::{Page, Studio, session};
+    #[test]
+    fn first_take_then_cancel_and_replace_use_the_same_lane() {
+        let dir = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let mut session = session::Session::in_memory(Project::new("Empty"));
+        session.open(dir.clone(), Project::new("North"));
+        let mut studio = Studio::with_session(session);
+        let voice = Profile {
+            id: "one".into(),
+            name: "Ryan".into(),
+            language: "en".into(),
+            voice_type: "preset".into(),
+            preset_voice_id: None,
+        };
+        studio.voices.profiles.push(voice.clone());
+        studio.engine = crate::EngineState::Ready;
+        studio.narration.ready = true;
+        assert!(studio.narration.unavailable().is_some());
+        let _ = studio.narration.update(Message::PickVoice(voice));
+        assert!(studio.narration.unavailable().is_some());
+        studio.narration.words = text_editor::Content::with_text("Look north.");
+        for _ in 0..2 {
+            let _ = studio.narration.update(Message::ToggleScript);
+        }
+        assert!(studio.narration.unavailable().is_none());
+        let bytes = crate::record::Recording {
+            samples: vec![0.1; 8000],
+            rate: 8000,
+        }
+        .wav_bytes()
+        .unwrap();
+        let _ = studio.narration.update(Message::Generate);
+        let _ = studio.narration.update(Message::Audio(Ok(bytes.clone())));
+        assert!(matches!(
+            studio.narration.update(Message::Preview).1,
+            Some(Event::Preview(_))
+        ));
+        let _ = studio.narration_update(Message::Stop);
+        let _ = studio.narration_update(Message::Place);
+        let original = studio.session.project().clone();
+        assert_eq!(original.tracks[1].clips.len(), 1);
+        assert_eq!(original.tracks[1].name, "Ryan");
+        let selected = studio.selected.unwrap();
+        let _ = studio.handle(crate::Message::EditNarration);
+        let _ = studio.narration_update(Message::CancelEdit);
+        assert_eq!(studio.selected, Some(selected));
+        assert_eq!(studio.page, Page::Editor);
+        assert_eq!(studio.session.project(), &original);
+        let _ = studio.handle(crate::Message::EditNarration);
+        let _ = studio.narration.update(Message::Generate);
+        let _ = studio.narration.update(Message::Audio(Ok(bytes)));
+        let _ = studio.narration_update(Message::Place);
+        assert_eq!(studio.session.project().tracks.len(), original.tracks.len());
+        assert_eq!(studio.session.project().tracks[1].clips.len(), 1);
+        assert_eq!(studio.selected, Some(selected));
+        assert_ne!(
+            studio.clip(selected).unwrap().1.asset_id,
+            original.tracks[1].clips[0].asset_id
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
