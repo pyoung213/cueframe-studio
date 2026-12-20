@@ -97,7 +97,7 @@ mod tests {
         // A clip keeps repeating while another is worked on, and follows its own edits.
         let line = desk.lane_point(1, 8 * S, 45.0);
         desk.click_at(line);
-        desk.click("Loop · L");
+        desk.click("Loop");
         assert_eq!(desk.studio.loop_range(), Some((7 * S, 11 * S)));
         let music = desk.lane_point(2, 2 * S, 45.0);
         desk.click_at(music);

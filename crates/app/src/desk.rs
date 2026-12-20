@@ -200,13 +200,18 @@ impl Desk {
             let mut next = Vec::new();
             if let Some(mut stream) = iced_runtime::task::into_stream(task) {
                 let mut waiting = std::task::Context::from_waker(std::task::Waker::noop());
-                while let std::task::Poll::Ready(Some(action)) =
-                    stream.poll_next_unpin(&mut waiting)
-                {
-                    match action {
-                        Action::Output(message) => next.push(message),
-                        Action::Widget(operation) => self.operate(operation),
-                        _ => {}
+                // What a look at the widgets found comes one poll after it.
+                let mut answers = 0;
+                loop {
+                    match stream.poll_next_unpin(&mut waiting) {
+                        std::task::Poll::Ready(Some(Action::Output(message))) => next.push(message),
+                        std::task::Poll::Ready(Some(Action::Widget(operation))) => {
+                            self.operate(operation);
+                            answers += 1;
+                        }
+                        std::task::Poll::Ready(Some(_)) => {}
+                        std::task::Poll::Pending if answers > 0 => answers -= 1,
+                        std::task::Poll::Pending | std::task::Poll::Ready(None) => break,
                     }
                 }
             }
@@ -373,7 +378,8 @@ impl Desk {
     }
 
     pub fn key(&mut self, key: Named) {
-        self.strike(Key::Named(key), None);
+        // A real space bar types as well.
+        self.strike(Key::Named(key), (key == Named::Space).then_some(" "));
     }
 
     pub fn typed(&mut self, text: &str) {

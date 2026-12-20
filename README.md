@@ -188,6 +188,8 @@ Generate a single test line. Compare the preview with the original sample or the
 
 Opening another project resets agent access to Suggest.
 
+Choose **?** or press **⌘K** (**Ctrl+K** on other platforms) to see every command by group with its shortcut, or search by what you'd call it: “cut”, “fade”, “rename”, “loudness”. A command that can't run says why. Shortcuts never fire while you type in a field, and Escape first leaves the field, then closes what is open one step at a time.
+
 Settings groups project format and access, captions, tools and the local engine. Select a clip or track for its inspector and press Escape to dismiss it.
 
 Story shows scene thumbnails and clickable transcript text. Split and Delete appear when a clip is selected. Playback holds the last frame at the end.

@@ -30,6 +30,13 @@ pub struct Saving {
     pub found: Vec<recovery::Found>,
 }
 
+impl Saving {
+    /// Takes back the held close or switch. False when there is none.
+    pub fn stay(&mut self) -> bool {
+        self.held.take().is_some()
+    }
+}
+
 /// Messages that put another project in this one's place, or end the app.
 fn leaves(message: &Message) -> bool {
     matches!(

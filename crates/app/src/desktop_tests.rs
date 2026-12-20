@@ -143,7 +143,7 @@ fn split_drag_and_undo_with_the_pointer() {
     let top = desk.at("Add track").center().y;
     desk.click_at(Point::new(ruler.x, top));
     assert_eq!(desk.studio.playhead, 14 * S + S / 2);
-    desk.click("Split at playhead · S");
+    desk.click("Split at playhead");
     let cut = desk.studio.session.project().clone();
     assert_eq!(clip_starts(&desk, 1), [S, 7 * S, 13 * S, 14 * S + S / 2]);
 

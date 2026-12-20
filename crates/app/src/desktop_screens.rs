@@ -275,6 +275,13 @@ fn captioning(size: Size) -> Desk {
     desk
 }
 
+/// Every command, with what can't run yet and why.
+fn commands() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    desk.apply(vec![Message::Act(crate::palette::Act::Commands)]);
+    desk
+}
+
 /// Two files gone, one with a file that may be it.
 fn missing() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
@@ -313,11 +320,12 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 10] = [
+const MADE: [Made; 11] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
     ("missing", missing),
+    ("commands", commands),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),
@@ -425,7 +433,7 @@ fn the_editor_looks_as_reviewed() {
     // A marked phrase repeating; exports still run to the end.
     let mut desk = Desk::new(finished_cut(), laptop);
     desk.studio.marks = (Some(7 * S), Some(11 * S));
-    desk.click("Loop · L");
+    desk.click("Loop");
     check("looping", &mut desk, 1.0);
 
     let mut desk = Desk::new(finished_cut(), laptop);

@@ -1,3 +1,4 @@
+use crate::palette::{Act, hint};
 use crate::{Message, style};
 use iced::widget::canvas::{Frame, Geometry, Path, Stroke};
 use iced::widget::{button, canvas, container, text, tooltip};
@@ -261,15 +262,21 @@ impl Icon {
         button: button::Button<'a, Message>,
         label: &'static str,
     ) -> Element<'a, Message> {
+        let act = match label {
+            "Play" | "Pause" => Some(Act::PlayPause),
+            "Go to start" => Some(Act::ToStart),
+            "Loop" => Some(Act::Loop),
+            "Split at playhead" => Some(Act::Split),
+            "Delete clip" => Some(Act::Delete),
+            "Snapping" => Some(Act::Snap),
+            "Zoom in" => Some(Act::ZoomIn),
+            "Zoom out" => Some(Act::ZoomOut),
+            "Fit project" => Some(Act::Fit),
+            _ => None,
+        };
         tooltip(
             container(button).id(label),
-            text(match label {
-                "Play" => "Play · Space",
-                "Pause" => "Pause · Space",
-                "Delete clip" => "Delete clip · Delete",
-                _ => label,
-            })
-            .size(style::SMALL),
+            text(act.map_or_else(|| label.to_owned(), |act| hint(label, act))).size(style::SMALL),
             tooltip::Position::Top,
         )
         .style(style::card)

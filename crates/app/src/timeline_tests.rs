@@ -357,7 +357,7 @@ fn zooming_holds_the_time_under_the_pointer_and_fit_brings_everything_back() {
         desk.studio.scale.px_per_s = 300.0;
         desk.studio.scale.scroll = 900.0;
         if by_button {
-            desk.click("Fit project · 0");
+            desk.click("Fit project");
         } else {
             let ruler = desk.at("timeline");
             let ruler = iced::Point::new(ruler.x + 500.0, ruler.y + 10.0);
@@ -432,7 +432,7 @@ fn snapping_reaches_as_far_at_any_zoom_and_lets_go_when_asked() {
         assert!((off - 7.0).abs() < 1.0, "held free at {px} px/s: {off}");
         desk.apply(vec![Message::Undo]);
 
-        desk.click("Snapping · N");
+        desk.click("Snapping");
         desk.drag(held, &[held - Vector::new(4.0, 0.0), near]);
         let off = desk.studio.scale.span(start(&desk).abs_diff(target));
         assert!((off - 7.0).abs() < 1.0, "snapping off at {px} px/s: {off}");
@@ -448,7 +448,7 @@ fn an_empty_project_and_a_scrollbar_keep_the_view_usable() {
     for _ in 0..40 {
         desk.click("Zoom in");
     }
-    desk.click("Fit project · 0");
+    desk.click("Fit project");
     assert!(desk.studio.view_scale().scroll.abs() < f64::EPSILON);
     let bar = desk.at("timeline-scroll");
     let left = iced::Point::new(bar.x + 5.0, bar.center_y());

@@ -34,6 +34,8 @@ mod jobs;
 mod join;
 use cueframe_core::Parameter;
 use icon::Icon;
+#[cfg(test)]
+mod keyboard_tests;
 mod knob;
 mod lanes;
 mod layout;
@@ -235,6 +237,7 @@ struct Playing {
 }
 
 const PALETTE_INPUT: &str = "palette";
+const PALETTE_LIST: &str = "palette-list";
 
 /// A person's decision on one proposal in a draft.
 #[derive(Clone, Copy, Debug)]
@@ -265,7 +268,7 @@ fn always_heard(event: &keyboard::Event) -> bool {
         return false;
     };
     matches!(key.as_ref(), Key::Named(Named::Escape))
-        || (matches!(key.as_ref(), Key::Character("k")) && modifiers.command())
+        || palette::bound(key, *modifiers) == Some(palette::Act::Commands)
 }
 
 /// A key press Studio acts on: one no text field took, or one always heard.
@@ -274,7 +277,10 @@ fn heard(event: iced::Event, status: iced::event::Status) -> Option<Message> {
         iced::Event::Keyboard(event @ keyboard::Event::KeyPressed { .. })
             if status == iced::event::Status::Ignored || always_heard(&event) =>
         {
-            Some(Message::Key(event))
+            Some(match status {
+                iced::event::Status::Ignored => Message::Key(event),
+                iced::event::Status::Captured => Message::KeyWhileTyping(event),
+            })
         }
         _ => None,
     }
@@ -517,6 +523,8 @@ enum Message {
     SaveCheckpoint,
     RestoreCheckpoint(Uuid),
     Key(keyboard::Event),
+    /// A field had this key too.
+    KeyWhileTyping(keyboard::Event),
     Agent(mcp::Event),
     SentenceRendered(Uuid, Result<Box<mcp::RenderedSentence>, String>),
     JobRendered(Uuid, Result<mcp::Output, String>),
@@ -578,6 +586,8 @@ enum Message {
     /// Run the palette's highlighted action.
     PaletteRun,
     Act(palette::Act),
+    /// Run an action whose key a focused field would have left alone, if none has focus.
+    ActUnlessTyping(palette::Act, bool),
     /// Clear every selection.
     Deselect,
     TimeWords(Uuid),
@@ -1171,7 +1181,7 @@ impl Studio {
             Message::Saving(action) => return self.saving_action(action),
             Message::Captions(action) => self.caption_action(action),
             Message::Delivery(action) => return self.delivery_action(action),
-            Message::NameFocused(true) => {}
+            Message::NameFocused(true) | Message::ActUnlessTyping(_, true) => {}
             Message::NewTitle(title) => self.new_title = title,
             Message::CreateProject => {
                 let title = if self.new_title.trim().is_empty() {
@@ -1200,8 +1210,9 @@ impl Studio {
                 Ok(project) => return self.switch(dir, project),
                 Err(error) => self.notice = Some(error),
             },
-            Message::Key(_) if self.page == Page::Voices => {}
-            Message::Key(event) => return self.key(&event),
+            Message::Key(_) | Message::KeyWhileTyping(_) if self.page == Page::Voices => {}
+            Message::Key(event) => return self.key(&event, false),
+            Message::KeyWhileTyping(event) => return self.key(&event, true),
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
             Message::ResetPeaks => {
@@ -1364,7 +1375,7 @@ impl Studio {
                 self.ask_agent(&text);
             }
             Message::CancelRequest => self.agents.cancel_request(),
-            Message::Act(act) => {
+            Message::Act(act) | Message::ActUnlessTyping(act, false) => {
                 self.palette = None;
                 return self.act(act);
             }
@@ -1787,7 +1798,7 @@ impl Studio {
         self.page = page;
     }
 
-    fn key(&mut self, event: &keyboard::Event) -> Task<Message> {
+    fn key(&mut self, event: &keyboard::Event, typing: bool) -> Task<Message> {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
@@ -1811,85 +1822,110 @@ impl Studio {
                 iced::widget::operation::focus_next()
             };
         }
-        if matches!(key.as_ref(), Key::Named(Named::Escape))
-            && (std::mem::take(&mut self.drag_dropped) || self.menu.take().is_some())
-        {
+        if matches!(key.as_ref(), Key::Named(Named::Escape)) && self.escape(typing) {
             return Task::none();
         }
-        if matches!(key.as_ref(), Key::Named(Named::Escape))
-            && self.palette.is_none()
-            && let Some(shelf) = &self.rack.chains
-        {
+        if matches!(self.page, Page::Settings(_)) {
+            return Task::none();
+        }
+        let bound = palette::bound(key, *modifiers);
+        if bound == Some(palette::Act::Commands) {
+            if self.palette.take().is_some() {
+                return Task::none();
+            }
+            return self.act(palette::Act::Commands);
+        }
+        if let Some((query, _)) = &self.palette {
+            let down = match key.as_ref() {
+                Key::Named(Named::ArrowDown) => true,
+                Key::Named(Named::ArrowUp) => false,
+                _ => return Task::none(),
+            };
+            let found = palette::search(query);
+            let can: Vec<usize> = (0..found.len())
+                .filter(|at| self.applies(found[*at].act))
+                .collect();
+            // The last row asks an agent, once something is typed.
+            let last = (can.len() + usize::from(!query.trim().is_empty())).saturating_sub(1);
+            let Some((_, row)) = &mut self.palette else {
+                return Task::none();
+            };
+            *row = if down {
+                (*row + 1).min(last)
+            } else {
+                row.saturating_sub(1)
+            };
+            // Keeps the chosen row in view, counting the ones that can't run.
+            let at = can.get(*row).copied().unwrap_or(found.len());
+            let y = at as f32 / found.len().saturating_sub(1).max(1) as f32;
+            let offset = scrollable::RelativeOffset {
+                x: 0.0,
+                y: y.min(1.0),
+            };
+            return iced::widget::operation::snap_to(PALETTE_LIST, offset);
+        }
+        if self.page == Page::Projects {
+            return Task::none();
+        }
+        let Some(act) = bound else {
+            return Task::none();
+        };
+        if let Some(reason) = self.blocked(act) {
+            self.notice = Some(reason.to_owned());
+            return Task::none();
+        }
+        // One-line fields leave the up and down arrows alone, so ask whether one has focus.
+        if matches!(act, palette::Act::PreviousMark | palette::Act::NextMark) {
+            let fields = iced::advanced::widget::operation::focusable::count();
+            return iced::advanced::widget::operate(fields)
+                .map(move |fields| Message::ActUnlessTyping(act, fields.focused.is_some()));
+        }
+        self.act(act)
+    }
+
+    /// Closes whatever is on top, one thing at a time. False when only the selection is left.
+    fn escape(&mut self, typing: bool) -> bool {
+        let drag = std::mem::take(&mut self.drag_dropped);
+        if drag || self.menu.take().is_some() || self.saving.stay() {
+            return true;
+        }
+        if self.palette.take().is_some() {
+            return true;
+        }
+        if let Some(shelf) = &self.rack.chains {
             self.chain_action(if shelf.previews() {
                 chains::Action::Cancel
             } else {
                 chains::Action::Close
             });
-            return Task::none();
+            return true;
         }
-        if matches!(key.as_ref(), Key::Named(Named::Escape))
-            && (self.rename.is_some() || self.header_drag.is_some())
-        {
-            self.rename = None;
-            self.header_drag = None;
-            return Task::none();
+        if self.rename.take().is_some() | self.header_drag.take().is_some() {
+            return true;
+        }
+        // In a field it only leaves the field.
+        if typing {
+            return true;
+        }
+        if std::mem::take(&mut self.delivery.open) {
+            return true;
         }
         if matches!(self.page, Page::Settings(_)) {
-            if matches!(key.as_ref(), Key::Named(Named::Escape)) {
-                self.navigate(Page::Editor);
-            }
-            return Task::none();
+            self.navigate(Page::Editor);
+            return true;
         }
-        if matches!(key.as_ref(), Key::Character("k")) && modifiers.command() {
-            if self.palette.take().is_some() {
-                return Task::none();
-            }
-            self.palette = Some((String::new(), 0));
-            return iced::widget::operation::focus(PALETTE_INPUT);
-        }
-        if let Some((query, _)) = &self.palette {
-            // The last row asks an agent, once something is typed.
-            let shown = palette::search(query)
-                .into_iter()
-                .filter(|entry| self.applies(entry.act))
-                .count()
-                + usize::from(!query.trim().is_empty());
-            let Some((_, row)) = &mut self.palette else {
-                return Task::none();
-            };
-            match key.as_ref() {
-                Key::Named(Named::Escape) => self.palette = None,
-                Key::Named(Named::ArrowDown) => *row = (*row + 1).min(shown.saturating_sub(1)),
-                Key::Named(Named::ArrowUp) => *row = row.saturating_sub(1),
-                _ => {}
-            }
-            return Task::none();
-        }
-        if self.page == Page::Projects {
-            return Task::none();
-        }
-        if matches!(key.as_ref(), Key::Named(Named::Escape)) && self.drawing.take().is_some() {
+        if self.drawing.take().is_some() {
             // Leave automation first; a second Escape clears the selection.
             self.picked = None;
-            return Task::none();
+            return true;
         }
-        if self.page == Page::Editor
-            && modifiers.command()
-            && matches!(key.as_ref(), Key::Character("r"))
-            && let Some(id) = self
-                .track_editor
-                .or_else(|| self.selected.map(|at| at.track))
-        {
-            return self.rename_track(id);
-        }
-        match palette::bound(key, *modifiers) {
-            Some(act) if self.applies(act) => self.act(act),
-            Some(palette::Act::Split) if self.review.is_none() => {
-                self.notice = self.split_blocker().map(str::to_owned);
-                Task::none()
-            }
-            _ => Task::none(),
-        }
+        false
+    }
+
+    /// The track whose mix is open, or the selected clip's.
+    fn track_in_hand(&self) -> Option<Uuid> {
+        let selected = self.selected.map(|at| at.track);
+        self.track_editor.or(selected)
     }
 
     fn split_blocker(&self) -> Option<&'static str> {
@@ -1899,8 +1935,13 @@ impl Studio {
         }
     }
 
-    /// Whether an action can run now; the palette greys out those that cannot.
+    /// Whether an action can run now.
     fn applies(&self, act: palette::Act) -> bool {
+        self.blocked(act).is_none()
+    }
+
+    /// Why an action can't run now, if it can't.
+    fn blocked(&self, act: palette::Act) -> Option<&'static str> {
         use palette::Act;
         let edits = matches!(
             act,
@@ -1915,42 +1956,64 @@ impl Studio {
                 | Act::SplitScene
                 | Act::Undo
                 | Act::Redo
+                | Act::Automation
+                | Act::Pencil
+                | Act::RenameClip
+                | Act::RenameTrack
         );
         if self.review.is_some() && edits {
-            return false;
+            return Some("Finish reviewing the draft first.");
         }
-        let project = self.session.project();
-        match act {
-            Act::Split => self.split_blocker().is_none(),
-            Act::Delete => !self.chosen().is_empty(),
-            Act::TrimStart | Act::TrimEnd => self.selected.and_then(|s| self.clip(s)).is_some(),
-            Act::FadeIn | Act::FadeOut => self.fade_to_playhead(act == Act::FadeIn).is_some(),
-            Act::Crossfade => self.crossfade_edge().is_some(),
-            Act::Automation | Act::Pencil => {
-                self.review.is_none()
-                    && self
-                        .selected
-                        .and_then(|at| self.clip(at))
-                        .is_some_and(|(track, _)| !track.parameters().is_empty())
+        let clip = self.selected.and_then(|at| self.clip(at));
+        let automates = |wanted: Option<Parameter>| match clip {
+            None => Some("Select a clip first."),
+            Some((track, _)) => {
+                let has = track.parameters();
+                let any = wanted.map_or(!has.is_empty(), |one| has.contains(&one));
+                (!any).then_some("This track has no such control.")
             }
-            Act::Automate(parameter) => self
-                .selected
-                .and_then(|at| self.clip(at))
-                .is_some_and(|(track, _)| track.parameters().contains(&parameter)),
-            Act::RenameClip => self.selected.is_some() && self.review.is_none(),
-            Act::ClearMarks => self.marks != (None, None),
-            Act::LiftMarked => self.marked_range().is_some(),
-            Act::PreviousMark | Act::NextMark => self.jump_target(act == Act::NextMark).is_some(),
-            Act::Undo => self.session.can_undo(),
-            Act::Redo => self.session.can_redo(),
-            Act::SplitScene => project
-                .scene_at(self.playhead)
-                .is_some_and(|scene| self.playhead > scene.start_us),
-            Act::NewScene => self.new_scene_range().is_some(),
-            Act::Export => !self.delivery.running(),
-            Act::CheckSound => !self.checking_sound,
-            _ => true,
-        }
+        };
+        let (possible, reason) = match act {
+            Act::Split => return self.split_blocker(),
+            Act::Automation | Act::Pencil => return automates(None),
+            Act::Automate(parameter) => return automates(Some(parameter)),
+            Act::Delete => (!self.chosen().is_empty(), "Select a clip to delete."),
+            Act::TrimStart | Act::TrimEnd => (clip.is_some(), "Select a clip to trim."),
+            Act::FadeIn | Act::FadeOut => (
+                self.fade_to_playhead(act == Act::FadeIn).is_some(),
+                "Select a sound clip and put the playhead inside it.",
+            ),
+            Act::Crossfade => (
+                self.crossfade_edge().is_some(),
+                "Select a sound clip that touches another.",
+            ),
+            Act::RenameClip => (clip.is_some(), "Select a clip to rename."),
+            Act::ClearMarks => (self.marks != (None, None), "Nothing is marked."),
+            Act::LiftMarked => (self.marked_range().is_some(), "Mark in and out first."),
+            Act::PreviousMark => (self.jump_target(false).is_some(), "No marker before here."),
+            Act::NextMark => (self.jump_target(true).is_some(), "No marker after here."),
+            Act::Undo => (self.session.can_undo(), "Nothing to undo."),
+            Act::Redo => (self.session.can_redo(), "Nothing to redo."),
+            Act::SplitScene => (
+                self.session
+                    .project()
+                    .scene_at(self.playhead)
+                    .is_some_and(|scene| self.playhead > scene.start_us),
+                "Put the playhead inside a scene.",
+            ),
+            Act::NewScene => (
+                self.new_scene_range().is_some(),
+                "Select a clip, or put the playhead before the next scene.",
+            ),
+            Act::RenameTrack | Act::MuteTrack | Act::SoloTrack | Act::TrackMix => (
+                self.track_in_hand().is_some(),
+                "Select a clip on the track first.",
+            ),
+            Act::Export => (!self.delivery.running(), "An export is running."),
+            Act::CheckSound => (!self.checking_sound, "Already checking."),
+            _ => (true, ""),
+        };
+        (!possible).then_some(reason)
     }
 
     /// Run a registered action through the same messages its buttons and keys send.
@@ -1979,7 +2042,27 @@ impl Studio {
             Act::Narration => Message::Page(Page::Narration),
             Act::Voices => Message::Page(Page::Voices),
             Act::Projects => Message::Page(Page::Projects),
-            Act::CheckSound => Message::CheckSound,
+            // Both open where their findings are listed.
+            Act::CheckSound => Message::ShowAnalysis,
+            Act::CheckEdit => {
+                self.navigate(Page::Settings(Section::Tools));
+                Message::CheckEdit
+            }
+            Act::Commands => {
+                self.palette = Some((String::new(), 0));
+                return iced::widget::operation::focus(PALETTE_INPUT);
+            }
+            Act::RenameTrack | Act::MuteTrack | Act::SoloTrack | Act::TrackMix => {
+                let Some(track) = self.track_in_hand() else {
+                    return Task::none();
+                };
+                match act {
+                    Act::RenameTrack => Message::RenameTrack(track),
+                    Act::MuteTrack => Message::Mute(track),
+                    Act::SoloTrack => Message::Solo(track),
+                    _ => Message::TrackEditor(Some(track)),
+                }
+            }
             Act::Captions => Message::Captions(captions::Action::Open),
             Act::Deselect => Message::Deselect,
             Act::NewScene => {
@@ -2134,17 +2217,22 @@ impl Studio {
         let (query, row) = self.palette.as_ref()?;
         let mut list = column![].spacing(2);
         let mut shown = 0;
+        let mut group = None;
         for entry in palette::search(query) {
-            let applies = self.applies(entry.act);
+            if query.trim().is_empty() && group.replace(entry.group) != Some(entry.group) {
+                let heading = text(entry.group.name()).size(12).font(style::BOLD);
+                list = list.push(container(heading.color(style::MUTED)).padding([6, 10]));
+            }
+            let blocked = self.blocked(entry.act);
+            let applies = blocked.is_none();
             let chosen = applies && shown == *row;
             let keys = entry.keys.map(palette::label).unwrap_or_default();
+            let name = column![text(entry.name).size(14)]
+                .extend(blocked.map(|reason| text(reason).size(11).into()))
+                .width(Length::Fill);
             list = list.push(
                 button(
-                    row![
-                        text(entry.name).size(14).width(Length::Fill),
-                        text(keys).size(12).color(style::MUTED),
-                    ]
-                    .align_y(Alignment::Center),
+                    row![name, text(keys).size(12).color(style::MUTED),].align_y(Alignment::Center),
                 )
                 .width(Length::Fill)
                 .padding([6, 10])
@@ -2177,7 +2265,8 @@ impl Studio {
                     .on_input(Message::PaletteQuery)
                     .on_submit(Message::PaletteRun)
                     .padding(10),
-                scrollable(list).height(Length::Shrink),
+                container(scrollable(list.padding(iced::Padding::ZERO.right(14))).id(PALETTE_LIST))
+                    .max_height(316),
                 style::label("↑ ↓ choose · Enter runs · Esc closes"),
             ]
             .spacing(8),
@@ -4659,6 +4748,7 @@ impl Studio {
             actions = actions.push(self.drawer_tabs()).push(
                 button(
                     text(match self.delivery.percent() {
+                        Some(percent) if self.window_width < 1000. => format!("{percent}%"),
                         Some(percent) => format!("Exporting {percent}%"),
                         None => "Export".to_owned(),
                     })
@@ -4684,6 +4774,21 @@ impl Studio {
                         .on_press(Message::Redo),
                 );
             }
+        }
+        if editor {
+            let commands = button(text("?").size(13))
+                .style(style::nav(self.palette.is_some()))
+                .on_press(Message::Act(palette::Act::Commands));
+            let hint = palette::hint("Commands and shortcuts", palette::Act::Commands);
+            actions = actions.push(
+                iced::widget::tooltip(
+                    container(commands).id("Commands and shortcuts"),
+                    text(hint).size(style::SMALL),
+                    iced::widget::tooltip::Position::Bottom,
+                )
+                .style(style::card)
+                .padding(6),
+            );
         }
         actions = actions.push(
             button(text("Settings").size(13))
@@ -5071,7 +5176,7 @@ impl Studio {
             } else {
                 Icon::Play.tool("Play", Message::PlayPause)
             },
-            Icon::Loop.toggle("Loop · L", self.looping.is_some(), Message::ToggleLoop),
+            Icon::Loop.toggle("Loop", self.looping.is_some(), Message::ToggleLoop),
             container(
                 row![
                     text(style::time(self.playhead))
@@ -5096,7 +5201,7 @@ impl Studio {
         if self.selected.is_some() && self.review.is_none() {
             bar = bar
                 .push(Icon::Cut.optional_tool(
-                    self.split_blocker().unwrap_or("Split at playhead · S"),
+                    self.split_blocker().unwrap_or("Split at playhead"),
                     self.applies(palette::Act::Split).then_some(Message::Split),
                 ))
                 .push(Icon::Trash.tool("Delete clip", Message::Delete))
@@ -5112,11 +5217,11 @@ impl Studio {
             |zoom| Message::Zoom(zoom.exp()),
         )
         .step(0.01_f32);
-        bar.push(Icon::Magnet.toggle("Snapping · N", self.snapping, Message::ToggleSnap))
+        bar.push(Icon::Magnet.toggle("Snapping", self.snapping, Message::ToggleSnap))
             .push(Icon::Minus.tool("Zoom out", Message::Zoom(self.scale.px_per_s / 1.25)))
             .push(zoom.width(80))
             .push(Icon::Plus.tool("Zoom in", Message::Zoom(self.scale.px_per_s * 1.25)))
-            .push(Icon::Fit.tool("Fit project · 0", Message::Fit))
+            .push(Icon::Fit.tool("Fit project", Message::Fit))
             .into()
     }
 

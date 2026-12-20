@@ -147,7 +147,7 @@ mod tests {
 
     fn desk() -> Desk {
         let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
-        desk.click("Snapping · N");
+        desk.click("Snapping");
         desk
     }
 

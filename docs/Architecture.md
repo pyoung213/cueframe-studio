@@ -518,9 +518,11 @@ scenes copy them with the clip.
 **Command palette.** ⌘K (Ctrl+K elsewhere) opens a search over `palette::ACTIONS`, one table
 of every editor action with its name, search words and shortcut. Key presses go through the same
 table (`palette::bound`), so a shortcut shown in the palette is the shortcut that runs it. The
-editor maps each action to the message its button sends and greys out actions that do not apply
-(no clip to split, nothing to undo, the playhead not inside a scene). ↑/↓ choose, Enter runs, Esc
-closes; Esc and ⌘K are heard even while a text field has focus, other shortcuts are not. New
+editor maps each action to the message its button sends, and `Studio::blocked` gives the one reason an
+action can't run, which the list, the clip menu and the key all use. Icon tooltips take their shortcut
+from the table too. With no query the list is grouped. ↑/↓ choose, Enter runs, Esc closes; Esc and ⌘K
+are heard even while a text field has focus, other shortcuts are not, and since one-line fields ignore
+↑/↓, those first ask whether a field has focus. `Studio::escape` closes one thing at a time. New
 scene spans the selected clip, or runs from the playhead to the next scene or the project's end.
 
 **Precise editing by keyboard.** `cueframe_core::marks` gives the places worth jumping to (start,
