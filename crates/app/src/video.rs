@@ -93,6 +93,38 @@ pub fn tool(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(file))
 }
 
+/// Listing the codecs does not mean macOS will grant an encoding session.
+pub fn mp4_available() -> bool {
+    if !cfg!(target_os = "macos") {
+        return false;
+    }
+    let path = std::env::temp_dir().join(format!("cueframe-probe-{}.mp4", uuid::Uuid::new_v4()));
+    let encoded = Command::new(tool("ffmpeg"))
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=320x180:rate=30",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=48000:cl=stereo",
+            "-t",
+            "0.2",
+        ])
+        .args(crate::render::Profile::Mp4.arguments())
+        .arg(&path)
+        .output()
+        .is_ok_and(|result| result.status.success());
+    let available =
+        encoded && probe(&path).is_ok_and(|movie| movie.has_audio && !movie.frames.is_empty());
+    let _ = std::fs::remove_file(path);
+    available
+}
+
 /// Whether the installed `FFmpeg` can write an export's video and sound.
 pub fn can_export() -> Result<(), String> {
     let output = Command::new(tool("ffmpeg"))

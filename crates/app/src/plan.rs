@@ -14,6 +14,7 @@ pub enum Format {
     /// `WebM` with VP9 picture and Opus sound.
     #[default]
     Video,
+    Mp4,
     /// 32-bit float WAV.
     Sound,
     Captions(Text),
@@ -43,7 +44,11 @@ impl Text {
 }
 
 impl Format {
-    pub const ALL: [Self; 4] = [
+    pub fn video(self) -> bool {
+        matches!(self, Self::Video | Self::Mp4)
+    }
+    pub const ALL: [Self; 5] = [
+        Self::Mp4,
         Self::Video,
         Self::Sound,
         Self::Captions(Text::Srt),
@@ -53,6 +58,7 @@ impl Format {
     pub fn name(self) -> &'static str {
         match self {
             Self::Video => "Video · WebM",
+            Self::Mp4 => "Video · MP4",
             Self::Sound => "Sound · WAV",
             Self::Captions(Text::Srt) => "Captions · SRT",
             Self::Captions(Text::Vtt) => "Captions · WebVTT",
@@ -62,6 +68,7 @@ impl Format {
     pub fn extension(self) -> &'static str {
         match self {
             Self::Video => "webm",
+            Self::Mp4 => "mp4",
             Self::Sound => "wav",
             Self::Captions(text) => text.extension(),
         }
@@ -70,6 +77,7 @@ impl Format {
     pub fn about(self) -> &'static str {
         match self {
             Self::Video => "WebM, VP9 and Opus",
+            Self::Mp4 => "MP4, H.264 and AAC",
             Self::Sound => "WAV, 48 kHz stereo, 32-bit float",
             Self::Captions(Text::Srt) => "SubRip captions",
             Self::Captions(Text::Vtt) => "WebVTT captions",
@@ -242,7 +250,7 @@ impl Plan {
             if track.kind.media() == cueframe_core::Media::Audio {
                 !track.muted && solo.is_none_or(|id| id == track.id)
             } else {
-                self.choices.format == Format::Video
+                self.choices.format.video()
             }
         });
         let (from, to) = self.range;
@@ -287,7 +295,7 @@ impl Plan {
         let Choices { format, scope, .. } = self.choices;
         let (from, to) = self.range;
         let mut parts = vec![format.about().to_owned()];
-        if format == Format::Video {
+        if format.video() {
             let (width, height) = self.choices.size(&self.project);
             parts.push(format!("{width}×{height}, {} fps", self.choices.fps));
         }
@@ -326,15 +334,27 @@ impl Plan {
         if let Some(reason) = self.blocker() {
             return Err(reason);
         }
+        if path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mp4"))
+            && self.format() != Format::Mp4
+        {
+            return Err("Select MP4 before writing an MP4 file.".into());
+        }
         let scope = self.choices.scope.track();
         match self.choices.format {
-            Format::Video => render::export_video(
+            Format::Video | Format::Mp4 => render::export_video(
                 &self.project,
                 &self.dir,
                 &self.videos,
                 &self.audio,
                 path,
                 &render::Settings {
+                    profile: if self.choices.format == Format::Mp4 {
+                        render::Profile::Mp4
+                    } else {
+                        render::Profile::WebM
+                    },
                     size: self.choices.size(&self.project),
                     rate: (self.choices.fps, 1),
                     solo: scope,

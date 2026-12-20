@@ -74,8 +74,9 @@ pub enum Action {
     Picked(Arc<Plan>, Option<PathBuf>),
     /// Answers whether files the dialog didn't ask about may be replaced.
     Replace(bool),
+    AcceptFormat(bool),
     ProbeEncoder,
-    Encoder(Result<(), String>),
+    Encoder(Result<(), String>, bool),
     Tick,
     Cancel,
     Finished(Result<(), (Trouble, String)>),
@@ -121,6 +122,8 @@ pub struct Delivery {
     findings: Vec<Finding>,
     /// Whether video can be encoded here, once that is known.
     encoder: Option<Result<(), String>>,
+    mp4: bool,
+    alternative: Option<(Arc<Plan>, PathBuf)>,
     replacing: Option<(Arc<Plan>, PathBuf)>,
     /// Outlives a project switch: the file is still being made.
     export: Option<Export>,
@@ -175,6 +178,7 @@ impl Delivery {
     #[cfg(test)]
     pub fn pretend_ready(&mut self) {
         self.encoder = Some(Ok(()));
+        self.mp4 = true;
         self.findings.retain(|f| f.check != Check::MissingMedia);
     }
 
@@ -207,6 +211,7 @@ impl Delivery {
     pub fn switch(&mut self) {
         *self = Self {
             encoder: self.encoder.take(),
+            mp4: self.mp4,
             export: self.export.take(),
             ..Self::default()
         };
@@ -244,11 +249,11 @@ fn trouble(plan: &Plan, reason: String) -> (Trouble, String) {
 fn probe_encoder() -> Task<Message> {
     Task::perform(
         async {
-            tokio::task::spawn_blocking(video::can_export)
+            tokio::task::spawn_blocking(|| (video::can_export(), video::mp4_available()))
                 .await
-                .map_err(|e| e.to_string())?
+                .unwrap_or_else(|error| (Err(error.to_string()), false))
         },
-        |found| Message::Delivery(Action::Encoder(found)),
+        |(webm, mp4)| Message::Delivery(Action::Encoder(webm, mp4)),
     )
 }
 
@@ -355,9 +360,13 @@ fn small(
 
 impl Studio {
     fn choices(&self) -> Choices {
-        self.delivery
-            .choices
-            .unwrap_or_else(|| Choices::usual(self.session.project()))
+        self.delivery.choices.unwrap_or_else(|| {
+            let mut choices = Choices::usual(self.session.project());
+            if self.delivery.mp4 && choices.format == Format::Video {
+                choices.format = Format::Mp4;
+            }
+            choices
+        })
     }
 
     pub fn delivery_request(&self) -> Request {
@@ -376,7 +385,9 @@ impl Studio {
     pub fn open_delivery(&mut self) -> Task<Message> {
         self.delivery.open = true;
         self.check_delivery();
-        if matches!(self.delivery.encoder, Some(Ok(()))) {
+        if matches!(self.delivery.encoder, Some(Ok(())))
+            && (self.delivery.mp4 || !cfg!(target_os = "macos"))
+        {
             Task::none()
         } else {
             probe_encoder()
@@ -429,6 +440,9 @@ impl Studio {
                 format!("{name} could not be read. Import it again or remove it.")
             });
         }
+        if plan.format() == Format::Mp4 && !self.delivery.mp4 {
+            return Some("MP4 needs working H.264 and AAC encoders. Choose WebM.".into());
+        }
         if plan.format() == Format::Video
             && let Some(Err(missing)) = &self.delivery.encoder
         {
@@ -448,6 +462,7 @@ impl Studio {
         match action {
             Action::Close => {
                 self.delivery.open = false;
+                self.delivery.alternative = None;
                 self.delivery.replacing = None;
                 self.sound_check = None;
             }
@@ -456,6 +471,7 @@ impl Studio {
                     self.sound_check = None;
                 }
                 self.delivery.choices = Some(choices);
+                self.delivery.alternative = None;
                 self.delivery.replacing = None;
             }
             Action::Save => {
@@ -471,13 +487,27 @@ impl Studio {
             }
             Action::Picked(_, None) | Action::Tick | Action::Opened(Ok(())) => {}
             Action::Picked(plan, Some(path)) => return self.picked(plan, path),
+            Action::AcceptFormat(yes) => {
+                if let Some((plan, path)) = self.delivery.alternative.take().filter(|_| yes) {
+                    return self.confirm_destination(plan, path, false);
+                }
+            }
             Action::Replace(yes) => {
                 if let Some((plan, path)) = self.delivery.replacing.take().filter(|_| yes) {
                     return self.export(plan, path);
                 }
             }
             Action::ProbeEncoder => return probe_encoder(),
-            Action::Encoder(found) => self.delivery.encoder = Some(found),
+            Action::Encoder(found, mp4) => {
+                self.delivery.encoder = Some(found);
+                self.delivery.mp4 = mp4;
+                if !mp4 && self.choices().format == Format::Mp4 {
+                    self.delivery.choices = Some(Choices {
+                        format: Format::Video,
+                        ..self.choices()
+                    });
+                }
+            }
             Action::Opened(Err(problem)) => self.notice = Some(problem),
             Action::Dismiss => {
                 if !self.delivery.running() {
@@ -544,6 +574,17 @@ impl Studio {
     }
 
     fn picked(&mut self, plan: Arc<Plan>, path: PathBuf) -> Task<Message> {
+        if plan.format() != Format::Mp4
+            && path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("mp4"))
+        {
+            self.delivery.open = true;
+            self.delivery.replacing = None;
+            let alternative = path.with_extension(plan.format().extension());
+            self.delivery.alternative = Some((plan, alternative));
+            return Task::none();
+        }
         // A name that doesn't say what the file is gets the right ending.
         let named = path
             .extension()
@@ -558,6 +599,15 @@ impl Studio {
             full.push(plan.format().extension());
             PathBuf::from(full)
         };
+        self.confirm_destination(plan, path, asked)
+    }
+
+    fn confirm_destination(
+        &mut self,
+        plan: Arc<Plan>,
+        path: PathBuf,
+        asked: bool,
+    ) -> Task<Message> {
         if plan.is_from(self.session.dir(), self.session.project().id) {
             self.delivery.folder = path.parent().map(Path::to_path_buf);
         }
@@ -577,6 +627,7 @@ impl Studio {
             self.delivery.open = false;
             self.sound_check = None;
         }
+        self.delivery.alternative = None;
         self.delivery.replacing = None;
         let (dir, cut) = plan.home();
         let name = shown(&path);
@@ -609,10 +660,13 @@ impl Studio {
         let now = self.choices();
         let marks = self.marked_range();
         let marked = now.marked && marks.is_some();
-        let formats = Format::ALL.map(|format| {
-            let on = now.format == format;
-            (format.name().to_owned(), on, Choices { format, ..now })
-        });
+        let formats = Format::ALL
+            .into_iter()
+            .filter(|format| *format != Format::Mp4 || self.delivery.mp4)
+            .map(|format| {
+                let on = now.format == format;
+                (format.name().to_owned(), on, Choices { format, ..now })
+            });
         let whole = (
             format!("Whole cut, {}", style::time(project.duration_us())),
             !marked,
@@ -637,7 +691,7 @@ impl Studio {
             group("Part", std::iter::once(whole).chain(stretch)),
         ]
         .spacing(20);
-        if now.format == Format::Video {
+        if now.format.video() {
             let sizes = [false, true].map(|half| {
                 let choice = Choices { half, ..now };
                 let (width, height) = choice.size(project);
@@ -660,7 +714,7 @@ impl Studio {
         let scopes = std::iter::once(("Full mix".to_owned(), Scope::Mix))
             .chain(lanes)
             .map(|(name, scope)| (name, now.scope == scope, Choices { scope, ..now }));
-        let burned = (now.format == Format::Video).then_some(("In the picture", Captions::Burned));
+        let burned = (now.format.video()).then_some(("In the picture", Captions::Burned));
         let sound = now.format == Format::Sound;
         let captions = [
             ("Off", Captions::Off),
@@ -714,6 +768,13 @@ impl Studio {
             self.delivery_choices(),
         ]
         .spacing(10);
+        if cfg!(target_os = "macos")
+            && !self.delivery.mp4
+            && plan.format() == Format::Video
+            && matches!(self.delivery.encoder, Some(Ok(())))
+        {
+            content = content.push(style::label("MP4 encoders unavailable · WebM selected"));
+        }
         if plan.format() != Format::Video || !matches!(self.delivery.encoder, Some(Err(_))) {
             if let Some(reason) = &blocker {
                 content = content.push(text(reason.clone()).color(style::WARNING).size(13));
@@ -734,11 +795,29 @@ impl Studio {
             );
         }
         content = content.push(self.findings_view(&plan));
+        if let Some((_, path)) = &self.delivery.alternative {
+            content = content.push(
+                row![
+                    text(format!(
+                        "The selected format isn’t MP4. Use {} instead?",
+                        shown(path)
+                    ))
+                    .size(13),
+                    small("Use this name", style::primary, Action::AcceptFormat(true)),
+                    small("Go back", style::ghost, Action::AcceptFormat(false))
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
+        }
         let replacing = self.delivery.replacing.as_ref();
         content = content
             .push(replacing.map(|(plan, path)| replace_view(plan, path)))
             .push(self.mix_note().map(style::label));
-        let ready = blocker.is_none() && !self.delivery.running() && replacing.is_none();
+        let ready = blocker.is_none()
+            && !self.delivery.running()
+            && replacing.is_none()
+            && self.delivery.alternative.is_none();
         let actions = row![
             small("Cancel", style::ghost, Action::Close),
             button(text("Save as…").size(13))

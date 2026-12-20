@@ -395,11 +395,13 @@ selected picture clip gets handles over the preview (drag to move, drag the corn
 undo step per drag), and the clip inspector has Speed (0.5×–2× in one click, or a slider) and
 Picture (size, position and crop sliders, Reset).
 
-**Video export.** `render.rs` writes WebM with VP9 video and Opus audio: royalty-free codecs with
+**Destination checks.** An MP4 filename with a different format selected opens a choice to use the selected format instead. Accepting checks both the new destination and any caption file for collisions before the worker starts. Canceling leaves both files alone.
+
+**Video export.** On macOS the desktop tests the MP4 profile in a background worker by encoding and probing a disposable 200 ms movie. A successful probe enables H.264 VideoToolbox and AAC AudioToolbox with fast start. The selected format determines the encoder and muxer. Desktop exports also support WebM with VP9 video and Opus audio: royalty-free codecs with
 BSD-licensed encoders, chosen so a commercial build can ship the encoder. Each output frame (30 fps
 by default, exact for fractional rates) is composed by `compose::render` at the canvas size, reusing
 the last picture while the shot is unchanged, and piped as RGBA to one `ffmpeg` process; the sound is
-`mixer::mix_wav`, the same mix as live playback and WAV export. FFmpeg writes `<name>.webm.part`,
+`mixer::mix_wav`, the same mix as live playback and WAV export. FFmpeg writes `<destination>.part`,
 renamed over the destination only on success; a cancel, a composition error or an encoder failure
 kills FFmpeg, removes the temporary files and leaves any earlier export as it was. A render can
 cover one range (`Settings::range`): the first frame composes exactly at the range start and the

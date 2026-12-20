@@ -1,7 +1,6 @@
 //! Offline video export: every output frame composed by [`compose`], the sound from the same
-//! mixer that plays live, encoded by a separate `FFmpeg` process into `WebM` with VP9 video and Opus
-//! audio. Both codecs are royalty-free with BSD-licensed reference encoders, so the format is safe
-//! for a commercial product to write. Output goes to a `.part` file renamed into place only after
+//! mixer that plays live, encoded by a separate `FFmpeg` process.
+//! Output goes to a temporary file renamed into place only after
 //! `FFmpeg` succeeds, so a cancel or an encoder failure leaves any earlier export untouched.
 
 use crate::compose::{self, Shot};
@@ -16,8 +15,63 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use uuid::Uuid;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Profile {
+    #[default]
+    WebM,
+    Mp4,
+}
+
+impl Profile {
+    pub fn arguments(self) -> &'static [&'static str] {
+        match self {
+            Self::WebM => &[
+                "-c:v",
+                "libvpx-vp9",
+                "-pix_fmt",
+                "yuv420p",
+                "-b:v",
+                "0",
+                "-crf",
+                "32",
+                "-deadline",
+                "realtime",
+                "-cpu-used",
+                "8",
+                "-row-mt",
+                "1",
+                "-c:a",
+                "libopus",
+                "-b:a",
+                "160k",
+                "-f",
+                "webm",
+            ],
+            Self::Mp4 => &[
+                "-c:v",
+                "h264_videotoolbox",
+                "-allow_sw",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-b:v",
+                "10M",
+                "-c:a",
+                "aac_at",
+                "-b:a",
+                "160k",
+                "-movflags",
+                "+faststart",
+                "-f",
+                "mp4",
+            ],
+        }
+    }
+}
+
 /// What to render.
 pub struct Settings {
+    pub profile: Profile,
     pub size: (u32, u32),
     /// Frames per second as numerator / denominator.
     pub rate: (u32, u32),
@@ -29,6 +83,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            profile: Profile::WebM,
             size: compose::CANVAS,
             rate: (30, 1),
             solo: None,
@@ -139,7 +194,7 @@ impl Drop for Cleanup {
     }
 }
 
-/// Renders `project` to a `WebM` file at `path`.
+/// Renders the selected video profile.
 pub fn export_video(
     project: &Project,
     dir: &Path,
@@ -149,6 +204,12 @@ pub fn export_video(
     settings: &Settings,
     progress: &Progress,
 ) -> Result<(), String> {
+    if settings.profile == Profile::Mp4 && !cfg!(target_os = "macos") {
+        return Err("MP4 needs the macOS system encoders. Choose WebM.".into());
+    }
+    if progress.canceled() {
+        return Err("Canceled.".into());
+    }
     let (from, to) = span(project, settings.range);
     let frames = frame_count(to - from, settings.rate);
     if frames == 0 {
@@ -158,7 +219,7 @@ pub fn export_video(
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let part = part_of(path);
-    let sound = path.with_extension("mix.wav.part");
+    let sound = path.with_extension(format!("{}.mix.wav.part", Uuid::new_v4()));
     let _cleanup = Cleanup(vec![part.clone(), sound.clone()]);
     let quiet = Progress::default();
     std::fs::write(
@@ -179,22 +240,10 @@ pub fn export_video(
         .arg(&sound)
         .args(["-map", "0:v:0", "-map", "1:a:0"])
         .args([
-            "-c:v",
-            "libvpx-vp9",
-            "-pix_fmt",
-            "yuv420p",
-            "-b:v",
-            "0",
-            "-crf",
-            "32",
-        ])
-        .args(["-deadline", "realtime", "-cpu-used", "8", "-row-mt", "1"])
-        .args(["-c:a", "libopus", "-b:a", "160k"])
-        .args([
             "-t",
             &format!("{}.{:06}", duration / 1_000_000, duration % 1_000_000),
         ])
-        .args(["-f", "webm"])
+        .args(settings.profile.arguments())
         .arg(&part)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -230,6 +279,9 @@ pub fn export_video(
     if !output.status.success() {
         let reason = reason.unwrap_or("unknown error");
         return Err(format!("The video encoder failed: {reason}"));
+    }
+    if progress.canceled() {
+        return Err("Canceled.".into());
     }
     std::fs::rename(&part, path).map_err(|e| format!("Could not write the export: {e}"))
 }

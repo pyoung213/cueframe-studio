@@ -93,10 +93,9 @@ overrides both), and include FFmpeg's LGPL notice and source offer. H.264/HEVC d
 need patent review per market. MPL-2.0 crates
 (symphonia, cssparser) are acceptable with their notices.
 
-## MP4 export (H.264 and AAC): not cleared
+## MP4 export (H.264 and AAC)
 
-Studio doesn't write MP4. WebM and WAV need no patent licence that we know of. This records what was
-found on 2026-12-19 for #135 and what the owner has to decide; it is not legal advice.
+The project owner confirmed licensing clearance on 2026-12-20 for the proposed macOS route. Studio uses Apple’s system encoders through the existing external FFmpeg process. No additional codec library is bundled. The owner’s confirmation is the basis for enabling this path. No licence agreements were independently reviewed here.
 
 | Encoder | Where | Code licence | Patents |
 |---|---|---|---|
@@ -113,13 +112,13 @@ found on 2026-12-19 for #135 and what the owner has to decide; it is not legal a
   nothing for distributing AAC, but makers of encoders need a licence, charged per unit. No free
   allowance was found.
 
-**Proposed route:** macOS first, with the system encoders only, bundling no new component. Before it
-is built, the owner decides, with counsel, (1) whether Studio needs its own H.264 and AAC pool licences
-when the system encodes, and (2) whether customers making commercial videos are covered or must be told
-they need a licence. Windows and Linux stay WebM and WAV until reviewed the same way.
+**Tested platforms on 2026-12-20**
 
-**Platform matrix:** none approved, none tested. The development FFmpeg on an Apple silicon Mac lists
-`h264_videotoolbox` and `aac_at`; no sample was made with them.
+| Platform | Encoder and playback checks | MP4 export |
+|---|---|---|
+| macOS 26.7.3 arm64 | FFmpeg 8.1.2 with VideoToolbox H.264 and AudioToolbox AAC. QuickTime Player played an 18 s, 1920 × 1080, 30 fps cut with stereo audio and burned captions. | Enabled after a successful test encode |
+| macOS without usable system encoders | Restricted process listed both but failed to open them. | WebM fallback |
+| Windows and Linux | Untested and outside this clearance | Disabled |
 
 ## Model weights
 

@@ -277,19 +277,43 @@ fn a_name_for_a_format_studio_does_not_write_never_holds_another() {
     let dir = folder();
     let mut studio = studio(&dir);
     let usual = Choices::usual(studio.session.project());
-    for (format, real) in [
-        (Format::Video, "cut.mp4.webm"),
-        (Format::Sound, "cut.mp4.wav"),
-    ] {
+    for (format, real) in [(Format::Video, "cut.webm"), (Format::Sound, "cut.wav")] {
         pick(
             &mut studio,
             Choices { format, ..usual },
             &dir.join("cut.mp4"),
         );
+        assert_eq!(
+            studio.delivery.alternative.as_ref().unwrap().1,
+            dir.join(real)
+        );
+        assert!(!studio.delivery.running());
+        let _ = studio.delivery_action(Action::AcceptFormat(true));
         finish(&mut studio);
         assert!(matches!(state(&studio), State::Done));
         assert!(dir.join(real).exists() && !dir.join("cut.mp4").exists());
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn declining_an_mp4_alternative_or_overwrite_keeps_both_files() {
+    let dir = folder();
+    let mut studio = studio(&dir);
+    let usual = Choices::usual(studio.session.project());
+    let requested = dir.join("film.MP4");
+    let alternative = dir.join("film.webm");
+    std::fs::write(&requested, "source").unwrap();
+    std::fs::write(&alternative, "previous").unwrap();
+    pick(&mut studio, usual, &requested);
+    let _ = studio.delivery_action(Action::AcceptFormat(false));
+    assert!(studio.delivery.alternative.is_none() && studio.delivery.export.is_none());
+    pick(&mut studio, usual, &requested);
+    let _ = studio.delivery_action(Action::AcceptFormat(true));
+    assert!(studio.delivery.replacing.is_some() && studio.delivery.export.is_none());
+    let _ = studio.delivery_action(Action::Replace(false));
+    assert_eq!(std::fs::read(&requested).unwrap(), b"source");
+    assert_eq!(std::fs::read(&alternative).unwrap(), b"previous");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -361,6 +385,86 @@ fn a_corrected_caption_looks_the_same_in_the_preview_and_the_video() {
     assert!(
         same < 3.0 && without > same * 2.0,
         "{same} with the caption, {without} without"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mp4_needs_a_successful_probe_and_a_matching_plan() {
+    let dir = folder();
+    let mut studio = studio(&dir);
+    let webm = studio.plan();
+    let _ = studio.delivery_action(Action::Encoder(Ok(()), true));
+    assert_eq!(studio.plan().format(), Format::Mp4);
+    let _ = studio.delivery_action(Action::Encoder(Ok(()), false));
+    let path = dir.join("video.mp4");
+    assert!(webm.write(&path, &jobs::Progress::default()).is_err());
+    assert!(!path.exists());
+    let settings = Choices {
+        format: Format::Mp4,
+        ..Choices::usual(studio.session.project())
+    };
+    let _ = studio.delivery_action(Action::Choose(settings));
+    assert!(studio.blocker(&studio.plan()).unwrap().contains("WebM"));
+    let _ = studio.delivery_action(Action::Encoder(Ok(()), true));
+    assert!(studio.blocker(&studio.plan()).is_none());
+    assert_eq!(
+        Path::new(&studio.plan().file_name()).extension().unwrap(),
+        "mp4"
+    );
+    assert!(studio.plan().summary().contains("H.264 and AAC"));
+    std::fs::write(&path, "original").unwrap();
+    let canceled = jobs::Progress::default();
+    canceled.cancel();
+    assert!(studio.plan().write(&path, &canceled).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+    let _ = studio.delivery_action(Action::Encoder(Ok(()), false));
+    assert_eq!(studio.plan().format(), Format::Video);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mp4_on_an_available_mac_preserves_timing_and_captions() {
+    if !video::mp4_available() {
+        eprintln!("No working system MP4 encoder in this session");
+        return;
+    }
+    let dir = folder();
+    let mut studio = studio(&dir);
+    let _ = studio.delivery_action(Action::Encoder(Ok(()), true));
+    studio.marks = (Some(300_000), Some(800_000));
+    let choices = Choices {
+        format: Format::Mp4,
+        marked: true,
+        captions: Captions::Beside(Text::Srt),
+        ..Choices::usual(studio.session.project())
+    };
+    let path = dir.join("excerpt.mp4");
+    pick(&mut studio, choices, &path);
+    finish(&mut studio);
+    assert!(
+        matches!(state(&studio), State::Done),
+        "{:?}",
+        state(&studio)
+    );
+    let metadata = probe(&path);
+    let streams = metadata["streams"].as_array().unwrap();
+    assert_eq!(streams[0]["codec_name"], "h264");
+    assert_eq!(streams[1]["codec_name"], "aac");
+    assert_eq!(streams[0]["width"], 1920);
+    assert_eq!(streams[0]["height"], 1080);
+    assert_eq!(streams[0]["nb_read_frames"], "15");
+    assert_eq!(streams[0]["r_frame_rate"], "30/1");
+    for stream in streams {
+        let start: f64 = stream["start_time"].as_str().unwrap().parse().unwrap();
+        let duration: f64 = stream["duration"].as_str().unwrap().parse().unwrap();
+        assert!(start.abs() < 0.034 && (duration - 0.5).abs() < 0.034);
+    }
+    assert!(
+        std::fs::read_to_string(path.with_extension("srt"))
+            .unwrap()
+            .contains("00:00:00,000 -->")
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
