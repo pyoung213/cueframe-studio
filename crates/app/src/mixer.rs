@@ -122,6 +122,8 @@ struct VoiceControls {
 }
 
 struct TrackMix {
+    id: Uuid,
+    meter: Option<Arc<crate::meters::Peak>>,
     defaults: VoiceControls,
     automate_tone: bool,
     deesser: Option<cueframe_audio::deesser::DeEsser>,
@@ -209,6 +211,7 @@ fn transition_fade(
 }
 
 pub struct Mix {
+    master: Option<Arc<crate::meters::Peak>>,
     tracks: Vec<TrackMix>,
     pos: u64,
     end: u64,
@@ -280,6 +283,8 @@ impl Mix {
                     .collect();
                 let wet = dry != Some(track.id);
                 TrackMix {
+                    id: track.id,
+                    meter: None,
                     defaults: VoiceControls {
                         tone: track.active_tone(),
                         de_ess: track.de_ess,
@@ -319,12 +324,24 @@ impl Mix {
             }
         }
         Self {
+            master: None,
             tracks,
             pos: to_frames(from_us),
             end,
             scratch: vec![[0.0; 2]; BLOCK],
             controls: vec![VoiceControls::default(); BLOCK],
         }
+    }
+
+    pub fn meters(&mut self) -> crate::meters::Levels {
+        let mut levels = crate::meters::Levels::default();
+        self.master = Some(levels.master.peak.clone());
+        for lane in &mut self.tracks {
+            let meter = crate::meters::Meter::default();
+            lane.meter = Some(meter.peak.clone());
+            levels.tracks.push((lane.id, meter));
+        }
+        levels
     }
 
     /// Fills the start of `out` with the next frames and says how many; 0 at the end.
@@ -384,14 +401,31 @@ impl Mix {
                     frame[1] *= g;
                 }
             }
+            let mut peak = [0_f32; 2];
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
-                o[0] += s[0] * track.gain;
-                o[1] += s[1] * track.gain;
+                for channel in 0..2 {
+                    let value = s[channel] * track.gain;
+                    o[channel] += value;
+                    if track.meter.is_some() {
+                        peak[channel] = peak[channel].max(value.abs());
+                    }
+                }
+            }
+            if let Some(meter) = &track.meter {
+                meter.post(peak);
             }
         }
+        let mut peak = [0_f32; 2];
         for frame in &mut out[..n] {
+            if self.master.is_some() {
+                peak[0] = peak[0].max(frame[0].abs());
+                peak[1] = peak[1].max(frame[1].abs());
+            }
             frame[0] = frame[0].clamp(-1.0, 1.0);
             frame[1] = frame[1].clamp(-1.0, 1.0);
+        }
+        if let Some(master) = &self.master {
+            master.post(peak);
         }
         self.pos = to;
         n
@@ -883,6 +917,28 @@ mod tests {
         let full = render(&project, &audio, 0);
         assert!((full.last().unwrap()[0] - 0.5).abs() < 0.001);
         assert_eq!(project, original);
+    }
+
+    #[test]
+    fn live_meter_taps_are_transparent_and_respect_monitoring() {
+        let (mut project, audio) = project_with_music(0., 0);
+        let mut monitored = Mix::new(&project, &audio, S / 2, None);
+        let mut levels = monitored.meters();
+        let mut samples = vec![[0.; 2]; BLOCK];
+        let count = nice_assert_no_alloc::assert_no_alloc(|| monitored.next_block(&mut samples));
+        levels.refresh();
+        assert_eq!(&samples[..count], &render(&project, &audio, S / 2)[..count]);
+        assert_eq!(levels.master.current, [0.5, 0.5]);
+        let music = project.tracks[2].id;
+        let mut solo = Mix::new(&project, &audio, S / 2, Some(music));
+        assert_eq!(solo.meters().tracks.len(), 1);
+        project.tracks[2].muted = true;
+        let mut muted = Mix::new(&project, &audio, S / 2, Some(music));
+        let mut levels = muted.meters();
+        muted.next_block(&mut samples);
+        levels.refresh();
+        assert_eq!(levels.master.current, [0., 0.]);
+        assert!(levels.tracks.is_empty());
     }
 
     #[test]

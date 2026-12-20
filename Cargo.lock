@@ -1111,6 +1111,7 @@ dependencies = [
  "iced",
  "iced_runtime",
  "image",
+ "nice-assert-no-alloc",
  "reqwest",
  "rfd",
  "rodio",

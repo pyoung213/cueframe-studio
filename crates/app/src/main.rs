@@ -29,6 +29,7 @@ mod layout;
 mod library;
 mod mcp;
 mod media;
+mod meters;
 mod mixer;
 mod narration;
 mod new_voice;
@@ -175,6 +176,7 @@ struct Speaker {
 }
 
 struct Playing {
+    levels: meters::Levels,
     clock: mixer::Clock,
     from: Micros,
 }
@@ -423,6 +425,9 @@ enum Message {
     AcceptDraft(Uuid),
     DiscardDraft(Uuid),
     Take(take::Message),
+    ResetPeaks,
+    ShowAnalysis,
+    Finding(u64),
     CheckSound,
     ToggleStory,
     ResizeStart(layout::Side),
@@ -876,7 +881,8 @@ impl Studio {
                 self.playhead = self.step_target(forward);
             }
             Message::Frame => {
-                if let Some(playing) = &self.playing {
+                if let Some(playing) = &mut self.playing {
+                    playing.levels.refresh();
                     self.playhead = playing.clock.now(playing.from);
                     let end = self
                         .preview_until
@@ -1168,6 +1174,20 @@ impl Studio {
             Message::Key(event) => return self.key(&event),
             Message::Dismiss => self.notice = None,
             Message::Take(message) => self.take_message(message),
+            Message::ResetPeaks => {
+                if let Some(playing) = &mut self.playing {
+                    playing.levels.reset();
+                }
+            }
+            Message::ShowAnalysis => {
+                if self.delivery.is_none() {
+                    self.delivery = Some(delivery::Scope::Mix);
+                }
+                if !self.checking_sound {
+                    return self.handle(Message::CheckSound);
+                }
+            }
+            Message::Finding(time) => self.seek_finding(time),
             Message::CheckSound => {
                 let request = self.delivery_request();
                 self.checking_sound = true;
@@ -4142,7 +4162,7 @@ impl Studio {
         if self.playhead >= self.shown().duration_us() {
             self.playhead = 0;
         }
-        let mix = mixer::Mix::monitor(
+        let mut mix = mixer::Mix::monitor(
             self.shown(),
             &self.audio,
             self.playhead,
@@ -4156,9 +4176,14 @@ impl Studio {
         speaker.preview = None;
         let player = rodio::Player::connect_new(speaker.sink.mixer());
         let clock = mixer::Clock::default();
+        let levels = mix.meters();
         player.append(mixer::Playback::new(mix, clock.clone()));
         speaker.timeline = Some(player);
-        self.playing = Some(Playing { clock, from });
+        self.playing = Some(Playing {
+            levels,
+            clock,
+            from,
+        });
     }
 
     fn stop(&mut self) {
@@ -4496,7 +4521,7 @@ impl Studio {
         .into()
     }
 
-    fn lane_switches<'a>(&self, track: &cueframe_core::Track) -> Element<'a, Message> {
+    fn lane_switches<'a>(&'a self, track: &cueframe_core::Track) -> Element<'a, Message> {
         let switch = |label: &'static str, tip: &'static str, active, accent, action| {
             iced::widget::tooltip(
                 button(text(label).size(11).font(style::BOLD).center())
@@ -4513,7 +4538,7 @@ impl Studio {
         };
         Element::from(
             row![
-                Space::new().width(23),
+                Space::new().width(3),
                 switch(
                     "M",
                     "Mute track",
@@ -4529,9 +4554,7 @@ impl Studio {
                     Message::Solo(track.id)
                 ),
                 Space::new().width(Length::Fill),
-                text(format!("{:+.1} dB", track.gain_db))
-                    .size(11)
-                    .color(style::MUTED)
+                self.meter(Some(track.id))
             ]
             .spacing(5)
             .align_y(Alignment::Center),
@@ -4718,6 +4741,7 @@ impl Studio {
             )
             .padding([5, 10]),
             Space::new().width(Length::Fill),
+            self.meter(None),
         ]
         .align_y(Alignment::Center)
         .spacing(style::GAP);
@@ -5552,7 +5576,16 @@ impl Studio {
     fn sound_check_view(&self) -> Element<'_, Message> {
         let mut panel = column![
             row![
-                text("Sound check").size(14).font(style::BOLD),
+                text(format!(
+                    "Check · {}",
+                    self.delivery_request()
+                        .scope
+                        .track()
+                        .and_then(|id| self.shown().track(id).ok())
+                        .map_or("Full mix", |track| &track.name)
+                ))
+                .size(13)
+                .font(style::BOLD),
                 Space::new().width(Length::Fill),
                 button(
                     text(if self.checking_sound {
@@ -5591,7 +5624,7 @@ impl Studio {
                             times.push(
                                 button(text(style::time(span.start_us)).size(12))
                                     .style(style::ghost)
-                                    .on_press(Message::Seek(span.start_us)),
+                                    .on_press(Message::Finding(span.start_us)),
                             )
                         },
                     );

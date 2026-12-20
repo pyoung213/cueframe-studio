@@ -31,6 +31,8 @@ zbus = "5.19"
 rustix = { version = "1.1", features = ["process"] }
 
 [dev-dependencies]
+# The DSP test allocator catches allocations inside metered playback.
+nice-assert-no-alloc = "1.0"
 # Drive real pointer events through the widget tree without a desktop window.
 iced_runtime = "0.14"
 # Saves and reads the visual suite's pictures; already built as part of iced.
