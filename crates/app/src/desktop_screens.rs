@@ -133,6 +133,17 @@ fn track_at(desk: &Desk, index: usize) -> uuid::Uuid {
     desk.studio.session.project().tracks[index].id
 }
 
+/// A saved sound being heard on the track whose rack is open.
+fn open_saved_chains(desk: &mut Desk) {
+    desk.apply(vec![
+        Message::Device(devices::Action::Open(None)),
+        Message::Chains(chains::Action::Open),
+        Message::Chains(chains::Action::Name("Close mic".into())),
+        Message::Chains(chains::Action::Save),
+    ]);
+    desk.click("Close mic");
+}
+
 /// Air bent on the first line from its knob, with the rack following the curve.
 fn knob_automation() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
@@ -270,6 +281,8 @@ fn the_editor_looks_as_reviewed() {
         mixing.apply(vec![Message::Device(devices::Action::Open(Some(stage)))]);
         check(name, &mut mixing, 1.0);
     }
+    open_saved_chains(&mut mixing);
+    check("saved-chains", &mut mixing, 1.0);
     let mut desk = knob_automation();
     check("knob-automation", &mut desk, 1.0);
     let mut desk = crossfaded();

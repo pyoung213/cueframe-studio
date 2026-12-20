@@ -24,6 +24,8 @@ pub struct Rack {
     pub open: Option<Stage>,
     pub band: usize,
     pub typed: Option<(crate::devices::Field, String)>,
+    /// The saved chains, while they are open.
+    pub chains: Option<crate::chains::Shelf>,
 }
 
 impl Studio {
@@ -112,7 +114,7 @@ impl Studio {
         {
             return None;
         }
-        if let Some(device) = self.device_view(track) {
+        if let Some(device) = self.chains_view(track).or_else(|| self.device_view(track)) {
             return Some(
                 container(device)
                     .width(Length::Fill)
@@ -129,6 +131,7 @@ impl Studio {
             button(text(if dry { "Hear effects" } else { "Compare dry" }).size(11))
                 .style(style::chip(dry))
                 .on_press(Message::Rack(Action::Dry(id))),
+            crate::chains::opener(),
             crate::icon::Icon::Close.tool("Close rack", Message::TrackEditor(None))
         ]
         .spacing(6)

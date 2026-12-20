@@ -144,6 +144,11 @@ pub enum Command {
     ApplyBrand {
         style: crate::brand::BrandStyle,
     },
+    /// Gives a sound track a saved chain's rack and voice knobs.
+    ApplyChain {
+        track: Uuid,
+        chain: Box<crate::chains::SavedChain>,
+    },
     /// Dips a music track under audible dialogue by `duck_db`; `None` turns it off.
     Ducking {
         track: Uuid,
@@ -608,6 +613,7 @@ impl Project {
                 self.set_transition(scene, transition)
             }
             Command::ApplyBrand { style } => self.apply_brand(&style),
+            Command::ApplyChain { track, chain } => self.apply_chain(track, *chain),
             _ => unreachable!("only presentation settings reach here"),
         }
     }
@@ -711,7 +717,8 @@ impl Project {
             | Command::TrackEffects { .. }
             | Command::Ducking { .. }
             | Command::SceneTransition { .. }
-            | Command::ApplyBrand { .. }) => self.set_presentation(command)?,
+            | Command::ApplyBrand { .. }
+            | Command::ApplyChain { .. }) => self.set_presentation(command)?,
             Command::ReplaceClip {
                 track,
                 clip,

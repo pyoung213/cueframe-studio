@@ -6,6 +6,7 @@ mod audition;
 mod burn;
 mod candidates;
 mod capture;
+mod chains;
 mod clip_menu;
 mod compose;
 mod cuts;
@@ -450,6 +451,7 @@ enum Message {
     TrackDucking(Uuid, Option<f32>),
     Rack(rack::Action),
     Device(devices::Action),
+    Chains(chains::Action),
     Solo(Uuid),
     TrackEditor(Option<Uuid>),
     HeaderPress(Uuid),
@@ -808,9 +810,9 @@ impl Studio {
         self.follow_loop();
         self.tidy_group();
         if rack_target != self.track_editor {
-            let dry = self.rack.dry.is_some();
+            let monitored = chains::monitors(&self.rack);
             self.rack = rack::Rack::default();
-            if dry {
+            if monitored {
                 self.restart();
             }
         }
@@ -1056,6 +1058,7 @@ impl Studio {
             Message::TrackEffects(track, effects) => self.set_effects(track, effects),
             Message::Rack(action) => self.rack_action(action),
             Message::Device(action) => self.device_action(action),
+            Message::Chains(action) => self.chain_action(action),
             Message::Mute(track) => {
                 if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
@@ -1869,6 +1872,17 @@ impl Studio {
         if matches!(key.as_ref(), Key::Named(Named::Escape))
             && (std::mem::take(&mut self.drag_dropped) || self.menu.take().is_some())
         {
+            return Task::none();
+        }
+        if matches!(key.as_ref(), Key::Named(Named::Escape))
+            && self.palette.is_none()
+            && let Some(shelf) = &self.rack.chains
+        {
+            self.chain_action(if shelf.previews() {
+                chains::Action::Cancel
+            } else {
+                chains::Action::Close
+            });
             return Task::none();
         }
         if matches!(key.as_ref(), Key::Named(Named::Escape))
@@ -4522,7 +4536,7 @@ impl Studio {
             self.playhead = start;
         }
         let mut mix = mixer::Mix::monitor(
-            self.shown(),
+            &self.heard(),
             &self.audio,
             self.playhead,
             self.solo,

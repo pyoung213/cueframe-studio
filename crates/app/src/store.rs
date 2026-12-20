@@ -4,6 +4,7 @@
 //! open and so never rewritten.
 
 use crate::media::{self, Pcm};
+use cueframe_core::chains::SavedChain;
 use cueframe_core::{Asset, AssetKind, Project};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -135,6 +136,86 @@ fn styles_in(dir: &Path) -> Vec<cueframe_core::brand::BrandStyle> {
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
     found
+}
+
+/// Saved effect chains, shared by every project: `<projects folder>/chains/<id>.json`.
+fn chains_dir() -> PathBuf {
+    root().join("chains")
+}
+
+/// A file in the chains folder: the chain, or why it can't be used.
+pub struct ChainFile {
+    pub file: PathBuf,
+    pub chain: Result<SavedChain, String>,
+}
+
+pub fn read_chain(file: &Path) -> Result<SavedChain, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("Could not read the chain: {e}."))?;
+    SavedChain::from_json(&bytes)
+}
+
+/// Every saved chain by name, then the files that can't be used.
+pub fn chains() -> Vec<ChainFile> {
+    chains_in(&chains_dir())
+}
+
+fn chains_in(dir: &Path) -> Vec<ChainFile> {
+    let mut found: Vec<ChainFile> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|file| file.extension().is_some_and(|e| e == "json"))
+        .map(|file| ChainFile {
+            chain: read_chain(&file),
+            file,
+        })
+        .collect();
+    found.sort_by_key(|saved| {
+        let name = saved.chain.as_ref().ok().map(|c| c.name.to_lowercase());
+        (name.is_none(), name, saved.file.clone())
+    });
+    found
+}
+
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// Saves a chain under a name no other chain has. `over` is the chain's own file when it is
+/// being renamed.
+pub fn save_chain(chain: &SavedChain, over: Option<&Path>) -> Result<(), String> {
+    save_chain_in(&chains_dir(), chain, over)
+}
+
+fn save_chain_in(dir: &Path, chain: &SavedChain, over: Option<&Path>) -> Result<(), String> {
+    chain.validate().map_err(|e| e.to_string())?;
+    let taken = chains_in(dir).into_iter().any(|saved| {
+        Some(saved.file.as_path()) != over
+            && saved.chain.is_ok_and(|c| same_name(&c.name, &chain.name))
+    });
+    if taken {
+        return Err(format!(
+            "There is already a chain named “{}”. Choose another name.",
+            chain.name
+        ));
+    }
+    let failed = |e: std::io::Error| format!("Could not save the chain: {e}");
+    std::fs::create_dir_all(dir).map_err(failed)?;
+    let file = over.map_or_else(
+        || dir.join(format!("{}.json", Uuid::new_v4().simple())),
+        Path::to_path_buf,
+    );
+    let json = serde_json::to_vec_pretty(chain).map_err(|e| e.to_string())?;
+    let temp = file.with_extension("json.tmp");
+    std::fs::write(&temp, json)
+        .and_then(|()| std::fs::rename(&temp, &file))
+        .map_err(failed)
+}
+
+/// Takes a chain off the list. Projects that used it keep their own copy of its settings.
+pub fn remove_chain(file: &Path) -> Result<(), String> {
+    std::fs::remove_file(file).map_err(|e| format!("Could not remove the chain: {e}"))
 }
 
 /// Alternate cuts live beside the main cut in `cuts/<id>.json` and share its `media` folder.
@@ -778,6 +859,44 @@ mod tests {
         );
         assert!(!media_dir(&dir).join("b.wav").exists());
         assert_eq!(cuts(&dir).len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn chains_keep_one_name_each_and_unreadable_files_say_why() {
+        let dir = std::env::temp_dir().join(format!("cueframe-chains-{}", Uuid::new_v4()));
+        let project = Project::new("Sounds");
+        let ryan = SavedChain::of(&project.tracks[1], "Ryan").unwrap();
+        save_chain_in(&dir, &ryan, None).unwrap();
+        let again = SavedChain {
+            name: " ryan ".into(),
+            ..ryan.clone()
+        };
+        let error = save_chain_in(&dir, &again, None).unwrap_err();
+        assert!(error.contains("already"), "{error}");
+        std::fs::write(dir.join("new.json"), r#"{"version":99,"name":"Later"}"#).unwrap();
+        std::fs::write(dir.join("bad.json"), "{").unwrap();
+
+        let saved = chains_in(&dir);
+        assert_eq!(saved.len(), 3);
+        assert_eq!(saved[0].chain, Ok(ryan.clone()));
+        assert!(saved[1].chain.as_ref().is_err());
+        let newer = saved[2].chain.as_ref().unwrap_err();
+        assert!(newer.contains("newer version"), "{newer}");
+
+        // A rename may keep its own name's spelling, but not take another's.
+        let own = saved[0].file.clone();
+        save_chain_in(&dir, &again, Some(&own)).unwrap();
+        assert_eq!(read_chain(&own), Ok(again.clone()));
+        let other = SavedChain {
+            name: "Sol".into(),
+            ..ryan
+        };
+        save_chain_in(&dir, &other, None).unwrap();
+        assert!(save_chain_in(&dir, &other, Some(&own)).is_err());
+        assert_eq!(read_chain(&own), Ok(again));
+        remove_chain(&own).unwrap();
+        assert_eq!(chains_in(&dir).len(), 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

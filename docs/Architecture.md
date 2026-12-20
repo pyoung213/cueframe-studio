@@ -990,6 +990,15 @@ value) to the running mix over a bounded channel; `Chain::tune` moves there over
 with filters, envelopes and delays intact and nothing allocated. Changing which devices run, or
 their order, needs a new chain, so playback restarts at the playhead on release.
 
+**Saved chains.** `core/chains.rs` has `SavedChain`: a version, a name, the rack's `Effects` and, from
+a voice track, the active tone and de-esser amount. Level, ducking, curves, media and speakers stay
+out. `store.rs` keeps each in `<projects folder>/chains/<id>.json`, refuses a name already in use and
+lists a file it can't read with the reason. The version is checked before the devices, so a newer
+chain is refused rather than half read; raise `chains::VERSION` when a device or setting is added.
+Trying one (`chains.rs` in the app) plays `Project::with_chain`, a copy, so canceling has nothing to
+restore. `Command::ApplyChain` copies the settings into the project in one step and never links back
+to the file. It leaves clip curves as they are, and a chain with voice knobs only fits voice tracks.
+
 Preset order and bypass are independent. Absent bypass lists preserve older projects. Rack edits preflight a chain before the session command. Monitor comparison omits the selected track’s de-esser, tone and preset while retaining level and ducking. Offline delivery always uses stored settings.
 
 Live playback attaches one preallocated stereo peak tap per audible lane and one before the master clamp. The mixer posts per-block maxima through relaxed atomics. The UI drains them at 20 Hz and clears the display when playback ends. Offline renders omit the taps.

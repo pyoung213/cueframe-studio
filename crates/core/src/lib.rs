@@ -15,6 +15,7 @@ pub use direct::Suggested;
 mod fit;
 pub use fit::FitPlan;
 mod cast;
+pub mod chains;
 pub mod changes;
 mod command;
 pub mod devices;
