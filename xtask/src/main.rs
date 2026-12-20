@@ -31,6 +31,16 @@ enum Task {
         about = "Rust format check, clippy, and the Cueframe crates' tests; --all adds the dsp parity suite"
     )]
     Check(check::CheckArgs),
+    #[command(
+        about = "Draw the editor without a window and compare it with the saved pictures (macOS)"
+    )]
+    Screens {
+        #[arg(
+            long,
+            help = "Save what is drawn now as the pictures to compare with, after reviewing it"
+        )]
+        accept: bool,
+    },
     #[command(about = "Every Rust test and the voice engine's Cueframe tests")]
     Test,
     #[command(
@@ -77,6 +87,7 @@ fn main() -> Result<()> {
             run(uvicorn)
         }
         Task::Check(args) => check::check(&args),
+        Task::Screens { accept } => screens(accept),
         Task::Test => test(),
         Task::Licenses => licenses::licenses(),
         Task::SttCheck { model } => stt::check(model),
@@ -128,6 +139,26 @@ pub fn build_cli() -> Result<()> {
         "cargo",
         &["build", "--quiet", "--package", "cueframe-cli"],
     ))
+}
+
+fn screens(accept: bool) -> Result<()> {
+    let mut draw = command(
+        "cargo",
+        &[
+            "test",
+            "--quiet",
+            "--package",
+            "cueframe-studio",
+            "desktop_screens",
+            "--",
+            "--ignored",
+            "--nocapture",
+        ],
+    );
+    if accept {
+        draw.env("CUEFRAME_SCREENS", "accept");
+    }
+    run(draw)
 }
 
 fn test() -> Result<()> {

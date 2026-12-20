@@ -1110,6 +1110,7 @@ dependencies = [
  "hound",
  "iced",
  "iced_runtime",
+ "image",
  "reqwest",
  "rfd",
  "rodio",

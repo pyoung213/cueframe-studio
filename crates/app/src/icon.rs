@@ -1,6 +1,6 @@
 use crate::{Message, style};
 use iced::widget::canvas::{Frame, Geometry, Path, Stroke};
-use iced::widget::{button, canvas, text, tooltip};
+use iced::widget::{button, canvas, container, text, tooltip};
 use iced::{Color, Element, Point, Rectangle, Renderer, Size, Theme, mouse};
 
 #[derive(Clone, Copy)]
@@ -186,11 +186,12 @@ impl Icon {
         } else {
             style::TEXT
         });
+        let button = button(icon)
+            .padding(7)
+            .style(if play { style::primary } else { style::ghost })
+            .on_press_maybe(action);
         tooltip(
-            button(icon)
-                .padding(7)
-                .style(if play { style::primary } else { style::ghost })
-                .on_press_maybe(action),
+            container(button).id(label),
             text(label).size(12),
             tooltip::Position::Top,
         )

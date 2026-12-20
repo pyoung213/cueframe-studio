@@ -3,6 +3,9 @@
 //! drawer (Media or Narration) takes the story panel's place, since the person asked for
 //! it; each drawer has the width its content needs.
 
+/// The smallest window Studio supports; every control stays reachable from here up.
+pub const SMALLEST: iced::Size = iced::Size::new(900.0, 650.0);
+
 pub const MEDIA: f32 = 460.0;
 
 pub const NARRATION: f32 = 720.0;

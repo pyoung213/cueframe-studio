@@ -1,0 +1,190 @@
+//! The editor drawn in memory and compared with pictures people reviewed, saved in
+//! `crates/app/screens`. Run with `cargo x screens`; `--accept` saves new pictures. Areas are
+//! averaged before comparing, so a glyph's edges may shift but a missing control may not.
+
+use super::*;
+use desk::{Desk, S, dress, finished_cut};
+use iced::Size;
+
+/// Side of the squares whose average colours are compared, in pixels.
+const BLOCK: u32 = 16;
+/// The most an average may move, out of 255.
+const TOLERANCE: f32 = 9.0;
+/// How many squares may move further. The smallest button covers more than this.
+const STRAY: usize = 2;
+
+struct Picture {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+fn average(picture: &Picture, left: u32, top: u32) -> [f32; 3] {
+    let mut sum = [0.0_f32; 3];
+    let mut count = 0.0_f32;
+    for y in top..(top + BLOCK).min(picture.height) {
+        for x in left..(left + BLOCK).min(picture.width) {
+            let at = ((y * picture.width + x) * 4) as usize;
+            for (sum, value) in sum.iter_mut().zip(&picture.rgba[at..at + 3]) {
+                *sum += f32::from(*value);
+            }
+            count += 1.0;
+        }
+    }
+    sum.map(|sum| sum / count.max(1.0))
+}
+
+/// The squares that differ, by their top-left corner.
+fn differences(now: &Picture, before: &Picture) -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    for top in (0..now.height).step_by(BLOCK as usize) {
+        for left in (0..now.width).step_by(BLOCK as usize) {
+            let (a, b) = (average(now, left, top), average(before, left, top));
+            if a.iter().zip(b).any(|(a, b)| (a - b).abs() > TOLERANCE) {
+                found.push((left, top));
+            }
+        }
+    }
+    found
+}
+
+fn save(path: &std::path::Path, picture: &Picture) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    ::image::save_buffer(
+        path,
+        &picture.rgba,
+        picture.width,
+        picture.height,
+        ::image::ColorType::Rgba8,
+    )
+    .unwrap();
+}
+
+/// Marks each differing square with a red outline.
+fn marked(picture: &Picture, blocks: &[(u32, u32)]) -> Picture {
+    let mut rgba = picture.rgba.clone();
+    for &(left, top) in blocks {
+        for step in 0..BLOCK {
+            for (x, y) in [
+                (left + step, top),
+                (left + step, top + BLOCK - 1),
+                (left, top + step),
+                (left + BLOCK - 1, top + step),
+            ] {
+                if x < picture.width && y < picture.height {
+                    let at = ((y * picture.width + x) * 4) as usize;
+                    rgba[at..at + 4].copy_from_slice(&[255, 40, 40, 255]);
+                }
+            }
+        }
+    }
+    Picture { rgba, ..*picture }
+}
+
+fn compare(name: &str, desk: &mut Desk, scale: f32) -> Result<(), String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (width, height, rgba) = desk.picture(scale);
+    let now = Picture {
+        width,
+        height,
+        rgba,
+    };
+    let first = now.rgba[..4].to_vec();
+    if now.rgba.chunks(4).all(|pixel| pixel == first) {
+        return Err(format!("{name}: nothing was drawn"));
+    }
+    let failed = root.join("../../target/screens");
+    if !cfg!(target_os = "macos") {
+        // Fonts differ too much between systems to share pictures; drawing is still checked.
+        save(&failed.join(format!("{name}.png")), &now);
+        println!("{name}: SKIPPED comparing, the saved pictures are from macOS");
+        return Ok(());
+    }
+    let saved = root.join("screens").join(format!("{name}.png"));
+    if std::env::var("CUEFRAME_SCREENS").is_ok_and(|mode| mode == "accept") {
+        save(&saved, &now);
+        println!("{name}: saved");
+        return Ok(());
+    }
+    let before = ::image::open(&saved)
+        .map_err(|error| format!("{name}: no saved picture to compare with: {error}"))?
+        .into_rgba8();
+    let before = Picture {
+        width: before.width(),
+        height: before.height(),
+        rgba: before.into_raw(),
+    };
+    if (before.width, before.height) != (width, height) {
+        return Err(format!("{name}: the picture changed size"));
+    }
+    let moved = differences(&now, &before);
+    if moved.len() <= STRAY {
+        println!("{name}: matches");
+        return Ok(());
+    }
+    save(&failed.join(format!("{name}.png")), &marked(&now, &moved));
+    Err(format!(
+        "{name}: {} areas changed; see target/screens/{name}.png",
+        moved.len()
+    ))
+}
+
+#[test]
+#[ignore = "slow; run with cargo x screens"]
+fn the_editor_looks_as_reviewed() {
+    let laptop = Size::new(1280.0, 800.0);
+    let mut problems = Vec::new();
+    let mut check = |name: &str, desk: &mut Desk, scale| {
+        dress(desk);
+        problems.extend(compare(name, desk, scale).err());
+    };
+
+    check(
+        "empty",
+        &mut Desk::new(Project::new("Untitled project"), laptop),
+        1.0,
+    );
+
+    let mut desk = Desk::new(finished_cut(), laptop);
+    check("editor", &mut desk, 1.0);
+    let line = desk.lane_point(1, 14 * S, 30.0);
+    desk.click_at(line);
+    check("selected-line", &mut desk, 1.0);
+    desk.click("Automation");
+    check("automation-2x", &mut desk, 2.0);
+
+    let mut desk = Desk::new(finished_cut(), laptop);
+    desk.click("Media");
+    check("media", &mut desk, 1.0);
+    desk.click("Narration");
+    check("narration", &mut desk, 1.0);
+
+    let mut desk = Desk::new(finished_cut(), layout::SMALLEST);
+    desk.studio.notice = Some("The voice engine did not answer.".into());
+    check("smallest", &mut desk, 1.0);
+
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_missing_button_is_a_difference_and_a_softer_edge_is_not() {
+    let plain = Picture {
+        width: 160,
+        height: 96,
+        rgba: [24, 27, 33, 255].repeat(160 * 96),
+    };
+    let draw = |left: u32, edge: u8| {
+        let mut rgba = plain.rgba.clone();
+        for y in 20..50 {
+            for x in left..left + 60 {
+                let value = if x == left { edge } else { 200 };
+                let at = ((y * 160 + x) * 4) as usize;
+                rgba[at..at + 3].fill(value);
+            }
+        }
+        Picture { rgba, ..plain }
+    };
+    let button = draw(40, 200);
+    assert!(differences(&draw(40, 120), &button).len() <= STRAY);
+    assert!(differences(&plain, &button).len() > STRAY);
+}

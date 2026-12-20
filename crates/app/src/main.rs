@@ -8,6 +8,12 @@ mod capture;
 mod compose;
 mod cuts;
 mod delivery;
+#[cfg(test)]
+mod desk;
+#[cfg(test)]
+mod desktop_screens;
+#[cfg(test)]
+mod desktop_tests;
 mod dialogue;
 #[cfg(test)]
 mod editor_tests;
@@ -91,6 +97,7 @@ fn main() -> iced::Result {
         .subscription(Studio::subscription)
         .window(iced::window::Settings {
             size: iced::Size::new(1440.0, 900.0),
+            min_size: Some(layout::SMALLEST),
             exit_on_close_request: false,
             // Windows and Linux show it on the window and taskbar; macOS takes the bundle's icon.
             icon: iced::window::icon::from_file_data(ICON, None).ok(),
@@ -196,6 +203,18 @@ fn always_heard(event: &keyboard::Event) -> bool {
     };
     matches!(key.as_ref(), Key::Named(Named::Escape))
         || (matches!(key.as_ref(), Key::Character("k")) && modifiers.command())
+}
+
+/// A key press Studio acts on: one no text field took, or one always heard.
+fn heard(event: iced::Event, status: iced::event::Status) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(event @ keyboard::Event::KeyPressed { .. })
+            if status == iced::event::Status::Ignored || always_heard(&event) =>
+        {
+            Some(Message::Key(event))
+        }
+        _ => None,
+    }
 }
 
 /// What the preview shows: the composed shot and the caption burned over it.
@@ -559,14 +578,7 @@ impl Studio {
             window::close_requests().map(|_| Message::Close),
             window::resize_events().map(|(_, size)| Message::Resized(size.width)),
             // Escape and the palette shortcut work even while a text field has focus.
-            iced::event::listen_with(|event, status, _| match event {
-                iced::Event::Keyboard(event @ keyboard::Event::KeyPressed { .. })
-                    if status == iced::event::Status::Ignored || always_heard(&event) =>
-                {
-                    Some(Message::Key(event))
-                }
-                _ => None,
-            }),
+            iced::event::listen_with(|event, status, _| heard(event, status)),
             self.voices.subscription().map(Message::Voices),
             Subscription::run(mcp::listen).map(Message::Agent),
         ];
@@ -4506,6 +4518,7 @@ impl Studio {
         let headers = iced::widget::mouse_area(headers).on_exit(Message::HeaderOver(None));
         let lanes =
             Element::from(canvas(program).width(width).height(height)).map(Message::Timeline);
+        let lanes = container(lanes).id("timeline");
         let timeline = row![
             container(headers).width(178).style(|_| container::Style {
                 background: Some(style::LINE.into()),

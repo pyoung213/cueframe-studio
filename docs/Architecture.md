@@ -649,6 +649,16 @@ segment recalculates its bend for the visible interval. Custom and preset mixes 
 separate tone curves and knobs. Switching modes swaps only the four tone curves.
 Loading a schema 25 preset parks its previously bypassed custom automation.
 
+## Desktop checks
+
+`desk.rs` (tests only) runs the real Studio view through iced's software renderer at a chosen
+window size, with no window, microphone, network or project files. It finds a control by its label,
+or an icon button by its tooltip, and accepts it only when the window, panel or scrolled area
+does not cut it off. Clicks, drags and keys are ordinary events, and messages go through
+`Studio::update`. `desktop_tests.rs` covers the smallest supported window (900 × 650,
+`layout::SMALLEST`), 1280 × 800 and 1440 × 900 in every `cargo x check`. `cargo x screens` compares
+pictures. A missing renderer or font fails the checks.
+
 ## Timeline commands
 
 Studio sends typed `Command` values to `Project::apply`. JSON callers deserialize the same

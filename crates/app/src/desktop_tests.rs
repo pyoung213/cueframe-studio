@@ -1,0 +1,196 @@
+//! The editor at desktop and laptop sizes: every important control is drawn whole and answers
+//! a real click, and pointer edits do what they show. Run with `cargo x check`.
+
+use super::*;
+use desk::{Desk, S, dress, finished_cut};
+use iced::keyboard::key::Named;
+use iced::{Point, Size};
+
+const SIZES: [Size; 3] = [
+    layout::SMALLEST,
+    Size::new(1280.0, 800.0),
+    Size::new(1440.0, 900.0),
+];
+
+fn long_name() -> engine::Profile {
+    engine::Profile {
+        id: "test".into(),
+        name: "Long narrator name ".repeat(8),
+        language: "en".into(),
+        voice_type: "preset".into(),
+        preset_voice_id: None,
+    }
+}
+
+fn clip_starts(desk: &Desk, track: usize) -> Vec<Micros> {
+    let track = &desk.studio.session.project().tracks[track];
+    track.clips.iter().map(|c| c.start_us).collect()
+}
+
+/// Every state the editor is checked in, at one size.
+fn states(size: Size) -> Vec<(&'static str, Desk)> {
+    let mut noticed = Desk::new(finished_cut(), size);
+    noticed.studio.notice =
+        Some("The voice engine did not answer. Check that nothing else uses its port.".repeat(3));
+    let mut working = Desk::new(finished_cut(), size);
+    working.studio.exporting = true;
+    let mut long = finished_cut();
+    long.title = "A very long project title that keeps going ".repeat(4);
+    vec![
+        ("empty", Desk::new(Project::new("Untitled project"), size)),
+        ("finished", Desk::new(finished_cut(), size)),
+        ("long title", Desk::new(long, size)),
+        ("notice", noticed),
+        ("exporting", working),
+    ]
+}
+
+#[test]
+fn main_controls_are_whole_at_every_supported_size() {
+    for size in SIZES {
+        for (state, mut desk) in states(size) {
+            for name in [
+                "Editor",
+                "Voices",
+                "Media",
+                "Narration",
+                "Settings",
+                "Story",
+                "Record",
+                "Play",
+                "Go to start",
+                "Zoom in",
+                "Zoom out",
+                "Add track",
+            ] {
+                desk.find(name)
+                    .unwrap_or_else(|problem| panic!("{state} at {size:?}: {problem}"));
+            }
+            assert!(matches!(desk.asks("Play")[..], [Message::PlayPause]));
+            assert!(
+                matches!(
+                    desk.asks("Settings")[..],
+                    [Message::Page(Page::Settings(_))]
+                ),
+                "{state}"
+            );
+            desk.click("Media");
+            assert!(
+                matches!(desk.asks("Import…")[..], [Message::Import]),
+                "{state} at {size:?}"
+            );
+            desk.click("Narration");
+            desk.studio.voices.profiles = vec![long_name()];
+            let pick = narration::Message::PickVoice(long_name());
+            desk.apply(vec![Message::Narration(pick)]);
+            desk.click("Direct");
+            desk.at("Write");
+        }
+    }
+}
+
+#[test]
+fn a_clipped_control_fails_even_though_its_label_exists() {
+    // Far narrower than supported: the label is still in the tree, but not on the screen.
+    let mut desk = Desk::new(finished_cut(), Size::new(380.0, 650.0));
+    assert!(desk.survey().iter().any(|found| found.name == "Zoom in"));
+    let problem = desk.find("Zoom in").unwrap_err();
+    assert!(problem.contains("is cut off"), "{problem}");
+    assert!(desk.find("Nothing called this").is_err());
+}
+
+#[test]
+fn split_drag_and_undo_with_the_pointer() {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let line = desk.lane_point(1, 14 * S, 30.0);
+    desk.click_at(line);
+    let selected = desk.studio.selected.expect("a click selects the clip");
+    let ruler = Point::new(desk.lane_point(1, 14 * S + S / 2, 0.0).x, line.y);
+    let top = desk.at("Add track").center().y;
+    desk.click_at(Point::new(ruler.x, top));
+    assert_eq!(desk.studio.playhead, 14 * S + S / 2);
+    desk.click("Split at playhead · S");
+    let cut = desk.studio.session.project().clone();
+    assert_eq!(clip_starts(&desk, 1), [S, 7 * S, 13 * S, 14 * S + S / 2]);
+
+    let from = desk.lane_point(1, 16 * S, 30.0);
+    desk.drag(
+        from,
+        &[
+            from + iced::Vector::new(20.0, 0.0),
+            from + iced::Vector::new(80.0, 0.0),
+        ],
+    );
+    assert_eq!(clip_starts(&desk, 1), [S, 7 * S, 13 * S, 16 * S + S / 2]);
+    desk.click("Undo");
+    assert_eq!(desk.studio.session.project(), &cut);
+    desk.click("Undo");
+    assert_eq!(clip_starts(&desk, 1), [S, 7 * S, 13 * S]);
+    assert_eq!(selected.track, desk.studio.session.project().tracks[1].id);
+}
+
+#[test]
+fn a_track_is_renamed_in_place_and_typing_never_edits_the_cut() {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let clip = desk.lane_point(2, 5 * S, 30.0);
+    desk.click_at(clip);
+    let before = desk.studio.session.project().tracks[2].clips.clone();
+    let name = desk.at("Music").center();
+    desk.double_click(name);
+    assert_eq!(desk.focused().as_deref(), Some("track-name"));
+    desk.typed("sea s");
+    desk.key(Named::Enter);
+    let track = &desk.studio.session.project().tracks[2];
+    assert_eq!(track.name, "sea s");
+    assert_eq!(track.clips, before, "typing S in a name must not split");
+}
+
+#[test]
+fn a_fade_is_pulled_in_and_bent() {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let music = desk.lane_point(2, 5 * S, 40.0);
+    desk.click_at(music);
+    desk.click("Automation");
+    let expanded = 29.0;
+    let end = desk.lane_point(2, 18 * S, expanded);
+    let pulled = desk.lane_point(2, 16 * S + S / 5, expanded);
+    desk.drag(end, &[end - iced::Vector::new(20.0, 0.0), pulled]);
+    let fade = |desk: &Desk| {
+        let track = &desk.studio.session.project().tracks[2];
+        track.clips[0].visible_curve(Parameter::Volume, 1.0)
+    };
+    let curve = fade(&desk);
+    assert_eq!(curve.len(), 3, "{curve:?}");
+    assert!(curve[1].source_us.abs_diff(16 * S + S / 5) < 30_000);
+    let (start, finish) = (curve[1].level, curve[2].level);
+    assert!(start > 0.99 && finish == 0.0);
+    let height = timeline::LANE_H + 76.0 - 41.0;
+    let middle = desk.lane_point(2, 17 * S + S / 10, expanded + height / 2.0);
+    desk.drag(middle, &[middle - iced::Vector::new(0.0, 12.0)]);
+    let bent = fade(&desk);
+    assert_eq!(bent.len(), 3, "bending adds no points: {bent:?}");
+    assert!(bent[1].bend != 0.0);
+    desk.click("Undo");
+    assert_eq!(fade(&desk), curve);
+
+    // Option-drag bends from anywhere along the segment.
+    desk.hold(iced::keyboard::Modifiers::ALT);
+    let off = desk.lane_point(2, 17 * S + S / 2, expanded + height / 4.0);
+    desk.drag(off, &[off + iced::Vector::new(0.0, 12.0)]);
+    let bent = fade(&desk);
+    assert!(bent.len() == 3 && bent[1].bend != 0.0, "{bent:?}");
+}
+
+#[test]
+fn the_inspector_and_expanded_automation_leave_the_timeline_in_reach() {
+    for size in SIZES {
+        let mut desk = Desk::new(finished_cut(), size);
+        dress(&mut desk);
+        let voice = desk.lane_point(1, 2 * S, 30.0);
+        desk.click_at(voice);
+        desk.click("Automation");
+        desk.at("Done");
+        desk.lane_point(1, 2 * S, 100.0);
+        desk.at("Play");
+    }
+}
