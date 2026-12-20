@@ -111,10 +111,10 @@ fn bad_chain_files_name_the_problem() {
         "{err}"
     );
 
-    spec["schema_version"] = 2.into();
+    spec["schema_version"] = 3.into();
     assert_eq!(
         ChainSpec::from_json(&serde_json::to_vec(&spec).unwrap()),
-        Err(ChainError::UnsupportedSchema(2))
+        Err(ChainError::UnsupportedSchema(3))
     );
     assert!(matches!(
         ChainSpec::from_json(
@@ -273,6 +273,7 @@ fn every_preset_in_every_order_builds_and_keeps_speech_under_its_ceiling() {
         for order in &orders {
             let effects = Effects {
                 bypassed: Vec::new(),
+                devices: cueframe_core::devices::Devices::default(),
                 preset,
                 order: order.clone(),
             };
@@ -288,12 +289,14 @@ fn every_preset_in_every_order_builds_and_keeps_speech_under_its_ceiling() {
     }
     let twice = Effects {
         bypassed: Vec::new(),
+        devices: cueframe_core::devices::Devices::default(),
         preset: Preset::Clean,
         order: vec![Stage::Limiter, Stage::Limiter],
     };
     assert!(crate::tone::preset_chain(&twice).is_err());
     let none = Effects {
         bypassed: Vec::new(),
+        devices: cueframe_core::devices::Devices::default(),
         preset: Preset::Clean,
         order: vec![],
     };

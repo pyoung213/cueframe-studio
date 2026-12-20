@@ -29,10 +29,14 @@ impl Peak {
 pub struct Meter {
     pub peak: Arc<Peak>,
     pub current: [f32; 2],
+    /// How far the rack's compressor and limiter turn the sound down, in dB.
+    pub reduced: Arc<Peak>,
+    pub reduction: [f32; 2],
     held: f32,
 }
 impl Meter {
     fn refresh(&mut self) {
+        self.reduction = self.reduced.read();
         self.current = self.peak.read();
         self.held = self.held.max(self.current[0]).max(self.current[1]);
     }
@@ -45,6 +49,11 @@ pub struct Levels {
     refreshed: Option<Instant>,
 }
 impl Levels {
+    pub fn track(&self, id: Uuid) -> Option<&Meter> {
+        let (_, meter) = self.tracks.iter().find(|(track, _)| *track == id)?;
+        Some(meter)
+    }
+
     pub fn refresh(&mut self) {
         if self
             .refreshed
@@ -78,12 +87,7 @@ fn db(value: f32) -> String {
 impl Studio {
     pub fn meter(&self, id: Option<Uuid>) -> Element<'_, Message> {
         let meter = self.playing.as_ref().and_then(|playing| match id {
-            Some(id) => playing
-                .levels
-                .tracks
-                .iter()
-                .find(|(track, _)| *track == id)
-                .map(|(_, meter)| meter),
+            Some(id) => playing.levels.track(id),
             None => Some(&playing.levels.master),
         });
         let [left, right] = meter.map_or([0., 0.], |meter| meter.current);

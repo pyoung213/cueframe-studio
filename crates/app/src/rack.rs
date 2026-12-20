@@ -20,6 +20,10 @@ pub struct Rack {
     pub dry: Option<Uuid>,
     pub dragging: Option<(Stage, Stage)>,
     focused: Option<Stage>,
+    /// The device whose settings are shown, its chosen EQ band and a value being typed.
+    pub open: Option<Stage>,
+    pub band: usize,
+    pub typed: Option<(crate::devices::Field, String)>,
 }
 
 impl Studio {
@@ -108,6 +112,15 @@ impl Studio {
         {
             return None;
         }
+        if let Some(device) = self.device_view(track) {
+            return Some(
+                container(device)
+                    .width(Length::Fill)
+                    .padding([8, 14])
+                    .style(style::panel)
+                    .into(),
+            );
+        }
         let dry = self.rack.dry == Some(id);
         let header = row![
             text(style::fit(&track.name, 145., 14.))
@@ -147,7 +160,7 @@ impl Studio {
         let rack = row![
             channel,
             container(controls).width(320),
-            container(stages).width(420)
+            container(stages).width(560)
         ]
         .spacing(18)
         .align_y(Alignment::Center);
@@ -184,17 +197,39 @@ impl Studio {
             .on_press(Message::Rack(Action::Grab(stage)));
             let mut toggled = effects.clone();
             toggled.toggle(stage);
-            let toggle = button(text(if enabled { "On" } else { "Bypassed" }).size(11))
+            let state = match (enabled, effects.order.contains(&stage)) {
+                (true, _) => "On",
+                (false, true) => "Bypassed",
+                (false, false) => "Off",
+            };
+            let toggle = button(text(state).size(11))
                 .style(style::chip(enabled))
                 .on_press(Message::TrackEffects(id, Some(toggled)));
-            let panel = container(column![title, toggle].spacing(4).align_x(Alignment::Center))
-                .padding(5)
-                .width(100)
-                .style(if highlighted {
-                    style::panel
+            let edit = button(
+                text(if effects.edited(stage) {
+                    "Edit •"
                 } else {
-                    style::card
-                });
+                    "Edit"
+                })
+                .size(11),
+            )
+            .style(style::nav(false))
+            .on_press(Message::Device(crate::devices::Action::Open(Some(stage))));
+            let buttons = row![toggle]
+                .push(crate::devices::editable(stage).then_some(edit))
+                .spacing(2);
+            let panel = container(
+                column![title, buttons]
+                    .spacing(4)
+                    .align_x(Alignment::Center),
+            )
+            .padding(5)
+            .width(108)
+            .style(if highlighted {
+                style::panel
+            } else {
+                style::card
+            });
             devices = devices.push(
                 mouse_area(panel)
                     .on_enter(Message::Rack(Action::Hover(stage)))

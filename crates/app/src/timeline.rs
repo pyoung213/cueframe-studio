@@ -234,7 +234,7 @@ struct GainDrag {
 const FINE: f32 = 0.1;
 /// Two presses this close together are a double-click. Tests press as fast as a busy machine
 /// allows, which can be slower than a hand.
-const TWICE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 300 });
+pub const TWICE: Duration = Duration::from_millis(if cfg!(test) { 10_000 } else { 300 });
 /// How near the line a click must be to add a point on it.
 const ON_LINE_PX: f32 = 8.0;
 

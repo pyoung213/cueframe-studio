@@ -54,7 +54,7 @@ impl Clock {
     }
 }
 
-fn gain(db: f32) -> f32 {
+pub fn gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
 
@@ -198,9 +198,9 @@ impl ClipMix {
 }
 
 #[derive(Clone, Copy, Default)]
-struct VoiceControls {
-    tone: Tone,
-    de_ess: f32,
+pub struct VoiceControls {
+    pub tone: Tone,
+    pub de_ess: f32,
 }
 
 impl VoiceControls {
@@ -221,10 +221,14 @@ impl VoiceControls {
 struct TrackMix {
     id: Uuid,
     meter: Option<Arc<crate::meters::Peak>>,
+    reduced: Option<Arc<crate::meters::Peak>>,
+    takes: crate::live::Takes,
     defaults: VoiceControls,
     automate_tone: bool,
     deesser: Option<cueframe_audio::deesser::DeEsser>,
     gain: f32,
+    /// The level it is moving to.
+    gain_to: f32,
     tone_chain: Option<Chain>,
     preset: Option<Chain>,
     clips: Vec<ClipMix>,
@@ -288,6 +292,16 @@ impl TrackMix {
             for (now, next) in slot.iter_mut().zip(other) {
                 *now += (next - *now) * part;
             }
+        }
+    }
+
+    /// Moves the level towards where it was set, over about 10 ms.
+    fn glide(&mut self) {
+        let gap = self.gain_to - self.gain;
+        if gap.abs() < 1e-5 {
+            self.gain = self.gain_to;
+        } else {
+            self.gain += gap * 0.005;
         }
     }
 
@@ -410,6 +424,7 @@ pub struct Mix {
     pos: u64,
     end: u64,
     looped: Option<Seam>,
+    changes: Option<std::sync::mpsc::Receiver<crate::live::Change>>,
     scratch: Vec<Frame>,
     controls: Vec<VoiceControls>,
 }
@@ -457,6 +472,8 @@ impl Mix {
                 TrackMix {
                     id: track.id,
                     meter: None,
+                    reduced: None,
+                    takes: crate::live::Takes::new(track),
                     defaults: VoiceControls {
                         tone: track.active_tone(),
                         de_ess: track.de_ess,
@@ -471,6 +488,7 @@ impl Mix {
                                     .any(|clip| clip.curves.contains_key(&Parameter::DeEss)))))
                     .then(|| cueframe_audio::deesser::DeEsser::new(RATE as f32, track.de_ess)),
                     gain: gain(track.gain_db),
+                    gain_to: gain(track.gain_db),
                     tone_chain: if wet {
                         tone_chain(track, automate_tone)
                     } else {
@@ -501,6 +519,7 @@ impl Mix {
             pos: to_frames(from_us),
             end,
             looped: None,
+            changes: None,
             scratch: vec![[0.0; 2]; BLOCK],
             controls: vec![VoiceControls::default(); BLOCK],
         }
@@ -519,14 +538,50 @@ impl Mix {
         for lane in &mut self.tracks {
             let meter = crate::meters::Meter::default();
             lane.meter = Some(meter.peak.clone());
+            lane.reduced = Some(meter.reduced.clone());
             levels.tracks.push((lane.id, meter));
         }
         levels
     }
 
+    /// Lets settings change while it plays.
+    pub fn live(&mut self) -> crate::live::Live {
+        let ducks = self.tracks.iter().any(|track| !track.duck.is_empty());
+        let takes = self.tracks.iter().map(|track| {
+            let mut takes = track.takes.clone();
+            takes.gain = !(ducks && track.keys);
+            takes.tone = track.tone_chain.is_some();
+            takes.de_ess = track.deesser.is_some();
+            takes
+        });
+        let (live, changes) = crate::live::Live::new(takes.collect());
+        self.changes = Some(changes);
+        live
+    }
+
+    fn take_changes(&mut self) {
+        let Some(changes) = &self.changes else {
+            return;
+        };
+        while let Ok(change) = changes.try_recv() {
+            let Some(track) = self.tracks.iter_mut().find(|t| t.id == change.track) else {
+                continue;
+            };
+            track.gain_to = change.gain;
+            track.defaults = change.voice;
+            if let Some(chain) = &mut track.tone_chain {
+                chain.set_voice_tone(&change.voice.tone);
+            }
+            if let (Some(chain), Some(devices)) = (&mut track.preset, change.devices) {
+                chain.tune(devices);
+            }
+        }
+    }
+
     /// Fills the start of `out` with the next frames and says how many; 0 at the end.
     #[allow(clippy::many_single_char_names)]
     pub fn next_block(&mut self, out: &mut [Frame]) -> usize {
+        self.take_changes();
         if let Some(seam) = self.looped.filter(|seam| self.pos >= seam.end) {
             self.pos = seam.start;
         }
@@ -578,6 +633,9 @@ impl Mix {
             }
             if let Some(preset) = &mut track.preset {
                 preset.process(scratch);
+                if let Some(reduced) = &track.reduced {
+                    reduced.post(preset.reduction_db());
+                }
             }
             if !track.duck.is_empty() {
                 for (i, frame) in scratch.iter_mut().enumerate() {
@@ -592,6 +650,7 @@ impl Mix {
             }
             let mut peak = [0_f32; 2];
             for (o, s) in out.iter_mut().zip(scratch.iter()) {
+                track.glide();
                 for channel in 0..2 {
                     let value = s[channel] * track.gain;
                     o[channel] += value;
@@ -1062,6 +1121,61 @@ mod tests {
         );
         assert_eq!(render(&project, &audio, 3 * S / 4)[0], [0.5, 0.25]);
         assert_eq!(render(&project, &audio, 5 * S / 4)[0], [0.25, 0.5]);
+    }
+
+    #[test]
+    fn settings_changed_while_playing_settle_to_the_exported_sound() {
+        use cueframe_core::{Effects, Preset, devices::Utility};
+        let mut project = Project::new("Live");
+        let voice = project.tracks[1].id;
+        let asset = Uuid::new_v4();
+        project
+            .insert_clip(voice, Media::Audio, Clip::new(asset, 0, 0, 4 * S))
+            .unwrap();
+        project.tracks[1].effects = Some(Effects::new(Preset::Podcast));
+        let step = std::f32::consts::TAU * 330.0 / RATE as f32;
+        let sound = (0..RATE * 4).map(|i| [0.2 * (i as f32 * step).sin(); 2]);
+        let audio = HashMap::from([(asset, Arc::new(Pcm::new(sound.collect())))]);
+        let mut mix = Mix::new(&project, &audio, 0, None);
+        let live = mix.live();
+        let mut block = vec![[0.0; 2]; BLOCK];
+        let mut heard = Vec::new();
+        let mut play = |mix: &mut Mix, until: usize| {
+            while heard.len() < until {
+                let n = mix.next_block(&mut block);
+                assert!(n > 0);
+                heard.extend_from_slice(&block[..n]);
+            }
+        };
+        play(&mut mix, RATE as usize);
+        let lane = &mut project.tracks[1];
+        lane.gain_db = -6.0;
+        let effects = lane.effects.as_mut().unwrap();
+        let mut equalizer = effects.equalizer();
+        equalizer.bands[2].gain_db = 9.0;
+        effects.devices.equalizer = Some(equalizer);
+        assert!(live.send(lane));
+        play(&mut mix, RATE as usize * 3);
+        // A device the running mix does not have needs a new one, as does a neutral tone chain.
+        let effects = project.tracks[1].effects.as_mut().unwrap();
+        effects.toggle(cueframe_core::Stage::Utility);
+        effects.devices.utility = Some(Utility {
+            width: 0.0,
+            ..Utility::NEUTRAL
+        });
+        assert!(!live.send(&project.tracks[1]));
+        project.tracks[1].effects.as_mut().unwrap().devices.utility = None;
+
+        let jump = heard.windows(2).map(|pair| (pair[1][0] - pair[0][0]).abs());
+        assert!(jump.fold(0.0, f32::max) < 0.05, "no click");
+        let exported = render(&project, &audio, 0);
+        let end = heard.len();
+        let power = |frames: &[Frame]| frames.iter().map(|f| f[0] * f[0]).sum::<f32>();
+        let (live, export) = (
+            power(&heard[end - RATE as usize..]),
+            power(&exported[end - RATE as usize..end]),
+        );
+        assert!((live / export - 1.0).abs() < 0.01, "{live} {export}");
     }
 
     #[test]

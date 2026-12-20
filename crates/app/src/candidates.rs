@@ -281,6 +281,7 @@ impl Studio {
         speaker.timeline = Some(player);
         self.playing = Some(crate::Playing {
             levels,
+            live: None,
             clock,
             from,
             looped: None,

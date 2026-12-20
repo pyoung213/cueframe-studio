@@ -218,7 +218,7 @@ Narration starts with one line. Choose a voice, write the line, generate and lis
 
 In Media, filter by type or search by name. Preview leaves the playhead alone. Drag the poster or name onto an empty compatible lane. Enter in Search adds the first match to Music or Video. Dropping files from Finder imports them into the library only.
 
-Select an audio track header or Track mix to open the lower rack. Compare dry affects monitoring only. Drag device titles or select one and use Alt+Left/Right. Bypass preserves the slot and its settings.
+Select an audio track header or Track mix to open the lower rack. Compare dry affects monitoring only. Drag device titles or select one and use Alt+Left/Right. Bypass preserves the slot and its settings. **Edit** opens a device in the rack: the EQ draws its response, with bands to drag, double-click to add and right-click to remove; the compressor, limiter and utility have knobs. Every value can also be typed, and each change is one undo step. The compressor and limiter show how far they turn the sound down while playing. **Reset to** the preset puts one device back; choosing another preset puts all of them back.
 
 Track and master meters show live stereo peaks. Hover for held dBFS and click the bars to reset clipping. Click the master dBFS value to analyze loudness in LUFS and seek to findings. A mix finding selects the loudest estimated contributing clip at that instant.
 

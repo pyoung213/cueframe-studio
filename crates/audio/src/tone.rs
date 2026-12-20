@@ -1,7 +1,7 @@
 //! Turns a track's simple tone knobs into the processing chain that runs behind them.
 
 use crate::{BandSpec, CHAIN_SCHEMA_VERSION, ChainError, ChainSpec, Detection, Effect, Shape};
-use cueframe_core::{Effects, Preset, Stage, Tone};
+use cueframe_core::{Effects, Stage, Tone};
 
 struct VoiceSettings {
     shelves: [f32; 4],
@@ -126,87 +126,54 @@ pub fn voice_chain(tone: &Tone) -> Result<ChainSpec, ChainError> {
     Ok(spec)
 }
 
-/// The chain for a track's advanced preset: its stages in the track's order. Settings come only
-/// from the preset, so every preset in every order validates.
+/// The chain for a track's rack: its devices in the track's order, at the preset's settings or
+/// the track's own.
 pub fn preset_chain(effects: &Effects) -> Result<ChainSpec, ChainError> {
     effects.validate().map_err(|e| ChainError::Invalid {
         slot: None,
         message: e.to_string(),
     })?;
-    let band = |shape, frequency_hz, gain_db, q| BandSpec {
-        shape,
-        frequency_hz,
-        gain_db,
-        q,
-        stages: 1,
-    };
-    let low_cut = |frequency_hz| BandSpec {
-        stages: 2,
-        ..band(
-            Shape::LowCut,
-            frequency_hz,
-            0.0,
-            std::f32::consts::FRAC_1_SQRT_2,
-        )
-    };
-    let compressor = |threshold_db, ratio, makeup_db| Effect::Compressor {
-        threshold_db,
-        ratio,
-        knee_db: 6.0,
-        attack_ms: 8.0,
-        release_ms: 120.0,
-        detection: Detection::Rms,
-        makeup_db,
-    };
-    let (bands, squeeze) = match effects.preset {
-        Preset::Clean => (
-            vec![
-                low_cut(80.0),
-                band(Shape::Bell, 300.0, -2.5, 1.0),
-                band(Shape::Bell, 4_000.0, 2.0, 0.9),
-                band(Shape::HighShelf, 10_000.0, 1.5, 0.7),
-            ],
-            compressor(-20.0, 3.0, 4.0),
-        ),
-        Preset::Podcast => (
-            vec![
-                low_cut(70.0),
-                band(Shape::LowShelf, 160.0, 2.5, 0.7),
-                band(Shape::Bell, 350.0, -2.0, 1.0),
-                band(Shape::Bell, 3_000.0, 1.5, 0.9),
-            ],
-            compressor(-24.0, 4.0, 6.0),
-        ),
-        Preset::Broadcast => (
-            vec![
-                low_cut(100.0),
-                band(Shape::Bell, 250.0, -3.0, 1.0),
-                band(Shape::Bell, 3_200.0, 3.0, 0.8),
-                band(Shape::HighShelf, 9_000.0, 2.5, 0.7),
-            ],
-            compressor(-28.0, 6.0, 9.0),
-        ),
-        Preset::MusicBed => (
-            vec![low_cut(40.0), band(Shape::HighShelf, 8_000.0, -1.5, 0.7)],
-            compressor(-18.0, 2.0, 2.0),
-        ),
-    };
     let slots = effects
         .order
         .iter()
         .filter(|stage| effects.enabled(**stage))
         .map(|stage| match stage {
             Stage::Cleanup => Effect::Cleanup { dc_block: true },
-            Stage::Equalizer => Effect::Equalizer {
-                bands: bands.clone(),
-                output_db: 0.0,
-            },
-            Stage::Compressor => squeeze.clone(),
-            Stage::Limiter => Effect::Limiter {
-                ceiling_db: -1.0,
-                input_db: 0.0,
-                release_ms: 80.0,
-            },
+            Stage::Equalizer => {
+                let equalizer = effects.equalizer();
+                Effect::Equalizer {
+                    bands: equalizer.bands.iter().map(band).collect(),
+                    output_db: equalizer.output_db,
+                }
+            }
+            Stage::Compressor => {
+                let value = effects.compressor();
+                Effect::Compressor {
+                    threshold_db: value.threshold_db,
+                    ratio: value.ratio,
+                    knee_db: value.knee_db,
+                    attack_ms: value.attack_ms,
+                    release_ms: value.release_ms,
+                    detection: Detection::Rms,
+                    makeup_db: value.makeup_db,
+                }
+            }
+            Stage::Limiter => {
+                let value = effects.limiter();
+                Effect::Limiter {
+                    ceiling_db: value.ceiling_db,
+                    input_db: value.input_db,
+                    release_ms: value.release_ms,
+                }
+            }
+            Stage::Utility => {
+                let value = effects.utility();
+                Effect::Utility {
+                    gain_db: value.gain_db,
+                    pan: value.pan,
+                    width: value.width,
+                }
+            }
         })
         .collect();
     let spec = ChainSpec {
@@ -217,4 +184,35 @@ pub fn preset_chain(effects: &Effects) -> Result<ChainSpec, ChainError> {
     };
     spec.validate()?;
     Ok(spec)
+}
+
+fn band(band: &cueframe_core::devices::Band) -> BandSpec {
+    use cueframe_core::devices::Shape as Core;
+    BandSpec {
+        shape: match band.shape {
+            Core::LowCut => Shape::LowCut,
+            Core::LowShelf => Shape::LowShelf,
+            Core::Bell => Shape::Bell,
+            Core::Notch => Shape::Notch,
+            Core::HighShelf => Shape::HighShelf,
+            Core::HighCut => Shape::HighCut,
+        },
+        frequency_hz: band.frequency_hz,
+        gain_db: band.gain_db,
+        q: band.q,
+        stages: usize::from(band.stages),
+    }
+}
+
+/// The level an EQ adds at each frequency, as it is heard at this sample rate.
+pub fn response(
+    equalizer: &cueframe_core::devices::Equalizer,
+    frequencies_hz: &[f32],
+    rate: f32,
+) -> Vec<f32> {
+    let bands: Vec<_> = equalizer.bands.iter().map(band).collect();
+    let curve = dsp::equalizer::Curve::new(&crate::band_table(&bands), rate);
+    let each = frequencies_hz.iter();
+    each.map(|hz| curve.db_at(*hz) + equalizer.output_db)
+        .collect()
 }

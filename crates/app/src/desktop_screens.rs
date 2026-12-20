@@ -263,6 +263,13 @@ fn the_editor_looks_as_reviewed() {
     desk.hover(line + iced::Vector::new(440.0, 0.0));
     check("copying-clips", &mut desk, 1.0);
 
+    for (name, stage) in [
+        ("device-eq", cueframe_core::Stage::Equalizer),
+        ("device-compressor", cueframe_core::Stage::Compressor),
+    ] {
+        mixing.apply(vec![Message::Device(devices::Action::Open(Some(stage)))]);
+        check(name, &mut mixing, 1.0);
+    }
     let mut desk = knob_automation();
     check("knob-automation", &mut desk, 1.0);
     let mut desk = crossfaded();

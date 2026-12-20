@@ -12,8 +12,12 @@ pub mod deesser;
 pub mod duck;
 pub mod pitch;
 pub mod tone;
+mod tuning;
 
-pub const CHAIN_SCHEMA_VERSION: u32 = 1;
+pub use tuning::Tuning;
+
+/// Version 2 added the utility effect.
+pub const CHAIN_SCHEMA_VERSION: u32 = 2;
 pub const MAX_SLOTS: usize = 16;
 pub type Frame = [f32; 2];
 
@@ -125,6 +129,19 @@ pub enum Effect {
         input_db: f32,
         release_ms: f32,
     },
+    /// Width, then balance, then gain.
+    Utility {
+        #[serde(default)]
+        gain_db: f32,
+        #[serde(default)]
+        pan: f32,
+        #[serde(default = "unity")]
+        width: f32,
+    },
+}
+
+fn unity() -> f32 {
+    1.0
 }
 
 impl ChainSpec {
@@ -142,11 +159,12 @@ impl ChainSpec {
         }
         let header: Header =
             serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
-        if header.schema_version != CHAIN_SCHEMA_VERSION {
+        if !(1..=CHAIN_SCHEMA_VERSION).contains(&header.schema_version) {
             return Err(ChainError::UnsupportedSchema(header.schema_version));
         }
-        let spec: Self =
+        let mut spec: Self =
             serde_json::from_slice(bytes).map_err(|e| ChainError::Json(e.to_string()))?;
+        spec.schema_version = CHAIN_SCHEMA_VERSION;
         spec.validate()?;
         Ok(spec)
     }
@@ -234,6 +252,18 @@ impl Effect {
                     Err("Limiter settings are out of range.")
                 }
             }
+            Self::Utility {
+                gain_db,
+                pan,
+                width,
+            } => {
+                if within(gain_db, -24.0, 24.0) && within(pan, -1.0, 1.0) && within(width, 0.0, 2.0)
+                {
+                    Ok(())
+                } else {
+                    Err("Utility settings are out of range.")
+                }
+            }
         }
     }
 }
@@ -247,6 +277,49 @@ enum Stage {
     ),
     Compressor(Box<compressor::Compressor>, compressor::Controls),
     Limiter(Box<limiter::Limiter>, limiter::Controls),
+    Utility(Balance),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Balance {
+    gain: f32,
+    pan: f32,
+    width: f32,
+}
+
+impl Balance {
+    fn process(self, [left, right]: Frame) -> Frame {
+        let (mid, side) = (
+            f32::midpoint(left, right),
+            (left - right) / 2.0 * self.width,
+        );
+        [
+            (mid + side) * (1.0 - self.pan.max(0.0)) * self.gain,
+            (mid - side) * (1.0 + self.pan.min(0.0)) * self.gain,
+        ]
+    }
+}
+
+fn band_table(bands: &[BandSpec]) -> [equalizer::Band; equalizer::BANDS] {
+    let mut table = [equalizer::Band::OFF; equalizer::BANDS];
+    for (slot, band) in table.iter_mut().zip(bands) {
+        *slot = equalizer::Band {
+            enabled: true,
+            shape: match band.shape {
+                Shape::LowCut => equalizer::Shape::LowCut,
+                Shape::LowShelf => equalizer::Shape::LowShelf,
+                Shape::Bell => equalizer::Shape::Bell,
+                Shape::Notch => equalizer::Shape::Notch,
+                Shape::HighShelf => equalizer::Shape::HighShelf,
+                Shape::HighCut => equalizer::Shape::HighCut,
+            },
+            frequency_hz: band.frequency_hz,
+            gain_db: band.gain_db,
+            q: band.q,
+            stages: band.stages,
+        };
+    }
+    table
 }
 
 impl Stage {
@@ -266,24 +339,7 @@ impl Stage {
                 ref bands,
                 output_db,
             } => {
-                let mut table = [equalizer::Band::OFF; equalizer::BANDS];
-                for (slot, band) in table.iter_mut().zip(bands) {
-                    *slot = equalizer::Band {
-                        enabled: true,
-                        shape: match band.shape {
-                            Shape::LowCut => equalizer::Shape::LowCut,
-                            Shape::LowShelf => equalizer::Shape::LowShelf,
-                            Shape::Bell => equalizer::Shape::Bell,
-                            Shape::Notch => equalizer::Shape::Notch,
-                            Shape::HighShelf => equalizer::Shape::HighShelf,
-                            Shape::HighCut => equalizer::Shape::HighCut,
-                        },
-                        frequency_hz: band.frequency_hz,
-                        gain_db: band.gain_db,
-                        q: band.q,
-                        stages: band.stages,
-                    };
-                }
+                let table = band_table(bands);
                 let gain = 10f32.powf(output_db / 20.0);
                 Self::Equalizer(
                     Box::new(equalizer::Equalizer::new(&table, sample_rate_hz)?),
@@ -333,6 +389,15 @@ impl Stage {
                     controls,
                 )
             }
+            Effect::Utility {
+                gain_db,
+                pan,
+                width,
+            } => Self::Utility(Balance {
+                gain: 10f32.powf(gain_db / 20.0),
+                pan,
+                width,
+            }),
         })
     }
 
@@ -342,6 +407,7 @@ impl Stage {
             Self::Equalizer(dsp, bands, gain) => dsp.process(frame, bands, *gain),
             Self::Compressor(dsp, controls) => dsp.process(frame, *controls),
             Self::Limiter(dsp, controls) => dsp.process(frame, *controls),
+            Self::Utility(balance) => balance.process(frame),
         }
     }
 
@@ -356,6 +422,8 @@ impl Stage {
 /// A running effect chain at one sample rate.
 pub struct Chain {
     stages: Vec<Stage>,
+    /// Settings it is moving to.
+    target: Option<Tuning>,
 }
 
 impl Chain {
@@ -378,7 +446,10 @@ impl Chain {
                 })
             })
             .collect::<Result<_, _>>()?;
-        Ok(Self { stages })
+        Ok(Self {
+            stages,
+            target: None,
+        })
     }
 
     /// Delay the chain adds, in samples. Offline renders remove it.
@@ -388,11 +459,14 @@ impl Chain {
 
     /// Processes frames in place, keeping state between calls. Safe on the audio thread.
     pub fn process(&mut self, frames: &mut [Frame]) {
-        for frame in frames {
-            *frame = self
-                .stages
-                .iter_mut()
-                .fold(*frame, |signal, stage| stage.process(signal));
+        for piece in frames.chunks_mut(tuning::STEP) {
+            self.glide();
+            for frame in piece {
+                *frame = self
+                    .stages
+                    .iter_mut()
+                    .fold(*frame, |signal, stage| stage.process(signal));
+            }
         }
     }
 

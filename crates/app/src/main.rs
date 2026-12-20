@@ -16,6 +16,7 @@ mod desk;
 mod desktop_screens;
 #[cfg(test)]
 mod desktop_tests;
+mod devices;
 mod dialogue;
 #[cfg(test)]
 mod editor_tests;
@@ -32,6 +33,7 @@ mod knob;
 mod lanes;
 mod layout;
 mod library;
+mod live;
 mod looping;
 mod mcp;
 mod media;
@@ -185,9 +187,23 @@ enum Adjust {
     DeEss(Uuid, f32),
     TrackGain(Uuid, f32),
     Tone(Uuid, Knob, f32),
+    Effects(Uuid, cueframe_core::Effects),
     Title(String),
     Picture(cueframe_core::Picture),
     Speed(f64),
+}
+
+impl Adjust {
+    /// The track whose sound settings this changes.
+    fn sound_of(&self) -> Option<Uuid> {
+        match self {
+            Self::TrackGain(track, _)
+            | Self::DeEss(track, _)
+            | Self::Tone(track, ..)
+            | Self::Effects(track, _) => Some(*track),
+            _ => None,
+        }
+    }
 }
 
 struct Speaker {
@@ -198,6 +214,8 @@ struct Speaker {
 
 struct Playing {
     levels: meters::Levels,
+    /// Takes settings that change while it plays. A one-off preview has none.
+    live: Option<live::Live>,
     clock: mixer::Clock,
     from: Micros,
     /// The stretch it repeats.
@@ -298,6 +316,8 @@ struct Studio {
     clip_details: bool,
     timing_open: bool,
     track_editor: Option<Uuid>,
+    /// Whether every change of the gesture under way is already being heard.
+    adjusted_live: Option<bool>,
     pending_rack: Option<Uuid>,
     header_drag: Option<(Uuid, Option<Uuid>)>,
     rename: Option<(Uuid, String)>,
@@ -429,6 +449,7 @@ enum Message {
     TrackEffects(Uuid, Option<cueframe_core::Effects>),
     TrackDucking(Uuid, Option<f32>),
     Rack(rack::Action),
+    Device(devices::Action),
     Solo(Uuid),
     TrackEditor(Option<Uuid>),
     HeaderPress(Uuid),
@@ -574,6 +595,7 @@ impl Studio {
             clip_details: false,
             timing_open: false,
             track_editor: None,
+            adjusted_live: None,
             pending_rack: None,
             header_drag: None,
             rename: None,
@@ -991,10 +1013,7 @@ impl Studio {
             Message::FadeTyped(edge, typed) => self.fade_typed = Some((edge, typed)),
             Message::FadeSet(edge) => self.set_typed_fade(edge),
             Message::Crossfade(edge, change) => self.change_crossfade(edge, change),
-            Message::AdjustDone => {
-                self.session.finish_gesture();
-                self.restart();
-            }
+            Message::AdjustDone => self.finish_adjusting(),
             Message::HeaderPress(_)
             | Message::HeaderOver(_)
             | Message::OpenRack(_)
@@ -1036,6 +1055,7 @@ impl Studio {
             }
             Message::TrackEffects(track, effects) => self.set_effects(track, effects),
             Message::Rack(action) => self.rack_action(action),
+            Message::Device(action) => self.device_action(action),
             Message::Mute(track) => {
                 if let Ok(lane) = self.session.project().track(track) {
                     self.command(Command::Mute {
@@ -2520,7 +2540,9 @@ impl Studio {
         self.solo = self
             .solo
             .filter(|id| self.session.project().track(*id).is_ok());
-        self.track_editor = None;
+        self.track_editor = self
+            .track_editor
+            .filter(|id| self.session.project().track(*id).is_ok());
         self.adding_track = false;
         if self.selected.is_some_and(|s| self.clip(s).is_none()) {
             self.selected = None;
@@ -2529,6 +2551,7 @@ impl Studio {
     }
 
     fn adjust(&mut self, adjust: Adjust) {
+        let heard = adjust.sound_of();
         let command = match adjust {
             Adjust::ClipGain(gain_db) => {
                 let Some(ClipRef { track, clip }) = self.selected else {
@@ -2599,6 +2622,10 @@ impl Studio {
                 }
                 Command::Tone { track, tone }
             }
+            Adjust::Effects(track, effects) => Command::TrackEffects {
+                track,
+                effects: Some(effects),
+            },
             Adjust::Title(title) => {
                 if title.trim().is_empty() {
                     return;
@@ -2616,6 +2643,26 @@ impl Studio {
             .adjust(|project| project.apply(command).map(drop))
         {
             self.notice = Some(error.to_string());
+            return;
+        }
+        self.hear(heard);
+    }
+
+    /// Plays the new settings of the track being adjusted, if the running mix can.
+    fn hear(&mut self, track: Option<Uuid>) {
+        let live = self.playing.as_ref().and_then(|playing| {
+            let track = self.session.project().track(track?).ok()?;
+            Some(playing.live.as_ref()?.send(track))
+        });
+        self.adjusted_live = Some(self.adjusted_live.unwrap_or(true) && live == Some(true));
+    }
+
+    /// Ends a gesture as one undo step. What the running mix could not change is picked up by
+    /// starting it again here.
+    fn finish_adjusting(&mut self) {
+        self.session.finish_gesture();
+        if self.adjusted_live.take() != Some(true) {
+            self.restart();
         }
     }
 
@@ -4492,10 +4539,12 @@ impl Studio {
         let player = rodio::Player::connect_new(speaker.sink.mixer());
         let clock = mixer::Clock::default();
         let levels = mix.meters();
+        let live = Some(mix.live());
         player.append(mixer::Playback::new(mix, clock.clone()));
         speaker.timeline = Some(player);
         self.playing = Some(Playing {
             levels,
+            live,
             clock,
             from,
             looped,
@@ -7048,6 +7097,9 @@ fn sound_presets(track: &cueframe_core::Track) -> Element<'_, Message> {
             .effects
             .clone()
             .unwrap_or_else(|| Effects::new(preset));
+        if effects.preset != preset {
+            effects.devices = cueframe_core::devices::Devices::default();
+        }
         effects.preset = preset;
         choices = choices.push(
             button(text(preset.name()).size(12))

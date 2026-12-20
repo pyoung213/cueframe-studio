@@ -77,10 +77,20 @@ pub enum Stage {
     Equalizer,
     Compressor,
     Limiter,
+    /// Level, balance and width. Off until someone adds it.
+    Utility,
 }
 
 impl Stage {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::Cleanup,
+        Self::Equalizer,
+        Self::Compressor,
+        Self::Limiter,
+        Self::Utility,
+    ];
+    /// What a new preset runs.
+    const USUAL: [Self; 4] = [
         Self::Cleanup,
         Self::Equalizer,
         Self::Compressor,
@@ -93,17 +103,21 @@ impl Stage {
             Self::Equalizer => "EQ",
             Self::Compressor => "Compressor",
             Self::Limiter => "Limiter",
+            Self::Utility => "Utility",
         }
     }
 }
 
 /// A track's advanced sound: a preset whose stages run in `order`. Stages left out are off.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Effects {
     pub preset: Preset,
     pub order: Vec<Stage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bypassed: Vec<Stage>,
+    /// Settings that replace the preset's. Schema 29.
+    #[serde(default, skip_serializing_if = "crate::devices::Devices::is_default")]
+    pub devices: crate::devices::Devices,
 }
 
 impl Effects {
@@ -111,8 +125,9 @@ impl Effects {
     pub fn new(preset: Preset) -> Self {
         Self {
             preset,
-            order: Stage::ALL.to_vec(),
+            order: Stage::USUAL.to_vec(),
             bypassed: Vec::new(),
+            devices: crate::devices::Devices::default(),
         }
     }
 
@@ -163,9 +178,9 @@ impl Effects {
             .all(|(i, stage)| !self.order[..i].contains(stage));
         if self.order.is_empty() || !unique {
             return Err(EditError::Invalid(
-                "An effect chain needs one to four different stages.".into(),
+                "An effect chain needs one to five different stages.".into(),
             ));
         }
-        Ok(())
+        self.check_devices()
     }
 }
