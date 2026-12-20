@@ -276,6 +276,16 @@ fn captioning(size: Size) -> Desk {
 }
 
 /// About, with a newer build installed over the running one.
+/// A line placed, one refused, one being spoken and one behind it, with an export under way.
+fn working(size: Size) -> Desk {
+    let mut desk = Desk::new(finished_cut(), size);
+    crate::activity_tests::busy(&mut desk.studio);
+    let project = desk.studio.session.project().clone();
+    desk.studio.delivery.pretend_running(&project);
+    desk.studio.activity.open = true;
+    desk
+}
+
 fn about() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
     desk.studio.pretend_installed();
@@ -388,7 +398,7 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 13] = [
+const MADE: [Made; 15] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
@@ -396,6 +406,8 @@ const MADE: [Made; 13] = [
     ("commands", commands),
     ("projects", projects),
     ("about", about),
+    ("activity", || working(Size::new(1280.0, 800.0))),
+    ("activity-smallest", || working(layout::SMALLEST)),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),

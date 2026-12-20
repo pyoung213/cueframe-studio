@@ -1,6 +1,7 @@
 //! Narration: write the words, direct how they are performed, generate a take with a voice,
 //! and put it on the Narration track. A narration clip on the timeline opens here again.
 
+use crate::activity::{Row, Status};
 use crate::engine::{self, GenerateError, MissingModel, Profile};
 use crate::script::{self, Mark, Script};
 use crate::style;
@@ -168,6 +169,18 @@ fn take_duration(bytes: &[u8]) -> Option<f32> {
     .then_some(seconds)
 }
 
+impl Message {
+    /// Whether this says the engine stopped answering.
+    pub fn lost_engine(&self) -> bool {
+        match self {
+            Self::Queued(Err(GenerateError::Failed(error)))
+            | Self::Progress(Err(error))
+            | Self::Audio(Err(error)) => engine::gone(error),
+            _ => false,
+        }
+    }
+}
+
 impl Narration {
     /// A whole script with speakers, or one line.
     pub fn write_script(&mut self, script: bool) {
@@ -251,6 +264,46 @@ impl Narration {
             None => None,
         };
         self.check()
+    }
+
+    /// The take for the list of work, while there is something to say about it.
+    pub fn activity(&self) -> Option<Row> {
+        let what = if self.target.is_some() {
+            "Take for a clip"
+        } else {
+            "Narration take"
+        };
+        let cancel = crate::Message::Narration(Message::Cancel);
+        let row = match &self.take {
+            Take::Empty | Take::Canceled => return None,
+            Take::Queuing | Take::Generating(_) | Take::Fetching => {
+                Row::new(Status::Running, what, self.stage).offer("Cancel", cancel)
+            }
+            Take::Downloading(model) => Row::new(
+                Status::Running,
+                what,
+                format!("Downloading {}", model.display_name),
+            ),
+            Take::NeedsModel(model) => Row::new(
+                Status::Waiting,
+                what,
+                format!("Needs {} first", model.display_name),
+            ),
+            Take::Ready(_) => Row::new(Status::Ready, what, "Ready to hear and place"),
+            Take::Failed(error) => Row::new(Status::Failed, what, error)
+                .offer("Retry", crate::Message::Narration(Message::Generate)),
+        };
+        Some(row.offer("Show", crate::Message::Page(crate::Page::Narration)))
+    }
+
+    /// Cancels a generation nobody will wait for, when its project is left.
+    pub fn abandon(&self) -> Task<Message> {
+        match &self.take {
+            Take::Generating(id) => {
+                Task::perform(engine::cancel_generation(id.clone()), Message::CancelResult)
+            }
+            _ => Task::none(),
+        }
     }
 
     pub fn waiting(&self) -> bool {

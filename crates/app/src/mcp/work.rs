@@ -718,6 +718,10 @@ impl Agents {
         std::mem::take(&mut self.starts)
     }
 
+    pub fn jobs(&self) -> &crate::jobs::Jobs {
+        &self.jobs
+    }
+
     pub fn jobs_mut(&mut self) -> &mut crate::jobs::Jobs {
         &mut self.jobs
     }

@@ -3,6 +3,9 @@
 //! narration written, directed and voiced in the app by a voice engine that runs out of sight.
 
 mod about;
+mod activity;
+#[cfg(test)]
+mod activity_tests;
 mod audition;
 mod burn;
 mod candidates;
@@ -451,12 +454,15 @@ struct Studio {
     stop_words: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// On-device speech recognition: installed, or being installed.
     speech: SpeechModel,
-    words_problem: Option<String>,
+    /// The sound whose words could not be timed, and why.
+    words_problem: Option<(Uuid, String)>,
+    activity: activity::Activity,
 }
 
 #[derive(Clone, Debug)]
 enum Message {
     EngineStarted(Result<(), String>),
+    Activity(activity::Action),
     Narration(narration::Message),
     NarrationResult(Uuid, narration::Message),
     VoicePlayback,
@@ -610,7 +616,8 @@ enum Message {
     StopWords,
     InstallSpeech,
     SpeechInstalled(Result<(), String>),
-    WordsTimed(Uuid, Result<cueframe_core::align::Alignment, String>),
+    /// The opening of the project that asked, the sound, and its words.
+    WordsTimed(u64, Uuid, Result<cueframe_core::align::Alignment, String>),
     Fingerprinted(HashMap<Uuid, String>),
     SoundChecked(
         delivery::Request,
@@ -721,6 +728,7 @@ impl Studio {
             stop_words: std::sync::Arc::default(),
             speech: SpeechModel::Missing,
             words_problem: None,
+            activity: activity::Activity::default(),
         }
     }
 
@@ -754,6 +762,7 @@ impl Studio {
         if speech::installed() {
             studio.speech = SpeechModel::Installed;
         }
+        studio.recall_unfinished();
         let load = studio.load_audio();
         let words = studio.check_words();
         (
@@ -843,6 +852,12 @@ impl Studio {
                     .map(|_| Message::Delivery(delivery::Action::Tick)),
             );
         }
+        if self.activity.open && self.agents.jobs().running() {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(500))
+                    .map(|_| Message::Activity(activity::Action::Tick)),
+            );
+        }
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
         }
@@ -921,6 +936,7 @@ impl Studio {
         }
         Task::batch([
             task,
+            self.pump_lines(),
             self.refresh_frame(),
             self.refresh_thumbs(),
             self.listen(),
@@ -935,7 +951,11 @@ impl Studio {
                 self.narration.ready = true;
                 return voices::Voices::load().map(Message::Voices);
             }
-            Message::EngineStarted(Err(error)) => self.engine = EngineState::Failed(error),
+            Message::EngineStarted(Err(error)) => {
+                self.dialogue.engine_failed(&error);
+                self.engine = EngineState::Failed(error);
+            }
+            Message::Activity(action) => return self.activity_action(action),
             Message::Narration(narration::Message::Dialogue(message)) => {
                 return self.dialogue_update(message);
             }
@@ -1273,15 +1293,20 @@ impl Studio {
                 self.timing_words = Some(asset);
                 self.words_problem = None;
                 self.stop_words = std::sync::Arc::default();
+                let opened = self.session.opened();
                 let dir = self.session.dir().to_path_buf();
                 let language = self.session.project().dub.clone();
                 let timing = words::time(dir, found, script, language, self.stop_words.clone());
-                return Task::perform(timing, move |result| Message::WordsTimed(asset, result));
+                return Task::perform(timing, move |result| {
+                    Message::WordsTimed(opened, asset, result)
+                });
             }
             Message::StopWords | Message::InstallSpeech | Message::SpeechInstalled(_) => {
                 return self.speech_message(message);
             }
-            Message::WordsTimed(asset, result) => {
+            // Another project is open: these words are not its own.
+            Message::WordsTimed(opened, ..) if opened != self.session.opened() => {}
+            Message::WordsTimed(_, asset, result) => {
                 self.timing_words = None;
                 let saved = result.and_then(|alignment| {
                     let fingerprint = alignment.fingerprint.clone();
@@ -1291,7 +1316,7 @@ impl Studio {
                     self.fingerprints.insert(asset, fingerprint);
                     Ok(())
                 });
-                self.words_problem = saved.err();
+                self.words_problem = saved.err().map(|error| (asset, error));
             }
             Message::Fingerprinted(found) => self.fingerprints.extend(found),
             Message::SoundChecked(request, report) => {
@@ -1567,6 +1592,9 @@ impl Studio {
     }
 
     fn voice_update(&mut self, message: voices::Message) -> Task<Message> {
+        if let voices::Message::Profiles(Err(error)) = &message {
+            self.dialogue.engine_failed(error);
+        }
         let (task, event) = self.voices.update(message);
         let mut tasks = vec![task.map(Message::Voices)];
         match event {
@@ -1786,6 +1814,9 @@ impl Studio {
             self.stop();
         }
         self.stop_asset();
+        if page == Page::Narration {
+            self.activity.read();
+        }
         self.library.dragging = None;
         self.header_drag = None;
         self.commit_name();
@@ -1913,7 +1944,7 @@ impl Studio {
         if typing {
             return true;
         }
-        if std::mem::take(&mut self.delivery.open) {
+        if std::mem::take(&mut self.activity.open) || std::mem::take(&mut self.delivery.open) {
             return true;
         }
         if matches!(self.page, Page::Settings(_)) {
@@ -2328,7 +2359,16 @@ impl Studio {
     fn switch(&mut self, dir: PathBuf, project: Project) -> Task<Message> {
         self.stop();
         self.take = None;
+        // The engine stops speaking for the project being left; its note keeps the lines.
+        let lines = |message| Message::Narration(narration::Message::Dialogue(message));
+        let stopped = [
+            self.dialogue.stop().map(lines),
+            self.narration.abandon().map(Message::Narration),
+        ];
         self.dialogue = dialogue::Queue::default();
+        self.activity.switch();
+        self.stop_words
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.narration = narration::Narration::new();
         self.narration.ready = matches!(self.engine, EngineState::Ready);
         self.selection(Message::Deselect);
@@ -2361,7 +2401,9 @@ impl Studio {
         self.fingerprints.clear();
         self.timing_words = None;
         self.words_problem = None;
-        Task::batch([self.load_audio(), self.check_words()])
+        self.recall_unfinished();
+        let load = [self.load_audio(), self.check_words()];
+        Task::batch(stopped.into_iter().chain(load))
     }
 
     /// Decodes every sound in the library that is not loaded yet, off the UI thread.
@@ -4340,7 +4382,12 @@ impl Studio {
         }
         let generated = matches!(message, narration::Message::Audio(Ok(_)))
             && self.narration.sentence.is_none();
+        let gone = message.lost_engine();
+        let waited = self.narration.waiting();
         let (task, event) = self.narration.update(message);
+        if waited && !self.narration.waiting() {
+            self.tell_take();
+        }
         match event {
             Some(narration::Event::SaveTurn) => {
                 let narration = &mut self.narration;
@@ -4395,7 +4442,11 @@ impl Studio {
             None => {}
         }
         let request = self.narration.request;
-        task.map(move |result| Message::NarrationResult(request, result))
+        let task = task.map(move |result| Message::NarrationResult(request, result));
+        if gone {
+            return Task::batch([task, self.restart_engine()]);
+        }
+        task
     }
 
     fn dialogue_update(&mut self, message: dialogue::Message) -> Task<Message> {
@@ -4404,12 +4455,24 @@ impl Studio {
                 "Result ignored. The engine could not confirm cancellation: {error}"
             ));
         }
-        let task = self.dialogue.update(
+        // Without an engine, asking for a line also asks for the engine.
+        let asks = matches!(
             message,
-            self.session.project(),
-            &self.voices.profiles,
-            self.playhead,
+            dialogue::Message::Retry(_) | dialogue::Message::Generate
         );
+        let gone = match &message {
+            dialogue::Message::Queued(_, _, Err(engine::GenerateError::Failed(error)))
+            | dialogue::Message::Finished(_, _, Err(error)) => engine::gone(error),
+            _ => asks && matches!(self.engine, EngineState::Failed(_)),
+        };
+        let cancels = matches!(
+            message,
+            dialogue::Message::Cancel(_) | dialogue::Message::CancelAll
+        );
+        let busy = self.dialogue.busy();
+        let task = self
+            .dialogue
+            .update(message, self.session.project(), self.playhead);
         while let Some((turn, start, bytes)) = self.dialogue.next(self.session.project()) {
             let result = self.store_turn(turn, start, &bytes);
             if let Some(result) = result.transpose() {
@@ -4418,7 +4481,15 @@ impl Studio {
                 break;
             }
         }
-        task.map(|message| Message::Narration(narration::Message::Dialogue(message)))
+        self.note_lines();
+        if busy && !cancels && !self.dialogue.busy() {
+            self.tell_lines();
+        }
+        let task = task.map(|message| Message::Narration(narration::Message::Dialogue(message)));
+        if gone {
+            return Task::batch([task, self.restart_engine()]);
+        }
+        task
     }
 
     fn store_turn(
@@ -4686,12 +4757,17 @@ impl Studio {
             .into_iter()
             .flatten()
             .fold(iced::widget::stack![page], iced::widget::Stack::push);
+        let page = self
+            .activity_view()
+            .into_iter()
+            .fold(page, iced::widget::Stack::push);
         let mut body = column![self.top_bar()];
         if self.delivery.open {
             body = body.push(self.delivery_view());
         }
         body = body.extend(self.capture_view());
         body = body.push(container(page).height(Length::Fill));
+        body = body.extend(self.activity_news());
         body = body.extend(self.export_strip());
         if let Some(notice) = &self.notice {
             body = body.push(
@@ -4740,7 +4816,13 @@ impl Studio {
                 iced::widget::tooltip::Position::Bottom
             )
             .style(style::card),
-            container(self.saved_label()).width(Length::Fill),
+            container(
+                row![self.saved_label()]
+                    .extend(self.activity_button())
+                    .spacing(4)
+                    .align_y(Alignment::Center)
+            )
+            .width(Length::Fill),
             button(text("Projects").size(13).font(style::BOLD))
                 .style(style::nav(self.page == Page::Projects))
                 .on_press(Message::Page(Page::Projects)),
@@ -5761,6 +5843,11 @@ impl Studio {
                 let mut engine = column![
                     style::heading("Local voice engine"),
                     text(status),
+                    matches!(self.engine, EngineState::Failed(_)).then(|| {
+                        button(text("Start again").size(13))
+                            .style(style::ghost)
+                            .on_press(Message::Activity(activity::Action::StartEngine))
+                    }),
                     style::heading("Speech recognition")
                 ];
                 engine = match &self.speech {
@@ -6092,7 +6179,7 @@ impl Studio {
             (Some(alignment), None) => words::summary(alignment),
         };
         let mut status = column![style::label(status)];
-        if let Some(problem) = &self.words_problem {
+        if let Some((_, problem)) = self.words_problem.as_ref().filter(|(id, _)| *id == asset) {
             status = status.push(style::label(problem.as_str()));
         }
         let on_device = self.speech == SpeechModel::Installed;

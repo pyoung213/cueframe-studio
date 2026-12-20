@@ -78,6 +78,10 @@ impl Studio {
             Some("lose your latest changes")
         } else if self.take.is_some() {
             Some("lose the take you haven't placed")
+        } else if self.dialogue.waiting() {
+            Some("stop the lines still being spoken; they can be retried when you come back")
+        } else if self.narration.waiting() {
+            Some("stop the take being generated")
         } else if ends && self.delivery.running() {
             Some("stop the export")
         } else {

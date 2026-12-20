@@ -47,7 +47,7 @@ anywhere but the project list, as Space plays.
   word offsets). Generate asks the engine for a clean take; Place routes it to the chosen speaker’s lane
   with its performance, or replaces the clip it was opened from.
 - **Dialogue.** `dialogue.rs` queues saved turns against their assigned voice profiles.
-  Requests run independently. Completed WAVs wait in script order behind pending or failed
+  The engine is serial, so `Queue::pump`, run after every message, sends one line at a time; a queued line follows edits until it is sent. Completed WAVs wait in script order behind pending or failed
   lines until retry or cancellation. Each request snapshots the turn, voice and previous
   clip. A changed snapshot or superseded request cannot commit. The session stores each
   accepted take as one undo step. Failed placements remove the new WAV. Schema 22 adds an
@@ -999,6 +999,8 @@ Shared button states live in style.rs. The timeline measures title runs with the
 Story, Media, Narration and inspector widths persist locally in .panels.json outside project history. The upper workspace clamps stored dimensions to available space. The audio strip, transport and timeline are independent of the drawers.
 
 One-line and script authoring share the narration draft. Single takes resolve a speaker from the selected voice, while Script enables role overrides. Placement previews occupied lanes and keeps the original clip identity on replacement.
+
+**Activity.** `activity.rs` schedules nothing and keeps no job states: `activity_rows` reads the script queue, the take, word timing, imports, the export and `jobs.rs` each time it draws, so a row cannot outlive its work, and a finished row is shown only while its clip or file exists. `<project>/.unfinished-<cut>.json` holds the IDs of lines not yet placed and the name of a running export, never words; it is read when the cut opens, lines that did reach the timeline are dropped, and the rest are listed as interrupted. Results carry what asked for them (a request ID, or `session.opened()`), so one that comes late after a switch or a retry is ignored. Switching cancels the engine's current generation. A request the engine does not answer (60 s at most) fails its line and restarts the engine once for the rest.
 
 **Missing media.** `relink.rs` finds and puts back files, `missing.rs` is its state and view. Library files are named by asset, so putting one back under its old name mends every cut and checkpoint with no edit and no undo step. `<project>/media.json` maps each library file to its size, time and fingerprint, learned in the background after a load or import; it is a cache and safe to delete. A folder search (bounded, links not followed) relinks only the same bytes; same-named files wait for a yes. `Need::put_back` reads the whole stand-in and compares its kind and length with the recorded one and the furthest point any cut or checkpoint plays, copies it beside the library, checks the copy, then renames it. A missing linked sound is extracted again from its video; one that exists is kept. Only that asset's peaks, pictures and timings are read again.
 

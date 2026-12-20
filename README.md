@@ -212,6 +212,8 @@ Every change is saved as you make it; the word beside the title says so. If a sa
 
 Export honors mutes. Sound check follows the chosen mix while monitor solo stays independent. A line at the bottom follows the file: cancel it, or play it and show it in its folder when it is done. Canceling or failing leaves an earlier file as it was, and trying again keeps your choices. Only a WAV shows its size beforehand; a WebM is made to a quality, not a size.
 
+A word beside the project's title says how much is in progress. Click it for the list: script lines, takes, word timing, imports, exports and agents' jobs, each with Show and the Cancel, Stop or Retry that fits it. The voice engine speaks one line at a time, so later lines wait in the list and take any edits you make before their turn. When the script is spoken while you work elsewhere, a line at the bottom takes you back to it. Leaving the project or quitting stops its lines after asking; they are listed as not finished when you come back, and Generate script picks them up without repeating the ones already placed. If the voice engine stops answering, the line it had fails with a Retry, and Studio starts the engine again and carries on with the lines still waiting. If it will not start, they fail too; Retry, or **Settings → Voice engine → Start again**, tries once more.
+
 Narration reports elapsed time, playback and take length. Cancel targets a single generation. Detach stops waiting while a request or transfer is pending. Retry reuses the unchanged script and voice. A failed regeneration can restore the last good take.
 
 Hover a shortened clip title to read more. The playback controls stay in place when you select a clip. Tab and Shift+Tab move between focusable fields.

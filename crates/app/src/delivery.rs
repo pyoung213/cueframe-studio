@@ -2,9 +2,10 @@
 //! follows the file to its end. What is made comes from one [`Plan`].
 
 use super::{
-    Alignment, Element, Length, Media, Message, Project, Studio, Task, Uuid, button, container,
-    jobs, media, mixer, row, store, style, text, video,
+    Alignment, Element, Length, Media, Message, Project, Studio, Task, Uuid, activity, button,
+    container, jobs, media, mixer, row, store, style, text, video,
 };
+use crate::activity::{Row, Status};
 use crate::plan::{Captions, Choices, Format, Plan, Text};
 use cueframe_core::issues::{Check, Finding, Severity};
 use iced::widget::{column, progress_bar};
@@ -130,6 +131,41 @@ impl Delivery {
         self.percent().is_some()
     }
 
+    /// Whether a file is being made from this cut now.
+    pub fn exports_from(&self, dir: &Path, cut: Uuid) -> bool {
+        let export = self.export.as_ref().filter(|_| self.running());
+        export.is_some_and(|export| export.plan.is_from(dir, cut))
+    }
+
+    /// The export for the list of work.
+    pub fn activity(&self, dir: &Path, cut: Uuid) -> Option<Row> {
+        let export = self.export.as_ref()?;
+        let mut what = shown(&export.path);
+        if !export.plan.is_from(dir, cut) {
+            what = format!("{what} from {}", export.plan.title());
+        }
+        let send = Message::Delivery;
+        Some(match &export.state {
+            State::Running if export.progress.canceled() => {
+                Row::new(Status::Running, what, "Canceling…")
+            }
+            State::Running => {
+                let said = format!("Exporting, {}%", self.percent().unwrap_or_default());
+                Row::new(Status::Running, what, said).offer("Cancel", send(Action::Cancel))
+            }
+            State::Done => {
+                let mut row = Row::new(Status::Ready, what, "Exported");
+                row.file = Some(export.path.clone());
+                row
+            }
+            State::Canceled => Row::new(Status::Canceled, what, "Nothing was replaced")
+                .offer("Retry", send(Action::Retry)),
+            State::Failed(_, reason) => {
+                Row::new(Status::Failed, what, reason).offer("Retry", send(Action::Retry))
+            }
+        })
+    }
+
     pub fn percent(&self) -> Option<u32> {
         let export = self.export.as_ref()?;
         matches!(export.state, State::Running).then(|| (export.progress.fraction() * 100.0) as u32)
@@ -235,7 +271,7 @@ fn ask_where(plan: Arc<Plan>, folder: PathBuf, name: String) -> Task<Message> {
 }
 
 /// Hands a file to the system: opened in its usual app, or shown in its folder.
-fn hand_over(path: &Path, reveal: bool) -> Result<(), String> {
+pub fn hand_over(path: &Path, reveal: bool) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("{} is no longer there.", path.display()));
     }
@@ -267,7 +303,7 @@ fn hand_over(path: &Path, reveal: bool) -> Result<(), String> {
     command.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
-const REVEAL: &str = if cfg!(target_os = "macos") {
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
 } else {
     "Show in folder"
@@ -472,6 +508,8 @@ impl Studio {
                     Err(_) if export.progress.canceled() => State::Canceled,
                     Err((trouble, reason)) => State::Failed(trouble, reason),
                 };
+                let (dir, cut) = export.plan.home();
+                activity::note(dir, cut, |left| left.export = None);
             }
             _ if matches!(export.state, State::Running) => {}
             Action::Retry => {
@@ -540,6 +578,12 @@ impl Studio {
             self.sound_check = None;
         }
         self.delivery.replacing = None;
+        let (dir, cut) = plan.home();
+        let name = shown(&path);
+        activity::note(dir, cut, |left| left.export = Some(name));
+        if plan.is_from(self.session.dir(), self.session.project().id) {
+            self.activity.interrupted_export = None;
+        }
         let progress = Arc::new(jobs::Progress::default());
         self.delivery.export = Some(Export {
             plan: plan.clone(),

@@ -205,6 +205,11 @@ impl Plan {
         &self.project.title
     }
 
+    /// The project folder and cut this came from.
+    pub fn home(&self) -> (&Path, Uuid) {
+        (&self.dir, self.project.id)
+    }
+
     /// Whether this came from the project in `dir`, so its news is told as that project's own.
     pub fn is_from(&self, dir: &Path, project: Uuid) -> bool {
         self.dir == dir && self.project.id == project

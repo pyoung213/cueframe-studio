@@ -124,12 +124,16 @@ impl Jobs {
         self.jobs.iter().find(|job| job.id == id)
     }
 
+    pub fn running(&self) -> bool {
+        self.jobs.iter().any(|job| job.state == State::Running)
+    }
+
+    pub fn of(&self, project: Uuid) -> impl Iterator<Item = &Job> {
+        self.jobs.iter().filter(move |job| job.project == project)
+    }
+
     pub fn list(&self, project: Uuid) -> Vec<Value> {
-        self.jobs
-            .iter()
-            .filter(|job| job.project == project)
-            .map(Job::json)
-            .collect()
+        self.of(project).map(Job::json).collect()
     }
 
     /// Asks a running job to stop. It ends as canceled once its worker notices.

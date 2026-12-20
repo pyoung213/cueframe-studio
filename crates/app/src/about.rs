@@ -243,7 +243,7 @@ impl Studio {
             Some(Installed::Unusable(_)) => "not usable".into(),
         };
         format!(
-            "Cueframe Studio {} · {build}\n{} {}\nOn disk: {installed}\nProject format {SCHEMA_VERSION} · {} tracks · {clips} clips · {} media files · {} missing\nSaved: {}\nVoice engine {engine} · speech recognition {speech}\n",
+            "Cueframe Studio {} · {build}\n{} {}\nOn disk: {installed}\nProject format {SCHEMA_VERSION} · {} tracks · {clips} clips · {} media files · {} missing\nSaved: {}\nVoice engine {engine} · speech recognition {speech}\nWork: {}\n",
             env!("CARGO_PKG_VERSION"),
             std::env::consts::OS,
             std::env::consts::ARCH,
@@ -255,6 +255,7 @@ impl Studio {
             } else {
                 "no"
             },
+            self.activity_counts(),
         )
     }
 

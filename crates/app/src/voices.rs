@@ -24,7 +24,7 @@ pub struct Voices {
     pub position: std::time::Duration,
     pub duration: std::time::Duration,
     pub picking: bool,
-    loaded: bool,
+    pub loaded: bool,
     section: Option<Section>,
     menu: Option<String>,
     removing: Option<String>,

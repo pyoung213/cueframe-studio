@@ -36,12 +36,25 @@ async fn healthy(client: &reqwest::Client) -> bool {
         .is_ok_and(|r| r.status().is_success())
 }
 
+/// How an engine that cannot be reached is told apart from one that refused.
+const UNREACHABLE: &str = "The voice engine is not answering";
+
+/// Nothing here waits longer than this for an answer; generation itself is polled.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Whether the engine itself is gone, not just this request.
+pub fn gone(error: &str) -> bool {
+    error.starts_with(UNREACHABLE)
+}
+
 /// Uses an engine already on the port, or starts one and waits until it answers.
 pub async fn start() -> Result<(), String> {
     let client = reqwest::Client::new();
     if healthy(&client).await {
         return Ok(());
     }
+    // One this app started that no longer answers would keep the port.
+    stop();
     spawn()?;
     for _ in 0..240 {
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -163,7 +176,7 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Str
     let response = request
         .send()
         .await
-        .map_err(|e| format!("The voice engine is not answering: {e}"))?;
+        .map_err(|e| format!("{UNREACHABLE}: {e}"))?;
     if response.status().is_success() {
         Ok(response)
     } else {
@@ -173,7 +186,12 @@ async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, Str
 }
 
 async fn get<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
-    let response = send(reqwest::Client::new().get(format!("{BASE}{path}"))).await?;
+    let response = send(
+        reqwest::Client::new()
+            .get(format!("{BASE}{path}"))
+            .timeout(PATIENCE),
+    )
+    .await?;
     response.json().await.map_err(|e| e.to_string())
 }
 
@@ -240,9 +258,10 @@ pub async fn generate(voice: Profile, performance: Performance) -> Result<String
     let response = reqwest::Client::new()
         .post(format!("{BASE}/narration/generate"))
         .json(&body)
+        .timeout(PATIENCE)
         .send()
         .await
-        .map_err(|e| GenerateError::Failed(format!("The voice engine is not answering: {e}")))?;
+        .map_err(|e| GenerateError::Failed(format!("{UNREACHABLE}: {e}")))?;
     let status = response.status();
     let text = response.text().await.unwrap_or_default();
     if status.is_success() {
@@ -278,7 +297,12 @@ pub async fn generation(id: String) -> Result<Generation, String> {
 }
 
 pub async fn audio(id: String) -> Result<Vec<u8>, String> {
-    let response = send(reqwest::Client::new().get(format!("{BASE}/audio/{id}"))).await?;
+    let response = send(
+        reqwest::Client::new()
+            .get(format!("{BASE}/audio/{id}"))
+            .timeout(PATIENCE),
+    )
+    .await?;
     Ok(response.bytes().await.map_err(|e| e.to_string())?.to_vec())
 }
 
@@ -573,9 +597,13 @@ pub async fn rename_voice(id: String, name: String) -> Result<Profile, String> {
 }
 
 pub async fn cancel_generation(id: String) -> Result<(), String> {
-    send(reqwest::Client::new().post(format!("{BASE}/generate/{id}/cancel")))
-        .await
-        .map(drop)
+    send(
+        reqwest::Client::new()
+            .post(format!("{BASE}/generate/{id}/cancel"))
+            .timeout(PATIENCE),
+    )
+    .await
+    .map(drop)
 }
 
 pub async fn wait_audio(id: String) -> Result<Vec<u8>, String> {
