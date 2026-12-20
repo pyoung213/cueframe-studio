@@ -222,6 +222,8 @@ Clips and edges stick to nearby edges, the playhead and the grid, which gets fin
 
 Narration starts with one line. Choose a voice, write the line, generate and listen, then Place. The destination shows where it will land. Script opens the cast and multi-turn tools. Select a generated clip and choose Edit narration to replace it or Cancel edit to leave it unchanged.
 
+If media files go missing, the rest keeps playing and **Media** lists what is gone, where it's used and which other cuts share it. **Search a folder…** puts back files that hold exactly what was lost, under any name, and asks about ones that only share a name. **Locate file…** takes one you choose. A file that is too short for any cut or of another kind is refused. Reattached a drive? **Look again**.
+
 In Media, filter by type or search by name. Preview leaves the playhead alone. Drag the poster or name onto an empty compatible lane. Enter in Search adds the first match to Music or Video. Dropping files from Finder imports them into the library only.
 
 Select an audio track header or Track mix to open the lower rack. Compare dry affects monitoring only. Drag device titles or select one and use Alt+Left/Right. Bypass preserves the slot and its settings. **Edit** opens a device in the rack: the EQ draws its response, with bands to drag, double-click to add and right-click to remove; the compressor, limiter and utility have knobs. Every value can also be typed, and each change is one undo step. The compressor and limiter show how far they turn the sound down while playing. **Reset to** the preset puts one device back; choosing another preset puts all of them back.

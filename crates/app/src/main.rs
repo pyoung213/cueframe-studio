@@ -43,6 +43,7 @@ mod looping;
 mod mcp;
 mod media;
 mod meters;
+mod missing;
 mod mixer;
 mod narration;
 mod new_voice;
@@ -53,6 +54,7 @@ mod points;
 mod rack;
 mod record;
 mod recovery;
+mod relink;
 mod render;
 mod retake;
 mod sample_trim;
@@ -364,6 +366,7 @@ struct Studio {
     notice: Option<String>,
     delivery: delivery::Delivery,
     saving: saving::Saving,
+    missing: missing::Missing,
     projects: Vec<store::Listed>,
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
@@ -506,6 +509,7 @@ enum Message {
     Delivery(delivery::Action),
     Captions(captions::Action),
     Saving(saving::Action),
+    Missing(missing::Action),
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -645,6 +649,7 @@ impl Studio {
             notice: None,
             delivery: delivery::Delivery::default(),
             saving: saving::Saving::default(),
+            missing: missing::Missing::default(),
             projects: Vec::new(),
             new_title: String::new(),
             checkpoints: Vec::new(),
@@ -1162,6 +1167,7 @@ impl Studio {
                 }
             }
             Message::Export => return self.open_delivery(),
+            Message::Missing(action) => return self.missing_action(action),
             Message::Saving(action) => return self.saving_action(action),
             Message::Captions(action) => self.caption_action(action),
             Message::Delivery(action) => return self.delivery_action(action),
@@ -2234,6 +2240,7 @@ impl Studio {
         self.rename = None;
         self.delivery.switch();
         self.saving = saving::Saving::default();
+        self.missing = missing::Missing::default();
         self.sound_check = None;
         self.stop_asset();
         self.bank = candidates::Bank::default();
@@ -2279,6 +2286,7 @@ impl Studio {
     }
 
     fn load_audio(&mut self) -> Task<Message> {
+        self.look_for_missing();
         let wanted: Vec<_> = self
             .session
             .project()
@@ -2289,6 +2297,7 @@ impl Studio {
                 !self.audio.contains_key(&a.id)
                     && !self.videos.contains_key(&a.id)
                     && !self.loading.contains(&a.id)
+                    && !self.missing.ids.contains(&a.id)
             })
             .map(|a| (a.id, a.kind, store::media_path(self.session.dir(), a)))
             .collect();
@@ -2333,6 +2342,7 @@ impl Studio {
                 Task::batch([cached, decoded])
             });
         }
+        tasks.push(self.learn_media());
         Task::batch(tasks)
     }
 
@@ -2413,6 +2423,11 @@ impl Studio {
             preview_time(self.playhead, self.shown().duration_us()),
         );
         self.refresh_captions();
+        if self.missing_here().is_some() {
+            self.frame = None;
+            self.decoding = None;
+            return Task::none();
+        }
         let caption = self.preview_caption();
         let Some(shot) = shot.filter(|shot| *shot != compose::Shot::Empty || caption.is_some())
         else {
@@ -5119,6 +5134,7 @@ impl Studio {
     fn timeline(&self) -> Element<'_, Message> {
         let program = Timeline {
             dragging_asset: self.library.dragging,
+            missing: &self.missing.ids,
             parameter: self.parameter,
             pencil: self.pencil,
             picked: self.picked,
@@ -5311,6 +5327,7 @@ impl Studio {
             preview_time(self.playhead, self.shown().duration_us()),
         );
         let content: Element<'_, Message> = match (shot, &self.frame) {
+            _ if let Some(asset) = self.missing_here() => Self::missing_picture(asset),
             (Some(compose::Shot::Empty), None) if self.shown().duration_us() != 0 => center(
                 style::label(if self.playhead >= self.shown().duration_us() {
                     "End of project"
@@ -5821,7 +5838,7 @@ impl Studio {
 
     /// The editorial check: each finding with its time, scene and measurement. Report only.
     fn edit_check_view(&self) -> Element<'_, Message> {
-        use cueframe_core::issues::Severity;
+        use cueframe_core::issues::{Check, Severity};
         let mut panel = column![
             row![
                 text("Edit check").size(14).font(style::BOLD),
@@ -5872,8 +5889,10 @@ impl Studio {
                             m.name, m.value, m.unit, m.limit
                         )),
                     ]
-                    .spacing(1),
+                    .spacing(1)
+                    .width(Length::Fill),
                 ]
+                .extend((finding.check == Check::MissingMedia).then(delivery::find_it))
                 .spacing(6),
             );
         }
@@ -6229,7 +6248,7 @@ impl Studio {
             .wrap()
         ]
         .spacing(8);
-        container(column![header, self.library_rows()].spacing(10))
+        container(column![header].push(self.library_rows()).spacing(10))
             .padding(18)
             .width(Length::Fill)
             .height(Length::Fill)

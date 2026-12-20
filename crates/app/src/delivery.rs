@@ -280,6 +280,14 @@ fn shown(path: &Path) -> String {
         .into_owned()
 }
 
+/// The way from a missing file to mending it.
+pub fn find_it() -> Element<'static, Message> {
+    button(text("Find it").size(12))
+        .style(style::ghost)
+        .on_press(Message::Missing(crate::missing::Action::Find))
+        .into()
+}
+
 /// A named set of choices.
 fn group(
     name: &'static str,
@@ -727,6 +735,7 @@ impl Studio {
                         .size(12)
                         .color(color),
                 ]
+                .extend((finding.check == Check::MissingMedia).then(find_it))
                 .spacing(6)
                 .align_y(Alignment::Center),
             );

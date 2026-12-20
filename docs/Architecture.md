@@ -994,6 +994,8 @@ Story, Media, Narration and inspector widths persist locally in .panels.json out
 
 One-line and script authoring share the narration draft. Single takes resolve a speaker from the selected voice, while Script enables role overrides. Placement previews occupied lanes and keeps the original clip identity on replacement.
 
+**Missing media.** `relink.rs` finds and puts back files, `missing.rs` is its state and view. Library files are named by asset, so putting one back under its old name mends every cut and checkpoint with no edit and no undo step. `<project>/media.json` maps each library file to its size, time and fingerprint, learned in the background after a load or import; it is a cache and safe to delete. A folder search (bounded, links not followed) relinks only the same bytes; same-named files wait for a yes. `Need::put_back` reads the whole stand-in and compares its kind and length with the recorded one and the furthest point any cut or checkpoint plays, copies it beside the library, checks the copy, then renames it. A missing linked sound is extracted again from its video; one that exists is kept. Only that asset's peaks, pictures and timings are read again.
+
 The Media browser uses shared PCM, cached peaks and bounded poster decoding. Preview has its own cursor. Picker and file-drop imports share a background path with per-file results keyed by session opening. Timeline drops resolve a lane and time, then place linked footage in a single session edit.
 
 **Device settings (schema 29).** `core/devices.rs` holds each preset's EQ, compressor and limiter settings,

@@ -136,6 +136,8 @@ pub enum Gesture {
 
 pub struct Timeline<'a> {
     pub dragging_asset: Option<Uuid>,
+    /// Media whose files are gone.
+    pub missing: &'a std::collections::HashSet<Uuid>,
     pub dialogue: &'a crate::dialogue::Queue,
     pub project: &'a Project,
     pub audio: &'a Audio,
@@ -1556,6 +1558,23 @@ impl Timeline<'_> {
         });
     }
 
+    /// What a clip is called, after anything about it that needs attention.
+    fn title(&self, clip: &cueframe_core::Clip) -> String {
+        let name = match (&clip.performance, self.project.asset(clip.asset_id)) {
+            _ if clip.label.is_some() => clip.label.clone().unwrap_or_default(),
+            (Some(performance), _) => performance.plain_text(),
+            (None, Some(asset)) => asset.name.clone(),
+            (None, None) => "Missing media".into(),
+        };
+        if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
+            format!("{state} · {name}")
+        } else if self.missing.contains(&clip.asset_id) {
+            format!("Missing · {name}")
+        } else {
+            name
+        }
+    }
+
     fn draw_clip(
         &self,
         frame: &mut Frame,
@@ -1640,20 +1659,13 @@ impl Timeline<'_> {
             }
         }
 
-        let name = match (&clip.performance, asset) {
-            _ if clip.label.is_some() => clip.label.clone().unwrap_or_default(),
-            (Some(performance), _) => performance.plain_text(),
-            (None, Some(asset)) => asset.name.clone(),
-            (None, None) => "Missing media".into(),
-        };
+        if self.missing.contains(&clip.asset_id) {
+            let warning = Stroke::default().with_width(1.0).with_color(style::WARNING);
+            frame.stroke(&shape, warning);
+        }
         if size.width > 20.0 {
-            let title = if let Some(state) = clip.turn_id.and_then(|id| self.dialogue.label(id)) {
-                format!("{state} · {name}")
-            } else {
-                name
-            };
             frame.fill_text(Text {
-                content: style::fit(&title, size.width - 14., 11.),
+                content: style::fit(&self.title(clip), size.width - 14., 11.),
                 position: Point::new(left + 7.0, top + 2.0),
                 color: style::TEXT,
                 size: 11.0.into(),
@@ -1762,6 +1774,7 @@ fn waveform_handles_freehand_and_bends_follow_source_time() {
         .unwrap();
     let timeline = Timeline {
         dragging_asset: None,
+        missing: &std::collections::HashSet::new(),
         dialogue: &crate::dialogue::Queue::default(),
         project: &project,
         audio: &Audio::default(),

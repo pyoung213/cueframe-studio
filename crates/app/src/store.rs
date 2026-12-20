@@ -485,6 +485,37 @@ pub fn remove_cut(dir: &Path, id: Uuid, open: Uuid) -> Result<Vec<String>, Strin
     Ok(removed)
 }
 
+/// Every other cut of a project, and every checkpoint, by what people call it.
+pub fn other_versions(dir: &Path, open: Uuid) -> Vec<(String, Project)> {
+    let cuts = cuts(dir)
+        .into_iter()
+        .filter(|cut| cut.id != open)
+        .filter_map(|cut| Some((cut.title, read_project(&project_file(dir, cut.id)).ok()?)));
+    let saved = checkpoints(dir).into_iter().filter_map(|about| {
+        let path = checkpoints_dir(dir).join(format!("{}.json", about.id.simple()));
+        let file: CheckpointFile = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+        let project = serde_json::to_vec(&file.project).ok()?;
+        let project = Project::from_json(&project).ok()?;
+        Some((format!("Checkpoint {}", about.name), project))
+    });
+    cuts.chain(saved).collect()
+}
+
+/// What a file could be, by its ending. Containers such as mp4 may hold only sound.
+pub fn kinds_of(path: &Path) -> Vec<AssetKind> {
+    let ext = extension(path);
+    let ext = ext.as_str();
+    [
+        (AssetKind::Audio, &AUDIO[..]),
+        (AssetKind::Image, &IMAGES[..]),
+        (AssetKind::Video, &VIDEO[..]),
+    ]
+    .into_iter()
+    .filter(|(_, endings)| endings.contains(&ext))
+    .map(|(kind, _)| kind)
+    .collect()
+}
+
 pub struct Listed {
     pub dir: PathBuf,
     pub title: String,

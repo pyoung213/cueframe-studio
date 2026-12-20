@@ -237,7 +237,7 @@ impl Studio {
             .on_submit(Message::Library(Action::AddFirst))
             .size(13)
             .padding(6);
-        let mut rows = column![].spacing(6);
+        let mut rows = column![].spacing(6).extend(self.missing_view());
         if self.library.imports > 0 {
             rows = rows.push(style::label(format!(
                 "Importing {} files…",
@@ -311,7 +311,12 @@ impl Studio {
         let title = column![
             name,
             style::label(format!(
-                "{:?} · {}",
+                "{}{:?} · {}",
+                if self.missing.ids.contains(&id) {
+                    "Missing · "
+                } else {
+                    ""
+                },
                 asset.kind,
                 asset
                     .duration_us

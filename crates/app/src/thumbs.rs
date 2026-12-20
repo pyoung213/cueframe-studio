@@ -67,6 +67,12 @@ impl Thumbs {
         self.failed.insert(key);
     }
 
+    /// Forgets one asset's pictures and failures, so they are read again.
+    pub fn forget(&mut self, asset: Uuid) {
+        self.pictures.retain(|(id, _), _| *id != asset);
+        self.failed.retain(|(id, _)| *id != asset);
+    }
+
     /// Forgets pictures of assets the project no longer has.
     pub fn retain_assets(&mut self, project: &Project) {
         self.pictures

@@ -9,12 +9,22 @@ use std::path::{Path, PathBuf};
 
 /// The length and FNV-1a hash of a file's bytes.
 pub fn fingerprint(path: &Path) -> Result<String, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
-    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| {
-        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
-    });
-    Ok(format!("{}-{hash:016x}", bytes.len()))
+    use std::io::Read;
+    let failed = |e: std::io::Error| format!("Could not read {}: {e}", path.display());
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    // In pieces, since footage can be larger than memory.
+    let mut piece = vec![0; 1 << 20];
+    let (mut length, mut hash) = (0, 0xcbf2_9ce4_8422_2325_u64);
+    loop {
+        let read = file.read(&mut piece).map_err(failed)?;
+        if read == 0 {
+            return Ok(format!("{length}-{hash:016x}"));
+        }
+        length += read;
+        hash = piece[..read].iter().fold(hash, |h, b| {
+            (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+        });
+    }
 }
 
 /// Fingerprints, off the UI thread, of every asset in `assets`.

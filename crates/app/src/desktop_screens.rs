@@ -275,6 +275,17 @@ fn captioning(size: Size) -> Desk {
     desk
 }
 
+/// Two files gone, one with a file that may be it.
+fn missing() -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1440.0, 900.0));
+    desk.studio.pretend_missing();
+    desk.apply(vec![
+        Message::Page(crate::Page::Media),
+        Message::Seek(8 * S),
+    ]);
+    desk
+}
+
 /// Quitting while the last change could not be saved.
 fn not_saved() -> Desk {
     let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
@@ -302,10 +313,11 @@ fn exporting(failed: bool) -> Desk {
 type Made = (&'static str, fn() -> Desk);
 
 /// Pictures that need nothing from the ones before them.
-const MADE: [Made; 9] = [
+const MADE: [Made; 10] = [
     ("knob-automation", knob_automation),
     ("crossfade", crossfaded),
     ("not-saved", not_saved),
+    ("missing", missing),
     ("captions", || captioning(Size::new(1440.0, 900.0))),
     ("captions-smallest", || captioning(layout::SMALLEST)),
     ("export", || delivering(Size::new(1280.0, 800.0))),
