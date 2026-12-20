@@ -105,15 +105,20 @@ pub fn preview_range(
         return export_video(project, dir, videos, audio, path, &settings, progress);
     }
     let wav = mixer::mix_wav(project, audio, preview.solo, range, progress)?;
+    write_whole(path, &wav)
+}
+
+/// Writes a file under another name and puts it in place once it is complete.
+pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(parent).map_err(|e| format!("Could not write the export: {e}"))?;
     }
     let part = part_of(path);
-    std::fs::write(&part, wav)
+    std::fs::write(&part, bytes)
         .and_then(|()| std::fs::rename(&part, path))
         .map_err(|e| {
             let _ = std::fs::remove_file(&part);
-            format!("Could not write the preview: {e}")
+            format!("Could not write the export: {e}")
         })
 }
 
@@ -209,14 +214,27 @@ pub fn export_video(
         let _ = encoder.kill();
     }
     let output = encoder.wait_with_output().map_err(|e| e.to_string())?;
-    written?;
+    let reason = String::from_utf8_lossy(&output.stderr);
+    let reason = reason
+        .lines()
+        .last()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    match (written, reason) {
+        // What stopped the encoder says more than the pipe it left closed.
+        (Err(stopped), Some(reason)) if stopped.starts_with(STOPPED) => {
+            return Err(format!("The video encoder failed: {reason}"));
+        }
+        (written, _) => written?,
+    }
     if !output.status.success() {
-        let reason = String::from_utf8_lossy(&output.stderr);
-        let reason = reason.lines().last().unwrap_or("unknown error").trim();
+        let reason = reason.unwrap_or("unknown error");
         return Err(format!("The video encoder failed: {reason}"));
     }
     std::fs::rename(&part, path).map_err(|e| format!("Could not write the export: {e}"))
 }
+
+const STOPPED: &str = "The video encoder stopped";
 
 /// Writes every composed frame to the encoder, reusing a picture while the shot is unchanged.
 fn feed(
@@ -258,7 +276,7 @@ fn feed(
         if let Some((_, frame)) = &last {
             stdin
                 .write_all(&frame.rgba)
-                .map_err(|e| format!("The video encoder stopped: {e}"))?;
+                .map_err(|e| format!("{STOPPED}: {e}"))?;
         }
         progress.set((n + 1) as f64 / frames as f64);
     }
@@ -266,14 +284,14 @@ fn feed(
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use cueframe_core::{Asset, AssetKind, Clip, Media, Micros};
     use serde_json::Value;
 
     const S: Micros = 1_000_000;
 
-    fn probe(path: &Path) -> Value {
+    pub fn probe(path: &Path) -> Value {
         let output = Command::new(video::tool("ffprobe"))
             .args([
                 "-v",
@@ -290,7 +308,7 @@ mod tests {
     }
 
     /// A one-second video beside its own extracted tone, both on the timeline.
-    fn mixed_project(dir: &Path) -> (Project, HashMap<Uuid, Arc<VideoInfo>>, mixer::Audio) {
+    pub fn mixed_project(dir: &Path) -> (Project, HashMap<Uuid, Arc<VideoInfo>>, mixer::Audio) {
         let media = dir.join("media");
         std::fs::create_dir_all(&media).unwrap();
         let fixture =

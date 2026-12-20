@@ -73,19 +73,19 @@ impl Start {
                     takes: speak(lines, &self.progress),
                 });
             }
-            Work::Audio => crate::mixer::export(live, audio, &self.staging, None, &self.progress),
-            Work::Video => crate::render::export_video(
-                live,
-                dir,
-                videos,
-                audio,
-                &self.staging,
-                &crate::render::Settings {
-                    size: live.aspect.canvas(),
-                    ..crate::render::Settings::default()
-                },
-                &self.progress,
-            ),
+            Work::Audio | Work::Video => {
+                let mut choices = crate::plan::Choices::usual(live);
+                choices.format = if matches!(self.work, Work::Audio) {
+                    crate::plan::Format::Sound
+                } else {
+                    crate::plan::Format::Video
+                };
+                if live.caption_style.burn_in {
+                    choices.captions = crate::plan::Captions::Burned;
+                }
+                crate::plan::Plan::new(live, dir, (videos, audio), choices, None)
+                    .write(&self.staging, &self.progress)
+            }
             Work::Preview(project, preview) => crate::render::preview_range(
                 &project,
                 dir,

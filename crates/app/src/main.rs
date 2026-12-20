@@ -45,6 +45,7 @@ mod narration;
 mod new_voice;
 mod palette;
 mod peaks;
+mod plan;
 mod points;
 mod rack;
 mod record;
@@ -341,8 +342,7 @@ struct Studio {
     playing: Option<Playing>,
     speaker: Option<Speaker>,
     notice: Option<String>,
-    delivery: Option<delivery::Scope>,
-    exporting: bool,
+    delivery: delivery::Delivery,
     projects: Vec<store::Listed>,
     new_title: String,
     checkpoints: Vec<store::Checkpoint>,
@@ -482,10 +482,7 @@ enum Message {
     TurnGap(Uuid, i64),
     ListenTurn(Uuid),
     Export,
-    Output(Option<delivery::Scope>),
-    SaveOutput,
-    ExportTo(delivery::Request, Option<PathBuf>),
-    Exported(Result<PathBuf, String>),
+    Delivery(delivery::Action),
     NewTitle(String),
     CreateProject,
     OpenProject(PathBuf),
@@ -622,8 +619,7 @@ impl Studio {
             playing: None,
             speaker: None,
             notice: None,
-            delivery: None,
-            exporting: false,
+            delivery: delivery::Delivery::default(),
             projects: Vec::new(),
             new_title: String::new(),
             checkpoints: Vec::new(),
@@ -774,6 +770,12 @@ impl Studio {
                 iced::time::every(Duration::from_millis(100)).map(|_| Message::VoicePlayback),
             );
         }
+        if self.delivery.running() {
+            subscriptions.push(
+                iced::time::every(Duration::from_millis(200))
+                    .map(|_| Message::Delivery(delivery::Action::Tick)),
+            );
+        }
         if self.playing.is_some() {
             subscriptions.push(window::frames().map(|_| Message::Frame));
         }
@@ -827,6 +829,7 @@ impl Studio {
         }
         if self.session.revision() != revision {
             self.sound_check = None;
+            self.check_delivery();
         }
         if previous != self.selected {
             self.clip_visible = None;
@@ -1117,139 +1120,9 @@ impl Studio {
                         .map(Message::Narration);
                 }
             }
-            Message::Export => return self.handle(Message::Output(Some(delivery::Scope::Mix))),
-            Message::Output(scope) => {
-                self.delivery = scope;
-                self.sound_check = None;
-            }
-            Message::SaveOutput => {
-                let request = self.delivery_request();
-                let findings = store::check_edit(self.session.dir(), self.session.project());
-                let errors: Vec<_> = findings
-                    .iter()
-                    .filter(|f| f.severity == cueframe_core::issues::Severity::Error)
-                    .collect();
-                if let Some(first) = errors.first() {
-                    let more = if errors.len() > 1 {
-                        format!(" and {} more. See Edit check.", errors.len() - 1)
-                    } else {
-                        String::new()
-                    };
-                    self.notice = Some(format!(
-                        "Export would fail: {} (at {}){more}",
-                        first.message,
-                        style::time(first.start_us),
-                    ));
-                    self.edit_check = Some(findings);
-                    return Task::none();
-                }
-                let dir = store::exports_dir(self.session.dir());
-                let _ = std::fs::create_dir_all(&dir);
-                let has_picture = self
-                    .session
-                    .project()
-                    .tracks
-                    .iter()
-                    .any(|t| t.kind == TrackKind::Video && !t.clips.is_empty());
-                let extension = if has_picture { "webm" } else { "wav" };
-                let name = format!("{}.{extension}", self.session.project().title);
-                return Task::perform(
-                    async move {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Export")
-                            .add_filter("Video (WebM: VP9 and Opus)", &["webm"])
-                            .add_filter("Sound only (WAV)", &["wav"])
-                            .add_filter("Captions (SubRip)", &["srt"])
-                            .add_filter("Captions (WebVTT)", &["vtt"])
-                            .set_directory(dir)
-                            .set_file_name(name)
-                            .save_file()
-                            .await
-                            .map(|f| f.path().to_path_buf())
-                    },
-                    move |path| Message::ExportTo(request, path),
-                );
-            }
-            Message::NameFocused(true) | Message::ExportTo(_, None) => {}
-            Message::ExportTo(request, Some(path)) => {
-                if request != self.delivery_request() || self.delivery.is_none() {
-                    self.notice = Some("Output or project changed. Review export again.".into());
-                    return Task::none();
-                }
-                let captions = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(str::to_ascii_lowercase)
-                    .filter(|e| e == "srt" || e == "vtt");
-                if let Some(format) = captions {
-                    let (cues, stale) = self.session.project().captions();
-                    let body = if format == "srt" {
-                        cueframe_core::captions::srt(&cues)
-                    } else {
-                        cueframe_core::captions::vtt(&cues)
-                    };
-                    self.notice = Some(if cues.is_empty() {
-                        "No captions yet: time the words of the narration or recordings first."
-                            .to_owned()
-                    } else {
-                        match std::fs::write(&path, body) {
-                            Ok(()) if stale.is_empty() => format!("Exported {}", path.display()),
-                            Ok(()) => format!(
-                                "Exported {}. {} corrected captions no longer match their words.",
-                                path.display(),
-                                stale.len()
-                            ),
-                            Err(e) => format!("Could not save the captions: {e}"),
-                        }
-                    });
-                    return Task::none();
-                }
-                if let Err(reason) = request.scope.validate(self.session.project()) {
-                    self.notice = Some(reason);
-                    return Task::none();
-                }
-                self.delivery = None;
-                self.sound_check = None;
-                self.exporting = true;
-                let solo = request.scope.track();
-                let project = self.session.project().clone();
-                let audio = self.audio.clone();
-                let videos = self.videos.clone();
-                let dir = self.session.dir().to_path_buf();
-                let as_video = path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("webm"));
-                return Task::perform(
-                    async move {
-                        tokio::task::spawn_blocking(move || {
-                            let progress = jobs::Progress::default();
-                            if as_video {
-                                let settings = render::Settings {
-                                    size: project.aspect.canvas(),
-                                    solo,
-                                    ..render::Settings::default()
-                                };
-                                render::export_video(
-                                    &project, &dir, &videos, &audio, &path, &settings, &progress,
-                                )
-                            } else {
-                                mixer::export(&project, &audio, &path, solo, &progress)
-                            }
-                            .map(|()| path)
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?
-                    },
-                    Message::Exported,
-                );
-            }
-            Message::Exported(result) => {
-                self.exporting = false;
-                self.notice = Some(match result {
-                    Ok(path) => format!("Exported {}", path.display()),
-                    Err(error) => error,
-                });
-            }
+            Message::Export => return self.open_delivery(),
+            Message::Delivery(action) => return self.delivery_action(action),
+            Message::NameFocused(true) => {}
             Message::NewTitle(title) => self.new_title = title,
             Message::CreateProject => {
                 let title = if self.new_title.trim().is_empty() {
@@ -1288,12 +1161,15 @@ impl Studio {
                 }
             }
             Message::ShowAnalysis => {
-                if self.delivery.is_none() {
-                    self.delivery = Some(delivery::Scope::Mix);
-                }
+                let opened = if self.delivery.open {
+                    Task::none()
+                } else {
+                    self.open_delivery()
+                };
                 if !self.checking_sound {
-                    return self.handle(Message::CheckSound);
+                    return Task::batch([opened, self.handle(Message::CheckSound)]);
                 }
+                return opened;
             }
             Message::Finding(time) => self.seek_finding(time),
             Message::CheckSound => {
@@ -2021,7 +1897,7 @@ impl Studio {
                 .scene_at(self.playhead)
                 .is_some_and(|scene| self.playhead > scene.start_us),
             Act::NewScene => self.new_scene_range().is_some(),
-            Act::Export => !self.exporting,
+            Act::Export => !self.delivery.running(),
             Act::CheckSound => !self.checking_sound,
             _ => true,
         }
@@ -2311,7 +2187,7 @@ impl Studio {
         self.selection(Message::Deselect);
         self.header_drag = None;
         self.rename = None;
-        self.delivery = None;
+        self.delivery.switch();
         self.sound_check = None;
         self.stop_asset();
         self.bank = candidates::Bank::default();
@@ -4657,11 +4533,12 @@ impl Studio {
             .flatten()
             .fold(iced::widget::stack![page], iced::widget::Stack::push);
         let mut body = column![self.top_bar()];
-        if let Some(scope) = self.delivery {
-            body = body.push(self.delivery_view(scope));
+        if self.delivery.open {
+            body = body.push(self.delivery_view());
         }
         body = body.extend(self.capture_view());
         body = body.push(container(page).height(Length::Fill));
+        body = body.extend(self.export_strip());
         if let Some(notice) = &self.notice {
             body = body.push(
                 container(
@@ -4723,16 +4600,15 @@ impl Studio {
         if editor {
             actions = actions.push(self.drawer_tabs()).push(
                 button(
-                    text(if self.exporting {
-                        "Exporting…"
-                    } else {
-                        "Export"
+                    text(match self.delivery.percent() {
+                        Some(percent) => format!("Exporting {percent}%"),
+                        None => "Export".to_owned(),
                     })
                     .size(13),
                 )
                 .padding([7, 14])
                 .style(style::primary)
-                .on_press_maybe((!self.exporting).then_some(Message::Export)),
+                .on_press_maybe((!self.delivery.running()).then_some(Message::Export)),
             );
         }
         if editor && self.window_width >= 900.0 {

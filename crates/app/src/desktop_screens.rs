@@ -211,6 +211,55 @@ fn crossfaded() -> Desk {
     desk
 }
 
+/// The export workspace over the finished cut with a marked stretch, its media at hand.
+fn delivering(size: Size) -> Desk {
+    let mut desk = Desk::new(finished_cut(), size);
+    for asset in desk.studio.session.project().assets.clone() {
+        if asset.kind == cueframe_core::AssetKind::Video {
+            let info = video::VideoInfo {
+                width: 1920,
+                height: 1080,
+                duration_us: 20 * S,
+                frames: vec![0],
+                has_audio: false,
+            };
+            desk.studio.videos.insert(asset.id, Arc::new(info));
+        } else {
+            let pcm = media::Pcm::new(vec![[0.1; 2]; 480]);
+            desk.studio.audio.insert(asset.id, Arc::new(pcm));
+        }
+    }
+    desk.studio.marks = (Some(5 * S), Some(6 * S));
+    desk.click("Export");
+    desk.studio.delivery.pretend_ready();
+    desk
+}
+
+/// The export line, while the file is made or when its place can't be written.
+fn exporting(failed: bool) -> Desk {
+    let mut desk = Desk::new(finished_cut(), Size::new(1280.0, 800.0));
+    let project = desk.studio.session.project().clone();
+    desk.studio.delivery.pretend_running(&project);
+    if failed {
+        let full = "The disk is full. Free some space and try again, or choose another place.";
+        let trouble = (delivery::Trouble::Full, full);
+        desk.studio.delivery.pretend_ended(Some(trouble));
+    }
+    desk
+}
+
+type Made = (&'static str, fn() -> Desk);
+
+/// Pictures that need nothing from the ones before them.
+const MADE: [Made; 6] = [
+    ("knob-automation", knob_automation),
+    ("crossfade", crossfaded),
+    ("export", || delivering(Size::new(1280.0, 800.0))),
+    ("export-smallest", || delivering(layout::SMALLEST)),
+    ("export-running", || exporting(false)),
+    ("export-failed", || exporting(true)),
+];
+
 #[test]
 #[ignore = "slow; run with cargo x screens"]
 fn the_editor_looks_as_reviewed() {
@@ -306,10 +355,6 @@ fn the_editor_looks_as_reviewed() {
     check("noise-and-breaths", &mut mixing, 1.0);
     open_saved_chains(&mut mixing);
     check("saved-chains", &mut mixing, 1.0);
-    let mut desk = knob_automation();
-    check("knob-automation", &mut desk, 1.0);
-    let mut desk = crossfaded();
-    check("crossfade", &mut desk, 1.0);
 
     // A marked phrase repeating; exports still run to the end.
     let mut desk = Desk::new(finished_cut(), laptop);
@@ -322,6 +367,10 @@ fn the_editor_looks_as_reviewed() {
     check("media", &mut desk, 1.0);
     desk.click("Narration");
     check("narration", &mut desk, 1.0);
+
+    for (name, make) in MADE {
+        check(name, &mut make(), 1.0);
+    }
 
     let mut desk = Desk::new(finished_cut(), layout::SMALLEST);
     desk.studio.notice = Some("The voice engine did not answer.".into());

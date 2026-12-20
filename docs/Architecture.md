@@ -566,7 +566,7 @@ end of its scene, music starting or stopping mid-project with no fade, shots und
 captions faster than 20 characters a second or up for under 0.8 s. Each finding has a check,
 severity, scene, time range, message and the measurement with its limit. Errors are what would
 make export fail; warnings never block it. The project inspector's Edit check lists findings
-with buttons to seek; Export refuses with the first error and shows the rest; MCP `check_edit`
+with buttons to seek; Export lists the ones in the part being made and waits for errors to be fixed; MCP `check_edit`
 returns the same findings with `export_blocked`.
 
 **Sound analysis.** `cueframe-audio::analysis` measures finished frames offline: integrated
@@ -965,7 +965,9 @@ The narration drawer stacks its script and take below 720 logical pixels of pane
 
 Timeline selection commits on release so mounting the inspector cannot interrupt the gesture. Clip::split_blocker supplies the core and UI boundary rule. A paused seek invalidates the pending frame, and stale results cannot clear a newer decode.
 
-Desktop delivery snapshots the session opening, revision and output scope across the save picker. Sound check, WAV and WebM resolve that same scope. The monitor solo stays local to playback. Caption sidecars do not require unmuted audio.
+**Delivery.** `delivery.rs` is the export workspace; `plan.rs` is what it makes. A `Plan` copies the project and every choice (`Choices`: format, part, size, rate, mix, captions) when the save picker opens, so later edits, retries and a switched project can't change it, and the summary, the sound, the picture and the captions come from the same values. Agents' `export_audio` and `export_video` build the same plan from `Choices::usual`. Caption files are cut to the part and timed from its start; a plan without captions refuses to write one. Edit check errors inside the part, unread media and a missing encoder stop an export before the picker. Monitor solo stays local to playback.
+
+One export runs at a time, on a blocking thread with `jobs::Progress`. It outlives a project switch, and its line then names the project it came from. Every file goes to `.part` and is renamed when whole. `trouble` sorts a failure into encoder, place, full disk or other, which decides the ways forward offered.
 
 Narration invalidates its request UUID on cancellation. A late queue receipt cancels only its own job. Polls never overlap and WAV validation precedes preview and placement. Results arriving on another page stay available without interrupting playback.
 

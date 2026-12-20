@@ -93,6 +93,27 @@ pub fn tool(name: &str) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(file))
 }
 
+/// Whether the installed `FFmpeg` can write an export's video and sound.
+pub fn can_export() -> Result<(), String> {
+    let output = Command::new(tool("ffmpeg"))
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .map_err(|_| "FFmpeg is not installed, so video can't be exported.".to_owned())?;
+    let encoders = String::from_utf8_lossy(&output.stdout);
+    let missing: Vec<_> = [("libvpx-vp9", "VP9"), ("libopus", "Opus")]
+        .into_iter()
+        .filter(|(name, _)| !encoders.split_whitespace().any(|word| word == *name))
+        .map(|(_, shown)| shown)
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "The installed FFmpeg can't encode {}, so video can't be exported.",
+        missing.join(" or ")
+    ))
+}
+
 fn run(name: &str, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>, String> {
     let output = Command::new(tool(name))
         .args(args)

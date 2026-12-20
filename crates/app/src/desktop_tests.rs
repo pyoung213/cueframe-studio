@@ -33,7 +33,10 @@ fn states(size: Size) -> Vec<(&'static str, Desk)> {
     noticed.studio.notice =
         Some("The voice engine did not answer. Check that nothing else uses its port.".repeat(3));
     let mut working = Desk::new(finished_cut(), size);
-    working.studio.exporting = true;
+    working
+        .studio
+        .delivery
+        .pretend_running(working.studio.session.project());
     let mut long = finished_cut();
     long.title = "A very long project title that keeps going ".repeat(4);
     vec![

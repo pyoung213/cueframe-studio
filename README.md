@@ -198,7 +198,9 @@ In the script editor, use Command/Ctrl+1 to write and Command/Ctrl+2 to direct. 
 
 Click the body of a waveform to select and seek. Press S to split, leaving at least 10 ms on each side. Dragging moves the clip without seeking.
 
-Export starts with Full mix, honoring mutes. Choose a named track for an isolated delivery. Sound check follows that choice while monitor solo stays independent.
+**Export** shows what will be made before you choose where it goes. Pick video (WebM), sound (WAV) or captions (SRT, WebVTT), the whole cut or the part marked with **I** and **O**, the picture size and frame rate, and the full mix or one track. Captions can be off, drawn in the picture, or saved in a file beside the export. Files from a marked part start at zero. Problems that would stop the export are listed with a button that goes to them.
+
+Export honors mutes. Sound check follows the chosen mix while monitor solo stays independent. A line at the bottom follows the file: cancel it, or play it and show it in its folder when it is done. Canceling or failing leaves an earlier file as it was, and trying again keeps your choices. Only a WAV shows its size beforehand; a WebM is made to a quality, not a size.
 
 Narration reports elapsed time, playback and take length. Cancel targets a single generation. Detach stops waiting while a request or transfer is pending. Retry reuses the unchanged script and voice. A failed regeneration can restore the last good take.
 

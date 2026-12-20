@@ -804,28 +804,18 @@ impl rodio::Source for Playback {
     }
 }
 
-/// Renders the whole mix to a 32-bit float stereo WAV. It writes `<path>.part` and renames it
+/// Renders a stretch of the mix to a 32-bit float stereo WAV. It writes `<path>.part` and renames it
 /// only once complete, so a failure or cancel never leaves a partial file at `path`.
 pub fn export(
     project: &Project,
     audio: &Audio,
     path: &Path,
     solo: Option<Uuid>,
+    range: (Micros, Micros),
     progress: &crate::jobs::Progress,
 ) -> Result<(), String> {
-    let file = mix_wav(project, audio, solo, (0, project.duration_us()), progress)?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let mut part = path.as_os_str().to_owned();
-    part.push(".part");
-    let part = std::path::PathBuf::from(part);
-    std::fs::write(&part, file)
-        .and_then(|()| std::fs::rename(&part, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&part);
-            format!("Could not write the export: {e}")
-        })
+    let file = mix_wav(project, audio, solo, range, progress)?;
+    crate::render::write_whole(path, &file)
 }
 
 /// The mix of `from_us` to `to_us` as a float WAV, as exported. Reports progress and stops when
@@ -1511,6 +1501,7 @@ mod tests {
             &audio,
             &path,
             Some(voice),
+            (0, project.duration_us()),
             &crate::jobs::Progress::default(),
         )
         .unwrap();
@@ -1737,7 +1728,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("canceled-{}.wav", Uuid::new_v4()));
         let progress = crate::jobs::Progress::default();
         progress.cancel();
-        assert!(export(&project, &audio, &path, None, &progress).is_err());
+        assert!(export(&project, &audio, &path, None, (0, S), &progress).is_err());
         assert!(!path.exists());
         assert!(!path.with_extension("wav.part").exists());
     }
