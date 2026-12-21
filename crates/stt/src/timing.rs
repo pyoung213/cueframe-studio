@@ -180,6 +180,38 @@ fn shorten_before_pauses(words: &mut [(String, f64, f64)]) {
     }
 }
 
+/// Where sound first rises in `audio` (16 kHz), in seconds: the first 10 ms frame within 30 dB of
+/// the loudest and well above the quietest. `None` when it is all one level, such as silence.
+pub fn sound_begins(audio: &[f32]) -> Option<f64> {
+    let levels: Vec<f32> = audio
+        .chunks(160)
+        .map(|frame| (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt())
+        .collect();
+    let mut sorted = levels.clone();
+    sorted.sort_by(f32::total_cmp);
+    let (quiet, loud) = (sorted.get(sorted.len() / 10)?, sorted.last()?);
+    let threshold = (loud * 0.03).max(quiet * 3.0);
+    if *loud <= threshold {
+        return None;
+    }
+    levels
+        .iter()
+        .position(|level| *level > threshold)
+        .map(|frame| frame as f64 / 100.0)
+}
+
+/// A window's first word is timed from the window's start, any silence before it included. Start
+/// it just before the sound does, when that is later and still inside the word.
+pub fn start_at_sound(words: &mut [(String, f64, f64)], sound: Option<f64>) {
+    const LEAD: f64 = 0.05;
+    if let (Some(first), Some(at)) = (words.first_mut(), sound) {
+        let start = at - LEAD;
+        if start > first.1 && start < first.2 {
+            first.1 = start;
+        }
+    }
+}
+
 /// Where the next window starts, in mel frames. A window that does not reach the end of the audio
 /// gives back its last word, which may have been cut off, unless that would not move forward.
 pub fn next_seek(

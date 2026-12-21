@@ -56,10 +56,31 @@ into "you". `cargo x stt-check` on 2026-12-17 (Apple Silicon, release build, CPU
 
 Every passage in the joined recording is heard starting where it was placed (within −0.1/+0.6 s).
 
-Still open before the Python path can go (#88): accuracy on real microphone recordings and a
-side-by-side with the engine's Whisper (not downloaded on this machine, and downloading it into a
-person's engine was out of scope), and whisper-small or large-v3-turbo on a machine with room, to
-decide whether base is good enough outside English.
+**Real recordings and the engine's Whisper (2026-12-20).** Four people reading into microphones:
+an LJ Speech clip (English, public domain) and the German, Spanish and Japanese prompts with their
+transcripts that ship in the engine's `hume-tada` package. Both sides ran `openai/whisper-base`; the
+engine's is MLX Whisper through `/v1/audio/transcriptions`, as Studio calls it. Japanese is scored
+by characters.
+
+| Recording | On-device | Engine |
+|---|---|---|
+| English, 7.6 s | 0% | 10.5% (adds "pryümüzümüz pryümüz" after the last word) |
+| German, 18.3 s | 18.8% | 34.4% |
+| Spanish, 11.3 s | 7.9% | 7.9% |
+| Japanese, 12.8 s | 16.1% | 35.5% (adds "ümüz") |
+
+Each was also heard as a take saved the way Studio records (48 kHz mono 16-bit) and through Studio's
+own decoder as an import (WAV, MP3, FLAC and 96 kbit/s AAC `.m4a`): the same words every time.
+Paired word starts agree with the engine's to a median of 40–80 ms. Two faults found and fixed:
+Japanese came back with a space between characters, and a first word after silence was timed from
+the start of the window (1.5 s early for a take that opens with a pause; the engine is 0.25–0.6 s
+early there too). Debug builds (`cargo x app`) now optimise candle, which took a 7.6 s clip from
+about 70 s to under 10 s. `fixtures/speech/lj-speech.m4a` keeps an imported real recording in
+Studio's on-device test.
+
+Still open: whisper-small or large-v3-turbo on a machine with room, to decide whether base is good
+enough outside English (German at 19% is the weak spot). No microphone take of a person was
+recorded in Studio itself; the 48 kHz take above stands in for one.
 
 ## Speech generation and cloning
 

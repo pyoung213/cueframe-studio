@@ -57,8 +57,9 @@ pub fn check(model: Option<PathBuf>) -> Result<()> {
             english.push(read_wav(&file)?);
         }
     }
-    // Every English passage twice over, a pause after each: longer than two windows.
-    let mut long = Vec::new();
+    // A pause, then every English passage twice over with a pause after each: longer than two
+    // windows, and the first word comes after silence, as in a take that starts quietly.
+    let mut long = vec![0; (PAUSE_S * RATE as f64) as usize];
     let mut starts = Vec::new();
     for samples in english.iter().chain(&english) {
         starts.push(long.len() as f64 / RATE as f64);

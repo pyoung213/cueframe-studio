@@ -1,4 +1,6 @@
-use super::timing::{jump_times, next_seek, pieces, standardize, words};
+use super::timing::{
+    jump_times, next_seek, pieces, sound_begins, standardize, start_at_sound, words,
+};
 use super::*;
 
 #[test]
@@ -129,4 +131,50 @@ fn a_missing_model_is_an_error_naming_its_files() {
     };
     assert_eq!(files, FILES.map(str::to_owned).to_vec());
     assert!(Error::Missing(files).to_string().contains("not installed"));
+}
+
+#[test]
+fn text_runs_together_in_languages_written_without_spaces() {
+    let heard = |language: Option<&str>, words: &[&str]| Transcript {
+        language: language.map(str::to_owned),
+        words: words
+            .iter()
+            .map(|text| Word {
+                text: (*text).to_owned(),
+                start_us: 0,
+                end_us: 0,
+            })
+            .collect(),
+    };
+    assert_eq!(
+        heard(Some("ja"), &["この", "バー", "です。"]).text(),
+        "このバーです。"
+    );
+    assert_eq!(heard(Some("en"), &["Look", "north."]).text(), "Look north.");
+    assert_eq!(heard(None, &["Look", "north."]).text(), "Look north.");
+}
+
+#[test]
+fn a_first_word_after_silence_starts_with_its_sound() {
+    // 1.5 s of faint hiss, then a tone: the sound begins at 1.5 s.
+    let mut seed = 7u32;
+    let mut audio: Vec<f32> = (0..24_000)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 65_536.0 * 0.002 - 0.001
+        })
+        .collect();
+    audio.extend((0..8_000).map(|i| (i as f32 * 0.1).sin() * 0.5));
+    assert_eq!(sound_begins(&audio), Some(1.5));
+    assert_eq!(sound_begins(&vec![0.0; 16_000]), None);
+
+    let mut heard = vec![("The".to_owned(), 0.0, 1.58), ("sky".to_owned(), 1.58, 1.9)];
+    start_at_sound(&mut heard, Some(1.5));
+    assert!((heard[0].1 - 1.45).abs() < 1e-9 && (heard[0].2 - 1.58).abs() < 1e-9);
+    // Sound that begins past the word, or before its guessed start, changes nothing.
+    for at in [1.7, 0.0] {
+        let mut heard = vec![("The".to_owned(), 0.2, 1.58)];
+        start_at_sound(&mut heard, Some(at));
+        assert_eq!(heard[0].1, 0.2);
+    }
 }

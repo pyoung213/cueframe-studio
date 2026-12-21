@@ -88,12 +88,18 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// The words as written: spaced, or run together in a language written without spaces.
     pub fn text(&self) -> String {
+        let gap = if spaced(self.language.as_deref()) {
+            " "
+        } else {
+            ""
+        };
         self.words
             .iter()
             .map(|w| w.text.as_str())
             .collect::<Vec<_>>()
-            .join(" ")
+            .join(gap)
     }
 }
 
@@ -108,6 +114,11 @@ pub fn missing(dir: &Path) -> Vec<String> {
 
 /// Languages that are not written with spaces between words: each character group is a word.
 const UNSPACED: [&str; 6] = ["zh", "ja", "th", "lo", "my", "yue"];
+
+/// Whether `language` puts spaces between words; English-only models give `None`.
+pub fn spaced(language: Option<&str>) -> bool {
+    !language.is_some_and(|code| UNSPACED.contains(&code))
+}
 
 pub struct Model {
     whisper: model::Whisper,
@@ -270,11 +281,12 @@ impl Model {
             let mut heard = if silent || !trusted || decoded.text.is_empty() {
                 Vec::new()
             } else {
-                let spaced = !language
-                    .as_ref()
-                    .is_some_and(|(code, _)| UNSPACED.contains(&code.as_str()));
+                let spaced = spaced(language.as_ref().map(|(code, _)| code.as_str()));
                 self.time_words(&features, &sot, &decoded.text, window, spaced)?
             };
+            let per_frame = m::SAMPLE_RATE / MEL_PER_SECOND;
+            let span = &audio[seek * per_frame..((seek + window) * per_frame).min(audio.len())];
+            timing::start_at_sound(&mut heard, timing::sound_begins(span));
             let offset = seek as f64 / MEL_PER_SECOND as f64;
             let next = timing::next_seek(seek, window, content, &mut heard);
             words.extend(heard.into_iter().map(|(text, start, end)| {

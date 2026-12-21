@@ -503,12 +503,18 @@ in 30-second windows: greedy decoding, falling back to sampling at rising temper
 text repeats itself (zlib compression ratio over 2.4) or the model is unsure (mean log-probability
 under −1). Words are timed by dynamic time warping over the alignment heads' cross-attention,
 standardised and median-filtered, as OpenAI's `word_timestamps` does, and a word that ends a clause
-is cut to twice the median word length instead of running through the pause. A window that does not
+is cut to twice the median word length instead of running through the pause. A window's first word
+would otherwise start at the window's start, silence included, so it starts 50 ms before the sound
+does (the first 10 ms frame within 30 dB of the window's loudest) when that is later and still
+inside the word. Languages written without spaces (Chinese, Japanese, Thai, Lao, Burmese,
+Cantonese) give one word per character group, and their text runs together. A window that does not
 reach the end gives back its last word, which the next window starts at. Windows the model is
 sure hold no speech (no-speech probability over 0.8, or over 0.6 while unsure), and windows that
 still repeat or stay unsure at every temperature, give no words: silence, tones and hiss otherwise
 come back as "you", "bye" or digits. A dub's language is passed as the language token; otherwise
 the language is detected from the first window. The model stays loaded between recordings.
+candle and `cueframe-stt` are optimised in debug builds too, or `cargo x app` would take a minute
+over a ten-second take.
 `cargo x stt-check` checks it against `fixtures/speech` (see docs/Native-inference.md).
 
 **What a clip says.** Clips never copy or rewrite words. `Project::spoken(clip)` (`spoken.rs`)

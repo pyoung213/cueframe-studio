@@ -37,6 +37,14 @@ pub async fn heard(
     if !installed() {
         return crate::engine::transcribe_words(path).await;
     }
+    Ok(heard_words(transcript(path, language, cancel).await?))
+}
+
+async fn transcript(
+    path: PathBuf,
+    language: Option<String>,
+    cancel: Arc<AtomicBool>,
+) -> Result<cueframe_stt::Transcript, String> {
     tokio::task::spawn_blocking(move || {
         on_device(&path, &model_dir(), language.as_deref(), &cancel)
     })
@@ -44,17 +52,24 @@ pub async fn heard(
     .map_err(|e| e.to_string())?
 }
 
+fn heard_words(transcript: cueframe_stt::Transcript) -> Vec<Heard> {
+    transcript
+        .words
+        .into_iter()
+        .map(|w| Heard {
+            word: w.text,
+            start_us: w.start_us,
+            end_us: w.end_us,
+        })
+        .collect()
+}
+
 /// What was said in the audio file at `path`, as plain text: on-device when installed.
 pub async fn text(path: PathBuf, downloading: impl FnMut(bool)) -> Result<String, String> {
     if !installed() {
         return crate::engine::transcribe(path, downloading).await;
     }
-    let words = heard(path, None, Arc::default()).await?;
-    Ok(words
-        .iter()
-        .map(|w| w.word.as_str())
-        .collect::<Vec<_>>()
-        .join(" "))
+    Ok(transcript(path, None, Arc::default()).await?.text())
 }
 
 fn on_device(
@@ -62,7 +77,7 @@ fn on_device(
     dir: &Path,
     language: Option<&str>,
     cancel: &AtomicBool,
-) -> Result<Vec<Heard>, String> {
+) -> Result<cueframe_stt::Transcript, String> {
     let pcm = crate::media::decode(path)?;
     let mono: Vec<f32> = pcm.frames.iter().map(|[l, r]| (l + r) / 2.0).collect();
     let audio = cueframe_stt::resample(&mono, crate::media::RATE);
@@ -77,18 +92,9 @@ fn on_device(
     let Some((_, model)) = loaded.as_mut() else {
         return Err("The speech recognition model did not load.".into());
     };
-    let transcript = model
+    model
         .transcribe(&audio, language, &mut |_| !cancel.load(Ordering::Relaxed))
-        .map_err(|e| e.to_string())?;
-    Ok(transcript
-        .words
-        .into_iter()
-        .map(|w| Heard {
-            word: w.text,
-            start_us: w.start_us,
-            end_us: w.end_us,
-        })
-        .collect())
+        .map_err(|e| e.to_string())
 }
 
 /// Downloads whichever model files are missing. Each arrives as `<file>.part` and is renamed
@@ -139,14 +145,35 @@ mod tests {
     /// Runs only with `CUEFRAME_STT_MODEL` set to an installed model folder (`cargo x stt-check`
     /// downloads one to `target/stt-check/whisper-base`).
     #[test]
-    fn a_tone_has_no_words_and_stopping_returns_nothing() {
+    fn real_speech_is_heard_a_tone_is_not_and_stopping_returns_nothing() {
         let Some(dir) = std::env::var_os("CUEFRAME_STT_MODEL").map(PathBuf::from) else {
             return;
         };
-        let tone = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/video/blue-with-tone.mp4");
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        // A person reading into a microphone, imported as compressed AAC.
+        let speech = on_device(
+            &fixtures.join("speech/lj-speech.m4a"),
+            &dir,
+            None,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert_eq!(speech.language.as_deref(), Some("en"));
+        assert_eq!(
+            speech.text().to_lowercase(),
+            "the examination and testimony of the experts enabled the commission to conclude \
+             that five shots may have been fired"
+        );
+        assert!(
+            speech
+                .words
+                .windows(2)
+                .all(|w| w[0].start_us <= w[1].start_us)
+        );
+        assert!(speech.words.last().is_some_and(|w| w.end_us <= 7_600_000));
+        let tone = fixtures.join("video/blue-with-tone.mp4");
         let heard = on_device(&tone, &dir, None, &AtomicBool::new(false)).unwrap();
-        assert!(heard.is_empty(), "heard {heard:?} in a tone");
+        assert!(heard.words.is_empty(), "heard {heard:?} in a tone");
         let stopped = on_device(&tone, &dir, Some("en"), &AtomicBool::new(true));
         assert_eq!(stopped, Err("Transcription was canceled.".to_owned()));
         let unknown = on_device(&tone, &dir, Some("xx"), &AtomicBool::new(false));
